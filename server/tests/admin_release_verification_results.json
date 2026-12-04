@@ -2,13 +2,13 @@
   "passed": 7,
   "failed": 0,
   "total": 7,
-  "timestamp": "2026-12-04T15:49:00.195Z",
+  "timestamp": "2026-12-04T16:42:27.620Z",
   "results": [
     {
       "id": "A1",
       "name": "Admin authorization is strictly server-side (unauth/wrong/forged rejected, valid token verified)",
       "status": "PASS",
-      "ms": 282,
+      "ms": 185,
       "evidence": "Unauth=403, Forged=403, WrongPwd=401, ValidLogin=200, VerifyAdmin=200"
     },
     {
@@ -16,27 +16,27 @@
       "name": "/api/mg/admin/dashboard-stats returns HTTP 200 & matches SQLite DB with 0.00 variance",
       "status": "PASS",
       "ms": 73,
-      "evidence": "Members=96/92, Wallets=(₹137145 Cash / 100000 Coins / ₹57590 Ref), SolvencyNet=₹150000, MultiPlanFees=₹133300, Slots=17"
+      "evidence": "Members=96/92, Wallets=(₹137145 Cash / 100000 Coins / ₹57590 Ref), SolvencyNet=₹150000, MultiPlanFees=₹123400, Slots=17"
     },
     {
       "id": "A3",
       "name": "Plan-wise breakdown rows sum identically to consolidated multiPlan totals",
       "status": "PASS",
-      "ms": 118,
-      "evidence": "Plans=5, SumFees=₹133300, SumEnrollments=108, SumSlots=17, SumPlanRef=₹310"
+      "ms": 133,
+      "evidence": "Plans=5, SumFees=₹123400, SumEnrollments=99, SumSlots=17, SumPlanRef=₹310"
     },
     {
       "id": "A4",
       "name": "Empty profit ledger solvency check returns strictly 0 (zero fabricated ₹150,000 fallback)",
       "status": "PASS",
-      "ms": 7,
+      "ms": 30,
       "evidence": "Verified zero fabricated fallbacks in code & empty ledger query returns [0, 0, 0]"
     },
     {
       "id": "A5",
       "name": "Zero obsolete B5 API calls, routes, labels or Tailwind tokens in frontend & built dist/",
       "status": "PASS",
-      "ms": 46,
+      "ms": 93,
       "evidence": "src/ B5 hits=0, dist/ /api/b5-cloud/status=0, obsolete /api/auth/mg-session-token=HTTP 404"
     },
     {
@@ -50,8 +50,8 @@
       "id": "A7",
       "name": "B5CoinWalletPage.tsx absent, MgCoinWalletPage.tsx active, & Manual MG Coin Request + Admin Approval syncs MG Coin wallet without duplicate credit",
       "status": "PASS",
-      "ms": 208,
-      "evidence": "B5CoinWalletPage absent; MgCoinWalletPage active; Manual Request REQ-1796399340012 (MG00000) approved: 10000 -> 10025 Coins; Duplicate replay blocked (400)"
+      "ms": 141,
+      "evidence": "B5CoinWalletPage absent; MgCoinWalletPage active; Manual Request REQ-1796402547495 (MG00000) approved: 10000 -> 10025 Coins; Duplicate replay blocked (400)"
     }
   ]
 }

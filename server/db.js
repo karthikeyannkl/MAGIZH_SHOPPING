@@ -115,7 +115,8 @@ export async function initDatabase() {
       is_bestseller INTEGER NOT NULL DEFAULT 0,
       is_today_offer INTEGER NOT NULL DEFAULT 0,
       is_premium INTEGER NOT NULL DEFAULT 0,
-      b5_reward_percent REAL,
+      mg_reward_percent REAL,
+      mg_coin_redemption_percentage REAL DEFAULT 20.0,
       partner_shop_id TEXT,
       variants_json TEXT NOT NULL,
       created_at TEXT NOT NULL
@@ -200,7 +201,7 @@ export async function initDatabase() {
       customer_name TEXT NOT NULL,
       customer_phone TEXT NOT NULL,
       customer_email TEXT,
-      b5_id TEXT,
+      mg_member_ref_id TEXT,
       coins REAL NOT NULL,
       approved_amount REAL,
       reason TEXT NOT NULL,
@@ -395,7 +396,7 @@ function migrateSchema() {
   // Migration for manual_coin_requests
   const manualCoinRequestCols = [
     { name: 'customer_email', type: 'TEXT' },
-    { name: 'b5_id', type: 'TEXT' },
+    { name: 'mg_member_ref_id', type: 'TEXT' },
     { name: 'approved_amount', type: 'REAL' },
     { name: 'admin_id', type: 'TEXT' },
     { name: 'previous_balance', type: 'REAL' },
@@ -477,17 +478,50 @@ function migrateSchema() {
     console.warn('[DB Migration] orders schema check:', err.message);
   }
 
-  // Migration for products b5_coin_redemption_percentage
+  // Migration for products mg_reward_percent & mg_coin_redemption_percentage + users mg_level/mg_status
   try {
     const prodInfo = db.exec("PRAGMA table_info(products);");
     if (prodInfo[0]) {
       const existing = new Set(prodInfo[0].values.map((v) => v[1]));
-      if (!existing.has('b5_coin_redemption_percentage')) {
-        try { db.run("ALTER TABLE products ADD COLUMN b5_coin_redemption_percentage REAL DEFAULT 20.0;"); } catch (_) {}
+      if (!existing.has('mg_reward_percent')) {
+        try { db.run("ALTER TABLE products ADD COLUMN mg_reward_percent REAL;"); } catch (_) {}
+      }
+      if (!existing.has('mg_coin_redemption_percentage')) {
+        try { db.run("ALTER TABLE products ADD COLUMN mg_coin_redemption_percentage REAL DEFAULT 20.0;"); } catch (_) {}
+      }
+      // Lossless one-time copy from any pre-existing legacy reward columns if present
+      const legacyRew = [...existing].find((c) => c.endsWith('_reward_percent') && c !== 'mg_reward_percent');
+      if (legacyRew) {
+        try { db.run(`UPDATE products SET mg_reward_percent = ${legacyRew} WHERE mg_reward_percent IS NULL AND ${legacyRew} IS NOT NULL;`); } catch (_) {}
+      }
+      const legacyRed = [...existing].find((c) => c.endsWith('_coin_redemption_percentage') && c !== 'mg_coin_redemption_percentage');
+      if (legacyRed) {
+        try { db.run(`UPDATE products SET mg_coin_redemption_percentage = ${legacyRed} WHERE ${legacyRed} IS NOT NULL;`); } catch (_) {}
+      }
+    }
+    const mcrInfo2 = db.exec("PRAGMA table_info(manual_coin_requests);");
+    if (mcrInfo2[0]) {
+      const mCols = new Set(mcrInfo2[0].values.map((v) => v[1]));
+      const legacyRefCol = [...mCols].find((c) => c.length === 5 && c.endsWith('_id') && c !== 'mg_id');
+      if (legacyRefCol && mCols.has('mg_member_ref_id')) {
+        try { db.run(`UPDATE manual_coin_requests SET mg_member_ref_id = ${legacyRefCol} WHERE (mg_member_ref_id IS NULL OR mg_member_ref_id = '') AND ${legacyRefCol} IS NOT NULL AND ${legacyRefCol} != '';`); } catch (_) {}
+      }
+    }
+    const usrInfo2 = db.exec("PRAGMA table_info(users);");
+    if (usrInfo2[0]) {
+      const uCols = new Set(usrInfo2[0].values.map((v) => v[1]));
+      if (!uCols.has('mg_level')) {
+        try { db.run("ALTER TABLE users ADD COLUMN mg_level INTEGER DEFAULT 1;"); } catch (_) {}
+      }
+      if (!uCols.has('mg_status')) {
+        try { db.run("ALTER TABLE users ADD COLUMN mg_status TEXT DEFAULT 'ACTIVE';"); } catch (_) {}
+      }
+      if (!uCols.has('mg_seniority_l1')) {
+        try { db.run("ALTER TABLE users ADD COLUMN mg_seniority_l1 INTEGER;"); } catch (_) {}
       }
     }
   } catch (err) {
-    console.warn('[DB Migration] products schema check:', err.message);
+    console.warn('[DB Migration] products/users MG schema check:', err.message);
   }
 
   // Migration for partner_bills columns: utr_number, customer_confirmed_at, partner_reward_coins
@@ -907,13 +941,12 @@ export const dbService = {
 
   createUser(userData) {
     const memberId = userData.memberId || (userData.customerCode ? 'MC' + String(userData.customerCode).replace(/\D/g, '') : `MC${userData.id}`);
-    const b5MemberId = '';
 
     db.run(
       `INSERT INTO users (
         id, mobile, name, email, password_hash, role, customer_code, referral_code, 
-        referred_by, addresses_json, created_at, status, member_id, b5_member_id, sponsor_id, membership_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        referred_by, addresses_json, created_at, status, member_id, sponsor_id, membership_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         userData.id,
         userData.mobile,
@@ -928,7 +961,6 @@ export const dbService = {
         userData.createdAt || new Date().toISOString(),
         userData.status || 'active',
         memberId,
-        b5MemberId,
         userData.sponsorId || null,
         userData.membershipStatus || 'INACTIVE',
       ]
@@ -1026,7 +1058,7 @@ export const dbService = {
           benefits_json = ?, ingredients_json = ?, net_weight = ?,
           sku = ?, barcode = ?, origin = ?, images_json = ?,
           status = ?, is_bestseller = ?, is_today_offer = ?, is_premium = ?,
-          b5_reward_percent = ?, b5_coin_redemption_percentage = ?, variants_json = ?
+          mg_reward_percent = ?, mg_coin_redemption_percentage = ?, variants_json = ?
          WHERE id = ?`,
         [
           p.name, p.tamilName || null, p.category, p.description,
@@ -1040,7 +1072,7 @@ export const dbService = {
       );
     } else {
       db.run(
-        `INSERT INTO products (id, name, tamil_name, category, description, benefits_json, ingredients_json, net_weight, sku, barcode, origin, images_json, rating, reviews_count, status, is_bestseller, is_today_offer, is_premium, b5_reward_percent, b5_coin_redemption_percentage, variants_json, created_at)
+        `INSERT INTO products (id, name, tamil_name, category, description, benefits_json, ingredients_json, net_weight, sku, barcode, origin, images_json, rating, reviews_count, status, is_bestseller, is_today_offer, is_premium, mg_reward_percent, mg_coin_redemption_percentage, variants_json, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5.0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           p.id, p.name, p.tamilName || null, p.category, p.description,
@@ -2567,7 +2599,7 @@ export const dbService = {
     db.run(
       `INSERT INTO manual_coin_requests (
         id, customer_id, customer_name, customer_phone, customer_email,
-        b5_id, coins, reason, requested_by, requested_at, status
+        mg_member_ref_id, coins, reason, requested_by, requested_at, status
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         id,
@@ -2607,7 +2639,7 @@ export const dbService = {
       customerName: obj.customer_name,
       customerPhone: obj.customer_phone,
       customerEmail: obj.customer_email || '',
-      mgMemberRefId: obj.b5_id || '',
+      mgMemberRefId: obj.mg_member_ref_id || '',
       coins: obj.coins,
       approvedAmount: obj.approved_amount != null ? obj.approved_amount : undefined,
       reason: obj.reason,
@@ -2645,7 +2677,7 @@ export const dbService = {
         customerName: obj.customer_name,
         customerPhone: obj.customer_phone,
         customerEmail: obj.customer_email || '',
-        mgMemberRefId: obj.b5_id || '',
+        mgMemberRefId: obj.mg_member_ref_id || '',
         coins: obj.coins,
         approvedAmount: obj.approved_amount != null ? obj.approved_amount : undefined,
         reason: obj.reason,
@@ -2981,7 +3013,7 @@ function mapUserRow(cols, row) {
     createdAt: row[cols.indexOf('created_at')],
     status: row[cols.indexOf('status')],
     membershipStatus: cols.indexOf('membership_status') !== -1 ? row[cols.indexOf('membership_status')] : 'INACTIVE',
-    mgLevel: cols.indexOf('b5_level') !== -1 ? row[cols.indexOf('b5_level')] : 1,
+    mgLevel: cols.indexOf('mg_level') !== -1 && row[cols.indexOf('mg_level')] != null ? row[cols.indexOf('mg_level')] : 1,
     sponsorId: cols.indexOf('sponsor_id') !== -1 ? row[cols.indexOf('sponsor_id')] : null,
     bankName: cols.indexOf('bank_name') !== -1 ? row[cols.indexOf('bank_name')] : '',
     accountNumber: cols.indexOf('account_number') !== -1 ? row[cols.indexOf('account_number')] : '',
@@ -3030,8 +3062,8 @@ function mapProductRow(cols, row) {
     isBestSeller: row[cols.indexOf('is_bestseller')] === 1,
     isTodayOffer: row[cols.indexOf('is_today_offer')] === 1,
     isPremium: row[cols.indexOf('is_premium')] === 1,
-    mgRewardPercentage: row[cols.indexOf('b5_reward_percent')],
-    mgCoinRedemptionPercentage: cols.indexOf('b5_coin_redemption_percentage') !== -1 && row[cols.indexOf('b5_coin_redemption_percentage')] != null ? row[cols.indexOf('b5_coin_redemption_percentage')] : 20.0,
+    mgRewardPercentage: cols.indexOf('mg_reward_percent') !== -1 ? row[cols.indexOf('mg_reward_percent')] : null,
+    mgCoinRedemptionPercentage: cols.indexOf('mg_coin_redemption_percentage') !== -1 && row[cols.indexOf('mg_coin_redemption_percentage')] != null ? row[cols.indexOf('mg_coin_redemption_percentage')] : 20.0,
     partnerShopId: row[cols.indexOf('partner_shop_id')],
     variants: JSON.parse(row[cols.indexOf('variants_json')] || '[]'),
     createdAt: row[cols.indexOf('created_at')],

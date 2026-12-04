@@ -165,8 +165,8 @@ export function initSenioritySchema() {
       const userInfo = db.exec("PRAGMA table_info(users);");
       if (userInfo[0]) {
         const existing = new Set(userInfo[0].values.map((v) => v[1]));
-        if (!existing.has('b5_seniority_l1')) {
-          try { db.run("ALTER TABLE users ADD COLUMN b5_seniority_l1 INTEGER;"); } catch (_) {}
+        if (!existing.has('mg_seniority_l1')) {
+          try { db.run("ALTER TABLE users ADD COLUMN mg_seniority_l1 INTEGER;"); } catch (_) {}
         }
         if (!existing.has('sales_volume_approved')) {
           try { db.run("ALTER TABLE users ADD COLUMN sales_volume_approved REAL DEFAULT 0.0;"); } catch (_) {}
@@ -362,7 +362,7 @@ export const seniorityQueueService = {
     // Update user record with Level 1 Seniority if level 1
     if (lvl === 1 && userId) {
       try {
-        db.run('UPDATE users SET b5_seniority_l1 = ? WHERE id = ?', [nextSeniorityNumber, userId]);
+        db.run('UPDATE users SET mg_seniority_l1 = ? WHERE id = ?', [nextSeniorityNumber, userId]);
       } catch (_) {}
     }
 
@@ -809,7 +809,7 @@ export const seniorityQueueService = {
       }
       if (userId) {
         this.assignSequentialSeniority(nextLvlNum, req.member_id, userId, nowIso);
-        try { db.run('UPDATE users SET b5_level = ? WHERE id = ?', [nextLvlNum, userId]); } catch (_) {}
+        try { db.run('UPDATE users SET mg_level = ? WHERE id = ?', [nextLvlNum, userId]); } catch (_) {}
       }
     } else if (req.chosen_option === 'OPTION_B_CLOSE') {
       db.run("UPDATE member_seniority_queue SET queue_status = 'CLOSED' WHERE member_id = ? AND level_number = ?", [req.member_id, req.current_level]);

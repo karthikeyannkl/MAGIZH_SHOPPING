@@ -67,7 +67,7 @@ export function initMembershipSchema() {
         rejection_reason TEXT,
         reviewed_by TEXT,
         reviewed_at TEXT,
-        b5_activated INTEGER NOT NULL DEFAULT 0,
+        mg_activated INTEGER NOT NULL DEFAULT 0,
         commission_paid INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
       );
@@ -211,8 +211,19 @@ export function initMembershipSchema() {
       }
     }
 
+    // Ensure mg_activated column exists on existing membership_applications tables
+    try {
+      const appInfo = db.exec("PRAGMA table_info(membership_applications);");
+      if (appInfo[0]) {
+        const aCols = new Set(appInfo[0].values.map((v) => v[1]));
+        if (!aCols.has('mg_activated')) {
+          try { db.run("ALTER TABLE membership_applications ADD COLUMN mg_activated INTEGER NOT NULL DEFAULT 0;"); } catch (_) {}
+        }
+      }
+    } catch (_) {}
+
     // Allocate / Map MC52901 format Member ID for every user without overwriting existing codes
-    const existingUsers = db.exec("SELECT id, customer_code, member_id, b5_member_id FROM users;");
+    const existingUsers = db.exec("SELECT id, customer_code, member_id FROM users;");
     if (existingUsers[0] && existingUsers[0].values) {
       let nextSeq = 50001;
       const assignedIds = new Set();
@@ -224,11 +235,11 @@ export function initMembershipSchema() {
       }
 
       for (const row of existingUsers[0].values) {
-        const [uId, custCode, currentMemId, b5Id] = row;
+        const [uId, custCode, currentMemId] = row;
         let finalMemberId = currentMemId;
 
         if (!finalMemberId || !finalMemberId.startsWith('MC')) {
-          const digits = String(custCode || b5Id || '').replace(/\D/g, '');
+          const digits = String(custCode || '').replace(/\D/g, '');
           if (digits.length === 5 && !assignedIds.has(`MC${digits}`)) {
             finalMemberId = `MC${digits}`;
           } else if (digits.length > 0 && digits.length <= 5) {
@@ -331,7 +342,6 @@ export function initMembershipSchema() {
           name = 'Karthik',
           customer_code = 'MAG-CUST-63171',
           member_id = 'MC63171',
-          b5_member_id = 'B5-63171',
           referral_code = 'MAG-REF-822',
           email = 'magizhcafee@gmail.com',
           addresses_json = ?,
@@ -368,11 +378,11 @@ export function initMembershipSchema() {
       db.run(`
         INSERT INTO users (
           id, mobile, name, email, password_hash, role, customer_code, referral_code,
-          addresses_json, created_at, status, member_id, b5_member_id, membership_status,
+          addresses_json, created_at, status, member_id, membership_status,
           bank_name, account_holder_name, account_number, ifsc_code, upi_id
         ) VALUES (
           ?, '9600680468', 'Sathya', 'sweetsathya62@gmail.com', ?, 'customer', 'MAG-CUST-15452', 'MAG-REF-213',
-          ?, ?, 'active', 'MC15452', 'B5-15452', 'INACTIVE',
+          ?, ?, 'active', 'MC15452', 'INACTIVE',
           'State Bank of India', 'Sathya', '302948195678', 'SBIN0001420', '9600680468@upi'
         )
       `, [sId, sHash, sathyaAddr, nowIso]);
@@ -382,7 +392,6 @@ export function initMembershipSchema() {
           name = 'Sathya',
           customer_code = 'MAG-CUST-15452',
           member_id = 'MC15452',
-          b5_member_id = 'B5-15452',
           referral_code = 'MAG-REF-213',
           email = 'sweetsathya62@gmail.com',
           addresses_json = ?,
@@ -510,7 +519,7 @@ export const membershipService = {
         id, user_id, member_id, name, mobile, email, sponsor_id, sponsor_name,
         plan_name, joining_amount, shopping_cash_credit, reward_coins_credit, membership_fee,
         direct_commission_amount, payment_method, utr_number, payment_date, payment_screenshot,
-        status, b5_activated, commission_paid, created_at
+        status, mg_activated, commission_paid, created_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?,
         'MG Starter Membership', 1100.0, 1000.0, 1000, 100.0,
@@ -691,7 +700,7 @@ export const membershipService = {
     // 7. MG Member Activation
     try {
       this._activateMgMemberProfile(app);
-      db.run("UPDATE membership_applications SET b5_activated = 1 WHERE id = ?", [appId]);
+      db.run("UPDATE membership_applications SET mg_activated = 1 WHERE id = ?", [appId]);
     } catch (err) {
       console.warn('[Unified Membership] MG profile activation note:', err.message);
     }
@@ -1392,8 +1401,8 @@ export const membershipService = {
         ifscCode: u.ifsc_code || '',
         upiId: u.upi_id || '',
       },
-      mgLevel: u.b5_level || 1,
-      mgStatus: u.b5_status || 'ACTIVE',
+      mgLevel: u.mg_level || 1,
+      mgStatus: u.mg_status || 'ACTIVE',
       createdAt: u.created_at,
     };
   },
@@ -1520,13 +1529,12 @@ export const membershipService = {
       };
     }
 
-    // 2. Query users table directly by member_id, customer_code, referral_code, mobile, email, b5_member_id
+    // 2. Query users table directly by member_id, customer_code, referral_code, mobile, email
     const res = db.exec(`
       SELECT * FROM users 
       WHERE member_id = ? 
          OR customer_code = ? 
          OR referral_code = ? 
-         OR b5_member_id = ? 
          OR mobile = ? 
          OR email = ?
          OR member_id LIKE ? 
@@ -1534,7 +1542,7 @@ export const membershipService = {
          OR referral_code LIKE ? 
       LIMIT 1
     `, [
-      clean, clean, clean, clean, clean, clean,
+      clean, clean, clean, clean, clean,
       `%${clean}%`, `%${clean}%`, `%${clean}%`,
     ]);
     if (res[0] && res[0].values[0]) {
@@ -1584,7 +1592,7 @@ export const membershipService = {
       rejectionReason: obj.rejection_reason,
       reviewedBy: obj.reviewed_by,
       reviewedAt: obj.reviewed_at,
-      mgActivated: obj.b5_activated === 1,
+      mgActivated: obj.mg_activated === 1,
       commissionPaid: obj.commission_paid === 1,
       createdAt: obj.created_at,
     };
