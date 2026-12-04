@@ -1,0 +1,660 @@
+import { getDb, persistDatabase } from '../../db.js';
+import { membershipService } from './membershipService.js';
+
+function rowToObj(res, idx = 0) {
+  if (!res[0] || !res[0].values[idx]) return null;
+  const cols = res[0].columns;
+  const obj = {};
+  cols.forEach((c, i) => (obj[c] = res[0].values[idx][i]));
+  return obj;
+}
+
+function rowsToArray(res) {
+  if (!res[0]) return [];
+  const cols = res[0].columns;
+  return res[0].values.map((row) => {
+    const obj = {};
+    cols.forEach((c, i) => (obj[c] = row[i]));
+    return obj;
+  });
+}
+
+export const mgCommissionService = {
+  // =========================================================================
+  // 1. ADMIN CONFIGURABLE COMMISSION SETTINGS (ZERO HARDCODED RATES IN LOGIC)
+  // =========================================================================
+  getAllConfigs() {
+    const db = getDb();
+    if (!db) return [];
+    const res = db.exec('SELECT * FROM mg_commission_config ORDER BY config_type ASC');
+    return rowsToArray(res).map((c) => ({
+      ...c,
+      l1_enabled: Boolean(c.l1_enabled),
+      l2_enabled: Boolean(c.l2_enabled),
+      l3_enabled: Boolean(c.l3_enabled),
+      l4_enabled: Boolean(c.l4_enabled),
+      policy_approved: Boolean(c.policy_approved)
+    }));
+  },
+
+  getConfig(configType) {
+    const db = getDb();
+    if (!db) return null;
+    const res = db.exec('SELECT * FROM mg_commission_config WHERE config_type = ?', [configType]);
+    const c = rowToObj(res, 0);
+    if (!c) return null;
+    return {
+      ...c,
+      l1_enabled: Boolean(c.l1_enabled),
+      l2_enabled: Boolean(c.l2_enabled),
+      l3_enabled: Boolean(c.l3_enabled),
+      l4_enabled: Boolean(c.l4_enabled),
+      policy_approved: Boolean(c.policy_approved)
+    };
+  },
+
+  updateConfig(configType, updates = {}, adminId = 'Admin', reason = 'Admin Commission Rate Update') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    if (configType !== 'PRODUCT_PURCHASE_MG_COIN' && configType !== 'LEVEL_UPGRADE_SHOPPING_CASH') {
+      throw new Error(`Invalid commission config type: ${configType}`);
+    }
+
+    const existing = this.getConfig(configType);
+    if (!existing) throw new Error(`Commission configuration "${configType}" not found.`);
+
+    const l1 = updates.l1_percent !== undefined ? Number(updates.l1_percent) : existing.l1_percent;
+    const l2 = updates.l2_percent !== undefined ? Number(updates.l2_percent) : existing.l2_percent;
+    const l3 = updates.l3_percent !== undefined ? Number(updates.l3_percent) : existing.l3_percent;
+    const l4 = updates.l4_percent !== undefined ? Number(updates.l4_percent) : existing.l4_percent;
+
+    // Strict validation: prevent negative, NaN, or excessive percentages
+    for (const [label, val] of [['L1', l1], ['L2', l2], ['L3', l3], ['L4', l4]]) {
+      if (isNaN(val) || val < 0 || val > 50) {
+        throw new Error(`Invalid ${label} percentage (${val}). Allowed range is 0% to 50%.`);
+      }
+    }
+    if (l1 + l2 + l3 + l4 > 100) {
+      throw new Error(`Combined L1–L4 commission total (${l1 + l2 + l3 + l4}%) cannot exceed 100%.`);
+    }
+
+    const l1En = updates.l1_enabled !== undefined ? (updates.l1_enabled ? 1 : 0) : (existing.l1_enabled ? 1 : 0);
+    const l2En = updates.l2_enabled !== undefined ? (updates.l2_enabled ? 1 : 0) : (existing.l2_enabled ? 1 : 0);
+    const l3En = updates.l3_enabled !== undefined ? (updates.l3_enabled ? 1 : 0) : (existing.l3_enabled ? 1 : 0);
+    const l4En = updates.l4_enabled !== undefined ? (updates.l4_enabled ? 1 : 0) : (existing.l4_enabled ? 1 : 0);
+
+    const policyApproved = updates.policy_approved !== undefined
+      ? (updates.policy_approved ? 1 : 0)
+      : (existing.policy_approved ? 1 : 0);
+
+    const calcBasePolicy = updates.calculation_base_policy
+      ? String(updates.calculation_base_policy).trim()
+      : existing.calculation_base_policy;
+    const calcBaseDesc = updates.calculation_base_description
+      ? String(updates.calculation_base_description).trim()
+      : existing.calculation_base_description;
+
+    const nowIso = new Date().toISOString();
+
+    db.run(`
+      UPDATE mg_commission_config SET
+        l1_percent = ?, l2_percent = ?, l3_percent = ?, l4_percent = ?,
+        l1_enabled = ?, l2_enabled = ?, l3_enabled = ?, l4_enabled = ?,
+        calculation_base_policy = ?,
+        calculation_base_description = ?,
+        policy_approved = ?,
+        policy_approved_by = CASE WHEN ? = 1 THEN ? ELSE policy_approved_by END,
+        policy_approved_at = CASE WHEN ? = 1 THEN ? ELSE policy_approved_at END,
+        updated_by = ?,
+        updated_at = ?
+      WHERE config_type = ?
+    `, [
+      l1, l2, l3, l4,
+      l1En, l2En, l3En, l4En,
+      calcBasePolicy, calcBaseDesc,
+      policyApproved,
+      policyApproved, adminId,
+      policyApproved, nowIso,
+      adminId, nowIso,
+      configType
+    ]);
+
+    const updated = this.getConfig(configType);
+
+    // Record immutable audit entry (historical transactions remain untouched!)
+    db.run(`
+      INSERT INTO mg_commission_config_audit (
+        config_type, previous_config_json, new_config_json, changed_by, reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `, [
+      configType,
+      JSON.stringify(existing),
+      JSON.stringify(updated),
+      adminId,
+      (reason || 'Admin Commission Update').trim(),
+      nowIso
+    ]);
+
+    persistDatabase();
+    return updated;
+  },
+
+  getConfigAuditLogs(limit = 50) {
+    const db = getDb();
+    if (!db) return [];
+    const res = db.exec('SELECT * FROM mg_commission_config_audit ORDER BY audit_id DESC LIMIT ?', [limit]);
+    return rowsToArray(res);
+  },
+
+  getCommissionLedger({ type = null, limit = 100 } = {}) {
+    const db = getDb();
+    if (!db) return [];
+    let sql = `
+      SELECT l.*,
+             bu.name AS buyer_name,
+             ben.name AS beneficiary_name
+      FROM mg_upline_commission_ledger l
+      LEFT JOIN mg_members bu ON UPPER(bu.member_id) = UPPER(l.buyer_member_id)
+      LEFT JOIN mg_members ben ON UPPER(ben.member_id) = UPPER(l.beneficiary_member_id)
+    `;
+    const params = [];
+    if (type && type !== 'ALL') {
+      sql += ' WHERE l.commission_type = ?';
+      params.push(type);
+    }
+    sql += ' ORDER BY l.commission_id DESC LIMIT ?';
+    params.push(Number(limit) || 100);
+    return rowsToArray(db.exec(sql, params));
+  },
+
+  // =========================================================================
+  // 2. PRODUCT PURCHASE – REFERRAL MG COIN COMMISSION (CONFIGURABLE L1–L4)
+  //    Destination: MG Coin Wallet (mg_unified_wallets.mg_coin_balance)
+  //    Calculation Base: Eligible Product Subtotal after Discounts (Excl. Delivery/Tax)
+  //    Triggered ONLY on Paid / Verified / Delivered orders (NEVER on Pending/Failed)
+  // =========================================================================
+  distributeProductPurchaseCommission(orderId, buyerShoppingUserId, eligibleSubtotalAfterDiscount, options = {}) {
+    const db = getDb();
+    if (!db) return { success: false, skipped: true, reason: 'DB not initialized' };
+
+    const baseAmount = Math.round((Number(eligibleSubtotalAfterDiscount) || 0) * 100) / 100;
+    if (baseAmount <= 0 || !orderId || !buyerShoppingUserId) {
+      return { success: true, skipped: true, reason: 'Zero eligible commissionable subtotal' };
+    }
+
+    const config = this.getConfig('PRODUCT_PURCHASE_MG_COIN');
+    if (!config || !config.policy_approved) {
+      return { success: true, skipped: true, reason: 'Product purchase commission policy awaiting Admin approval' };
+    }
+
+    // Lookup buyer in MG Members via unified shopping_user_id mapping
+    const buyer = membershipService.getMemberByShoppingUser(buyerShoppingUserId);
+    if (!buyer || !buyer.sponsor_id) {
+      return { success: true, skipped: true, reason: 'Buyer is non-member or has no sponsor' };
+    }
+
+    const tiers = [
+      { level: 1, percent: Number(config.l1_percent) || 0, enabled: Boolean(config.l1_enabled) },
+      { level: 2, percent: Number(config.l2_percent) || 0, enabled: Boolean(config.l2_enabled) },
+      { level: 3, percent: Number(config.l3_percent) || 0, enabled: Boolean(config.l3_enabled) },
+      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) }
+    ];
+
+    const nowIso = new Date().toISOString();
+    const distributed = [];
+    const visited = new Set([buyer.member_id.toUpperCase()]);
+    let currentSponsor = buyer.sponsor_id.trim().toUpperCase();
+
+    const useOuterTx = Boolean(options.inTransaction);
+    if (!useOuterTx) db.run('BEGIN TRANSACTION');
+    try {
+      for (const tier of tiers) {
+        if (!currentSponsor) break;
+        if (visited.has(currentSponsor)) break;
+        visited.add(currentSponsor);
+
+        const spRes = db.exec(
+          'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
+          [currentSponsor]
+        );
+        if (!spRes[0] || !spRes[0].values[0]) break;
+        const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
+
+        if (tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
+          const commissionAmount = Math.round(((baseAmount * tier.percent) / 100) * 100) / 100;
+          if (commissionAmount > 0) {
+            // Idempotency check (UNIQUE index also enforces at DB level)
+            const dupRes = db.exec(
+              "SELECT commission_id FROM mg_upline_commission_ledger WHERE commission_type = 'PRODUCT_PURCHASE_MG_COIN' AND source_id = ? AND UPPER(beneficiary_member_id) = ? AND upline_level = ?",
+              [String(orderId), benMemberId.toUpperCase(), tier.level]
+            );
+            if (!dupRes[0] || !dupRes[0].values[0]) {
+              db.run(`
+                INSERT INTO mg_upline_commission_ledger (
+                  commission_type, source_id, buyer_member_id, beneficiary_member_id,
+                  upline_level, commission_percent, calculation_base_policy, calculation_base_amount,
+                  credited_amount, destination_wallet, status, created_at
+                ) VALUES ('PRODUCT_PURCHASE_MG_COIN', ?, ?, ?, ?, ?, ?, ?, ?, 'MG_COIN', 'CREDITED', ?)
+              `, [
+                String(orderId), buyer.member_id, benMemberId,
+                tier.level, tier.percent, config.calculation_base_policy, baseAmount,
+                commissionAmount, nowIso
+              ]);
+
+              // Credit MG Coin Wallet strictly
+              db.run(`
+                INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+                VALUES (?, ?, 0.0, ?, 0.0, 0.0, ?)
+                ON CONFLICT(member_id) DO UPDATE SET
+                  mg_coin_balance = mg_coin_balance + ?,
+                  updated_at = ?
+              `, [benUserId, benMemberId, commissionAmount, nowIso, commissionAmount, nowIso]);
+
+              const balRes = db.exec('SELECT mg_coin_balance FROM mg_unified_wallets WHERE member_id = ?', [benMemberId]);
+              const balAfter = balRes[0]?.values[0]?.[0] || commissionAmount;
+
+              db.run(`
+                INSERT INTO mg_unified_wallet_transactions (
+                  member_id, wallet_type, type, category, amount, balance_after,
+                  reference_id, description, created_at
+                ) VALUES (?, 'MG_COIN', 'CREDIT', 'PRODUCT_PURCHASE_COMMISSION', ?, ?, ?, ?, ?)
+              `, [
+                benMemberId, commissionAmount, balAfter, String(orderId),
+                `L${tier.level} (${tier.percent}%) Product Purchase MG Coin Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
+                nowIso
+              ]);
+
+              distributed.push({
+                level: tier.level,
+                beneficiary: benMemberId,
+                name: benName,
+                percent: tier.percent,
+                baseAmount,
+                creditedAmount: commissionAmount,
+                wallet: 'MG_COIN'
+              });
+            }
+          }
+        }
+
+        currentSponsor = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
+      }
+
+      if (!useOuterTx) {
+        db.run('COMMIT');
+        persistDatabase();
+      }
+      return { success: true, orderId, baseAmount, policy: config.calculation_base_policy, distributed };
+    } catch (err) {
+      if (!useOuterTx) {
+        try { db.run('ROLLBACK'); } catch (_) {}
+      }
+      throw err;
+    }
+  },
+
+  // Reverse Product Purchase MG Coin Commissions cleanly upon Cancellation / Refund
+  reverseProductPurchaseCommission(orderId, reason = 'Order cancelled / refunded') {
+    const db = getDb();
+    if (!db || !orderId) return { success: false, reversed: [] };
+
+    const rows = rowsToArray(db.exec(
+      "SELECT * FROM mg_upline_commission_ledger WHERE commission_type = 'PRODUCT_PURCHASE_MG_COIN' AND source_id = ? AND status = 'CREDITED'",
+      [String(orderId)]
+    ));
+    if (rows.length === 0) return { success: true, reversed: [] };
+
+    const nowIso = new Date().toISOString();
+    const reversed = [];
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      for (const r of rows) {
+        db.run(
+          "UPDATE mg_upline_commission_ledger SET status = 'REVERSED', reversed_at = ?, reversal_reason = ? WHERE commission_id = ? AND status = 'CREDITED'",
+          [nowIso, reason, r.commission_id]
+        );
+
+        db.run(
+          'UPDATE mg_unified_wallets SET mg_coin_balance = MAX(0.0, mg_coin_balance - ?), updated_at = ? WHERE UPPER(member_id) = ?',
+          [r.credited_amount, nowIso, r.beneficiary_member_id.toUpperCase()]
+        );
+
+        const balRes = db.exec('SELECT mg_coin_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [r.beneficiary_member_id.toUpperCase()]);
+        const balAfter = balRes[0]?.values[0]?.[0] || 0;
+
+        db.run(`
+          INSERT INTO mg_unified_wallet_transactions (
+            member_id, wallet_type, type, category, amount, balance_after,
+            reference_id, description, created_at
+          ) VALUES (?, 'MG_COIN', 'DEBIT', 'PURCHASE_COMMISSION_REVERSAL', ?, ?, ?, ?, ?)
+        `, [
+          r.beneficiary_member_id, r.credited_amount, balAfter, String(orderId),
+          `Reversal of L${r.upline_level} Product Purchase MG Coin Commission (${reason})`,
+          nowIso
+        ]);
+
+        reversed.push({
+          commissionId: r.commission_id,
+          beneficiary: r.beneficiary_member_id,
+          level: r.upline_level,
+          reversedAmount: r.credited_amount
+        });
+      }
+
+      db.run('COMMIT');
+      persistDatabase();
+      return { success: true, orderId, reversed };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  // =========================================================================
+  // 3. LEVEL UPGRADE – SHOPPING CASH COMMISSION (CONFIGURABLE L1–L4)
+  //    Destination: Shopping Cash Wallet (mg_unified_wallets.shopping_cash_balance)
+  //    Calculation Base: Actual Approved Upgrade Fee Received
+  //    Triggered ONLY on Approved & Completed Level Upgrades (NEVER Pending/Rejected)
+  // =========================================================================
+  distributeLevelUpgradeCommission(upgradeTransactionId, buyerMemberId, approvedUpgradeFee, options = {}) {
+    const db = getDb();
+    if (!db) return { success: false, skipped: true };
+
+    const baseAmount = Math.round((Number(approvedUpgradeFee) || 0) * 100) / 100;
+    if (baseAmount <= 0 || !upgradeTransactionId || !buyerMemberId) {
+      return { success: true, skipped: true, reason: 'Zero approved upgrade fee' };
+    }
+
+    const config = this.getConfig('LEVEL_UPGRADE_SHOPPING_CASH');
+    if (!config || !config.policy_approved) {
+      return { success: true, skipped: true, reason: 'Level upgrade commission policy awaiting Admin approval' };
+    }
+
+    const buyer = membershipService.getUserProfile(buyerMemberId);
+    if (!buyer || !buyer.sponsor_id) {
+      return { success: true, skipped: true, reason: 'Upgrading member has no sponsor' };
+    }
+
+    const tiers = [
+      { level: 1, percent: Number(config.l1_percent) || 0, enabled: Boolean(config.l1_enabled) },
+      { level: 2, percent: Number(config.l2_percent) || 0, enabled: Boolean(config.l2_enabled) },
+      { level: 3, percent: Number(config.l3_percent) || 0, enabled: Boolean(config.l3_enabled) },
+      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) }
+    ];
+
+    const nowIso = new Date().toISOString();
+    const distributed = [];
+    const visited = new Set([buyer.member_id.toUpperCase()]);
+    let currentSponsor = buyer.sponsor_id.trim().toUpperCase();
+
+    const useOuterTx = Boolean(options.inTransaction);
+    if (!useOuterTx) db.run('BEGIN TRANSACTION');
+    try {
+      for (const tier of tiers) {
+        if (!currentSponsor) break;
+        if (visited.has(currentSponsor)) break;
+        visited.add(currentSponsor);
+
+        const spRes = db.exec(
+          'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
+          [currentSponsor]
+        );
+        if (!spRes[0] || !spRes[0].values[0]) break;
+        const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
+
+        if (tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
+          const commissionAmount = Math.round(((baseAmount * tier.percent) / 100) * 100) / 100;
+          if (commissionAmount > 0) {
+            const dupRes = db.exec(
+              "SELECT commission_id FROM mg_upline_commission_ledger WHERE commission_type = 'LEVEL_UPGRADE_SHOPPING_CASH' AND source_id = ? AND UPPER(beneficiary_member_id) = ? AND upline_level = ?",
+              [String(upgradeTransactionId), benMemberId.toUpperCase(), tier.level]
+            );
+            if (!dupRes[0] || !dupRes[0].values[0]) {
+              db.run(`
+                INSERT INTO mg_upline_commission_ledger (
+                  commission_type, source_id, buyer_member_id, beneficiary_member_id,
+                  upline_level, commission_percent, calculation_base_policy, calculation_base_amount,
+                  credited_amount, destination_wallet, status, created_at
+                ) VALUES ('LEVEL_UPGRADE_SHOPPING_CASH', ?, ?, ?, ?, ?, ?, ?, ?, 'SHOPPING_CASH', 'CREDITED', ?)
+              `, [
+                String(upgradeTransactionId), buyer.member_id, benMemberId,
+                tier.level, tier.percent, config.calculation_base_policy, baseAmount,
+                commissionAmount, nowIso
+              ]);
+
+              // Credit Shopping Cash Wallet strictly (NEVER mixed with MG Coin or Referral Income!)
+              db.run(`
+                INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+                VALUES (?, ?, ?, 0.0, 0.0, 0.0, ?)
+                ON CONFLICT(member_id) DO UPDATE SET
+                  shopping_cash_balance = shopping_cash_balance + ?,
+                  updated_at = ?
+              `, [benUserId, benMemberId, commissionAmount, nowIso, commissionAmount, nowIso]);
+
+              const balRes = db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE member_id = ?', [benMemberId]);
+              const balAfter = balRes[0]?.values[0]?.[0] || commissionAmount;
+
+              db.run(`
+                INSERT INTO mg_unified_wallet_transactions (
+                  member_id, wallet_type, type, category, amount, balance_after,
+                  reference_id, description, created_at
+                ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?)
+              `, [
+                benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
+                `L${tier.level} (${tier.percent}%) Level Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
+                nowIso
+              ]);
+
+              distributed.push({
+                level: tier.level,
+                beneficiary: benMemberId,
+                name: benName,
+                percent: tier.percent,
+                baseAmount,
+                creditedAmount: commissionAmount,
+                wallet: 'SHOPPING_CASH'
+              });
+            }
+          }
+        }
+
+        currentSponsor = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
+      }
+
+      if (!useOuterTx) {
+        db.run('COMMIT');
+        persistDatabase();
+      }
+      return { success: true, upgradeTransactionId, baseAmount, policy: config.calculation_base_policy, distributed };
+    } catch (err) {
+      if (!useOuterTx) {
+        try { db.run('ROLLBACK'); } catch (_) {}
+      }
+      throw err;
+    }
+  },
+
+  // =========================================================================
+  // 4. SHOPPING CHECKOUT – AUTHORITATIVE MG WALLET PREVIEW, ATOMIC DEBIT & REVERSAL
+  // =========================================================================
+  getCheckoutWalletPreview(shoppingUserId, eligibleSubtotal = 0, deliveryCharge = 0) {
+    const db = getDb();
+    if (!db || !shoppingUserId) {
+      return { isMgMember: false, shoppingCashBalance: 0, mgCoinBalance: 0, maxShoppingCashAllowed: 0, maxMgCoinAllowed: 0 };
+    }
+
+    const member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    if (!member) {
+      return { isMgMember: false, shoppingCashBalance: 0, mgCoinBalance: 0, maxShoppingCashAllowed: 0, maxMgCoinAllowed: 0 };
+    }
+
+    const wRes = db.exec(
+      'SELECT shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?',
+      [member.member_id.toUpperCase()]
+    );
+    const shoppingCashBalance = Number(wRes[0]?.values[0]?.[0] || 0);
+    const mgCoinBalance = Number(wRes[0]?.values[0]?.[1] || 0);
+
+    const cleanSub = Math.max(0, Number(eligibleSubtotal) || 0);
+    const cleanDel = Math.max(0, Number(deliveryCharge) || 0);
+
+    // Approved wallet checkout rules (Delivery charge strictly excluded from wallet coverage):
+    // - Shopping Cash can cover up to 100% of eligible PRODUCT subtotal ONLY (NEVER covers delivery charge!)
+    // - MG Coins can cover up to 50% of eligible merchandise subtotal (1 Coin = ₹1, mutually exclusive with Shopping Cash)
+    const maxShoppingCashAllowed = Math.min(shoppingCashBalance, cleanSub);
+    const maxMgCoinAllowed = Math.min(mgCoinBalance, Math.floor(cleanSub * 0.50));
+
+    return {
+      isMgMember: true,
+      memberId: member.member_id,
+      membershipStatus: member.membership_status,
+      shoppingCashBalance,
+      mgCoinBalance,
+      withdrawalCashBalance: Number(wRes[0]?.values[0]?.[2] || 0),
+      maxShoppingCashAllowed,
+      maxMgCoinAllowed,
+      deliveryCharge: cleanDel,
+      deliveryChargeExcludedFromWallet: true,
+      mutualExclusionRule: 'Shopping Cash and MG Coins cannot be combined on the same order. Delivery charges must be paid separately.'
+    };
+  },
+
+  debitCheckoutWalletAtomic({ orderId, orderNumber, shoppingUserId, walletType, amount }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const cleanAmt = Math.round((Number(amount) || 0) * 100) / 100;
+    if (cleanAmt <= 0) return { success: true, debited: false, amount: 0 };
+
+    if (walletType !== 'SHOPPING_CASH' && walletType !== 'MG_COIN') {
+      throw new Error(`Invalid checkout wallet type: ${walletType}`);
+    }
+
+    const member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    if (!member) {
+      throw new Error('MG Member profile not found for this Shopping account.');
+    }
+
+    // Strict Idempotency Guard: prevent duplicate debit on retries for same orderId
+    const existingRes = db.exec(
+      'SELECT debit_id, wallet_type, debited_amount, status FROM mg_checkout_wallet_debits WHERE order_id = ?',
+      [String(orderId)]
+    );
+    if (existingRes[0] && existingRes[0].values[0]) {
+      return {
+        success: true,
+        debited: false,
+        duplicatePrevented: true,
+        memberId: member.member_id,
+        walletType: existingRes[0].values[0][1],
+        amount: existingRes[0].values[0][2]
+      };
+    }
+
+    const col = walletType === 'SHOPPING_CASH' ? 'shopping_cash_balance' : 'mg_coin_balance';
+    const nowIso = new Date().toISOString();
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      const balRes = db.exec(`SELECT ${col} FROM mg_unified_wallets WHERE UPPER(member_id) = ?`, [member.member_id.toUpperCase()]);
+      const currentBal = Number(balRes[0]?.values[0]?.[0] || 0);
+      if (currentBal < cleanAmt) {
+        throw new Error(`Insufficient ${walletType === 'SHOPPING_CASH' ? 'Shopping Cash' : 'MG Coin'} balance (Available: ${currentBal}, Required: ${cleanAmt}).`);
+      }
+
+      const newBal = Math.round((currentBal - cleanAmt) * 100) / 100;
+      db.run(`UPDATE mg_unified_wallets SET ${col} = ?, updated_at = ? WHERE UPPER(member_id) = ?`, [
+        newBal, nowIso, member.member_id.toUpperCase()
+      ]);
+
+      db.run(`
+        INSERT INTO mg_checkout_wallet_debits (
+          order_id, order_number, shopping_user_id, member_id, wallet_type, debited_amount, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'DEBITED', ?)
+      `, [String(orderId), String(orderNumber || orderId), String(shoppingUserId), member.member_id, walletType, cleanAmt, nowIso]);
+
+      db.run(`
+        INSERT INTO mg_unified_wallet_transactions (
+          member_id, wallet_type, type, category, amount, balance_after,
+          reference_id, description, created_at
+        ) VALUES (?, ?, 'DEBIT', 'SHOPPING_CHECKOUT_DEBIT', ?, ?, ?, ?, ?)
+      `, [
+        member.member_id, walletType, cleanAmt, newBal, String(orderId),
+        `${walletType === 'SHOPPING_CASH' ? `₹${cleanAmt} Shopping Cash` : `${cleanAmt} MG Coins`} redeemed on Shopping Order #${orderNumber || orderId}`,
+        nowIso
+      ]);
+
+      db.run('COMMIT');
+      persistDatabase();
+
+      return {
+        success: true,
+        debited: true,
+        duplicatePrevented: false,
+        memberId: member.member_id,
+        walletType,
+        amount: cleanAmt,
+        balanceAfter: newBal
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  reverseCheckoutWalletAtomic({ orderId, orderNumber, reason = 'Order cancelled / payment failed' }) {
+    const db = getDb();
+    if (!db || !orderId) return { success: true, reversed: false };
+
+    const rec = rowToObj(db.exec(
+      "SELECT * FROM mg_checkout_wallet_debits WHERE order_id = ? AND status = 'DEBITED'",
+      [String(orderId)]
+    ), 0);
+    if (!rec) return { success: true, reversed: false };
+
+    const col = rec.wallet_type === 'SHOPPING_CASH' ? 'shopping_cash_balance' : 'mg_coin_balance';
+    const nowIso = new Date().toISOString();
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(
+        "UPDATE mg_checkout_wallet_debits SET status = 'REVERSED', reversed_at = ?, reversal_reason = ? WHERE debit_id = ? AND status = 'DEBITED'",
+        [nowIso, reason, rec.debit_id]
+      );
+
+      db.run(`UPDATE mg_unified_wallets SET ${col} = ${col} + ?, updated_at = ? WHERE UPPER(member_id) = ?`, [
+        rec.debited_amount, nowIso, rec.member_id.toUpperCase()
+      ]);
+
+      const balRes = db.exec(`SELECT ${col} FROM mg_unified_wallets WHERE UPPER(member_id) = ?`, [rec.member_id.toUpperCase()]);
+      const balAfter = Number(balRes[0]?.values[0]?.[0] || rec.debited_amount);
+
+      db.run(`
+        INSERT INTO mg_unified_wallet_transactions (
+          member_id, wallet_type, type, category, amount, balance_after,
+          reference_id, description, created_at
+        ) VALUES (?, ?, 'CREDIT', 'SHOPPING_ORDER_REFUND_REVERSAL', ?, ?, ?, ?, ?)
+      `, [
+        rec.member_id, rec.wallet_type, rec.debited_amount, balAfter, String(orderId),
+        `Refund reversal of ${rec.wallet_type === 'SHOPPING_CASH' ? `₹${rec.debited_amount} Shopping Cash` : `${rec.debited_amount} MG Coins`} for Order #${orderNumber || rec.order_number} (${reason})`,
+        nowIso
+      ]);
+
+      db.run('COMMIT');
+      persistDatabase();
+
+      return {
+        success: true,
+        reversed: true,
+        memberId: rec.member_id,
+        walletType: rec.wallet_type,
+        refundedAmount: rec.debited_amount,
+        balanceAfter: balAfter
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  }
+};

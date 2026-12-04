@@ -1,0 +1,162 @@
+{
+  "passed": 22,
+  "failed": 0,
+  "total": 22,
+  "timestamp": "2026-12-04T15:47:49.339Z",
+  "results": [
+    {
+      "num": 1,
+      "name": "Existing ₹1,100 Starter migration preserves all existing members, IDs & balances (0 variance)",
+      "status": "PASS",
+      "ms": 465,
+      "evidence": "Pre-migration members=87, Starter backfilled=87, L1-L7=7 intact, MG00000 ACTIVE"
+    },
+    {
+      "num": 2,
+      "name": "Admin creates new plans: Growth (₹2,000 / 1_YEAR), Premium (₹3,000 / 6_MONTHS), Elite (₹5,000 / CUSTOM 45d)",
+      "status": "PASS",
+      "ms": 78,
+      "evidence": "Created/Loaded GROWTH(PLAN_GROWTH_2000), PREMIUM(PLAN_PREMIUM_3000), ELITE(PLAN_ELITE_5000)"
+    },
+    {
+      "num": 3,
+      "name": "Admin updates plan duration & price -> creates new plan version + audit log (original ₹1,100 protected)",
+      "status": "PASS",
+      "ms": 60,
+      "evidence": "Starter fee edit blocked (HTTP 400); VTESTQPL1 versioned v1→v2 (₹2,500/90d → ₹2,750/730d) + audit recorded"
+    },
+    {
+      "num": 4,
+      "name": "Same Shopping user joins Starter ₹1,100 and purchases Growth ₹2,000 under single login",
+      "status": "PASS",
+      "ms": 271,
+      "evidence": "Member MG71949 activated Starter (ENR-STARTER-MX95QQ7Q-EGR) and submitted Growth (ENR-GROWTH-MX95QQ94-DYI)"
+    },
+    {
+      "num": 5,
+      "name": "Same member purchases Premium – ₹3,000",
+      "status": "PASS",
+      "ms": 17,
+      "evidence": "Member MG71949 submitted Premium enrollment (ENR-PREMIUM-MX95QQ9G-XVF)"
+    },
+    {
+      "num": 6,
+      "name": "Same member purchases Elite – ₹5,000",
+      "status": "PASS",
+      "ms": 15,
+      "evidence": "Member MG71949 submitted Elite enrollment (ENR-ELITE-MX95QQ9Y-3JZ)"
+    },
+    {
+      "num": 9,
+      "name": "Separate payment approval per plan (approving Growth does NOT auto-approve Premium or Elite)",
+      "status": "PASS",
+      "ms": 84,
+      "evidence": "Growth approved independently while Premium & Elite stayed PAYMENT_SUBMITTED; then approved individually"
+    },
+    {
+      "num": 7,
+      "name": "One member holds all 4 plans (Starter + Growth + Premium + Elite) ACTIVE simultaneously",
+      "status": "PASS",
+      "ms": 18,
+      "evidence": "Active plans for MG71949: [STARTER, GROWTH, PREMIUM, ELITE]"
+    },
+    {
+      "num": 8,
+      "name": "All 4 plans share ONE single canonical MG Member ID & single Referral Link",
+      "status": "PASS",
+      "ms": 14,
+      "evidence": "All 4 enrollments bound to single Member ID=MG71949 and link /join/MG71949"
+    },
+    {
+      "num": 10,
+      "name": "Separate Level Tracking per plan (isolated L1–L7 rules per plan)",
+      "status": "PASS",
+      "ms": 13,
+      "evidence": "L1 Upgrade/Slot Incentive isolated: Starter=₹1,100/₹1000, Growth=₹2,000/₹1800, Elite=₹5,000/₹4500"
+    },
+    {
+      "num": 11,
+      "name": "Separate Seniority Counter per plan (Growth/Premium/Elite counters isolated from Starter)",
+      "status": "PASS",
+      "ms": 21,
+      "evidence": "Same Member MG71949 Seniority -> Starter=#83, Growth=#1, Premium=#1, Elite=#1"
+    },
+    {
+      "num": 12,
+      "name": "Separate Slot Completion Counter per plan (5 Growth approvals open Slot 1 in Growth ONLY)",
+      "status": "PASS",
+      "ms": 668,
+      "evidence": "5 Growth activations opened Slot #1 in Growth for MG71949 (Incentive ₹1800)"
+    },
+    {
+      "num": 13,
+      "name": "Slot completion in Growth does NOT affect Starter, Premium, or Elite queues/slots",
+      "status": "PASS",
+      "ms": 12,
+      "evidence": "Verified strict isolation: Growth slots=1, Starter=0, Premium=0, Elite=0"
+    },
+    {
+      "num": 14,
+      "name": "Plan-wise referral attribution records plan_id & sponsor accurately",
+      "status": "PASS",
+      "ms": 5,
+      "evidence": "Growth report shows 11 attributions, ₹270 credited"
+    },
+    {
+      "num": 15,
+      "name": "Zero duplicate/multiplied referral commission when sponsor owns all 4 plans",
+      "status": "PASS",
+      "ms": 142,
+      "evidence": "1 Growth referral for 4-plan sponsor credited strictly ₹20 (1x, zero multiplication); Elite toggle-OFF credited ₹0"
+    },
+    {
+      "num": 16,
+      "name": "Plan-wise income summary displays separate breakdown for Starter, Growth, Premium, Elite",
+      "status": "PASS",
+      "ms": 13,
+      "evidence": "Growth Row: Ref=₹100, Level=₹1800; Starter Row: Level=₹0"
+    },
+    {
+      "num": 17,
+      "name": "Consolidated read-only income display sums without merging real wallet ledgers",
+      "status": "PASS",
+      "ms": 11,
+      "evidence": "Consolidated Read-Only: RefWallet=₹100, LevelApproved=₹1800, Total=₹1900"
+    },
+    {
+      "num": 18,
+      "name": "Withdrawal eligibility rules unchanged (₹500 min referral + plan-scoped level eligibility)",
+      "status": "PASS",
+      "ms": 14,
+      "evidence": "₹100 referral withdrawal blocked (min ₹500 preserved); Growth L1 eligibility=1/5 slots & 5/3 refs"
+    },
+    {
+      "num": 19,
+      "name": "Time-based plan expiry lifecycle: ACTIVE -> 15d GRACE_PERIOD -> EXPIRED (pauses upgrades, balances safe) -> RENEWED",
+      "status": "PASS",
+      "ms": 70,
+      "evidence": "Elite transitioned ACTIVE→GRACE_PERIOD→EXPIRED (Option A blocked; Starter/Growth & wallets untouched)→RENEWED (count=1, events=4)"
+    },
+    {
+      "num": 20,
+      "name": "Lifetime plan (Starter ₹1,100) NEVER expires even 50 years in future",
+      "status": "PASS",
+      "ms": 3,
+      "evidence": "Starter enrollment ENR-STARTER-MX95QQ7Q-EGR evaluated at 2076-01-01 -> status=ACTIVE, expiry_date=null"
+    },
+    {
+      "num": 21,
+      "name": "Duplicate enrollment guard & concurrent double-approval credit protection",
+      "status": "PASS",
+      "ms": 260,
+      "evidence": "Duplicate enrollment blocked (400); Double-approval credit prevented (0 delta); Concurrent Premium seniorities=#2, #3"
+    },
+    {
+      "num": 22,
+      "name": "Existing Shopping Checkout (Delivery Charge excluded from Shopping Cash) & MG Wallets remain 100% intact",
+      "status": "PASS",
+      "ms": 5,
+      "evidence": "Checkout preview for MG71949: Subtotal=₹500, Delivery=₹40, MaxShoppingCash=₹500, FinalPayable=₹40; Catalog=10 products"
+    }
+  ]
+}

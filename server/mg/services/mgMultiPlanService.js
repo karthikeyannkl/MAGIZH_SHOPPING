@@ -1,0 +1,1701 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { getDb, persistDatabase } from '../../db.js';
+import { ORIGINAL_STARTER_PLAN_ID } from '../mgSchema.js';
+import { membershipService } from './membershipService.js';
+import { referralService } from './referralService.js';
+import { mgWalletService } from './mgWalletService.js';
+import { mgCommissionService } from './mgCommissionService.js';
+import { mgSeniorityQueueService } from './mgSeniorityQueueService.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const UPLOADS_ROOT = path.join(__dirname, '..', '..', 'uploads');
+
+function rowsToArray(res) {
+  if (!res[0]) return [];
+  const cols = res[0].columns;
+  return res[0].values.map((row) => {
+    const obj = {};
+    cols.forEach((c, idx) => (obj[c] = row[idx]));
+    return obj;
+  });
+}
+
+function rowToObj(res, idx = 0) {
+  if (!res[0] || !res[0].values[idx]) return null;
+  const cols = res[0].columns;
+  const obj = {};
+  cols.forEach((c, i) => (obj[c] = res[0].values[idx][i]));
+  return obj;
+}
+
+function saveBase64Screenshot(dataUrl, filePrefix) {
+  if (!dataUrl || typeof dataUrl !== 'string') return '';
+  const trimmed = dataUrl.trim();
+  if (!trimmed.startsWith('data:image/')) return trimmed;
+  const match = trimmed.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/i);
+  if (!match) throw new Error('Invalid image format. Only PNG, JPG, JPEG, WEBP, or GIF images are allowed.');
+  const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0) throw new Error('Uploaded payment screenshot is empty.');
+  if (buffer.length > 6 * 1024 * 1024) throw new Error('Screenshot exceeds 6 MB limit.');
+  const dir = path.join(UPLOADS_ROOT, 'screenshots');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const safePrefix = filePrefix.replace(/[^A-Za-z0-9_-]/g, '');
+  const filename = `${safePrefix}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}.${ext}`;
+  fs.writeFileSync(path.join(dir, filename), buffer);
+  return `/uploads/screenshots/${filename}`;
+}
+
+export function resolveDurationDays(durationType, customDays = null) {
+  switch (durationType) {
+    case '3_MONTHS':
+      return 90;
+    case '6_MONTHS':
+      return 180;
+    case '1_YEAR':
+      return 365;
+    case '2_YEARS':
+      return 730;
+    case 'LIFETIME':
+      return null;
+    case 'CUSTOM': {
+      const d = Number(customDays);
+      if (isNaN(d) || d < 1 || d > 36500) {
+        throw new Error('Custom duration must be a valid positive number of days (1 to 36500).');
+      }
+      return Math.floor(d);
+    }
+    default:
+      throw new Error(`Unsupported duration type: ${durationType}`);
+  }
+}
+
+function addDaysIso(baseIso, days) {
+  if (days === null || days === undefined) return null;
+  const dt = new Date(baseIso);
+  dt.setUTCDate(dt.getUTCDate() + Number(days));
+  return dt.toISOString();
+}
+
+function buildDefaultLevelsForNewPlan(joiningAmount) {
+  const base = Number(joiningAmount) || 1100;
+  const scale = Math.max(1, Math.round((base / 1100) * 10) / 10);
+  const round100 = (n) => Math.max(100, Math.round(n / 100) * 100);
+  return [
+    { level_number: 1, name: 'Level 1 (Entry)', upgrade_amount: base, required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(1000 * scale), referral_qualification_required: 3 },
+    { level_number: 2, name: 'Level 2 (Bronze)', upgrade_amount: round100(3500 * scale), required_qualifying_count: 10, max_slots_per_member: 10, incentive_amount_per_slot: round100(1000 * scale), referral_qualification_required: 6 },
+    { level_number: 3, name: 'Level 3 (Silver)', upgrade_amount: round100(7000 * scale), required_qualifying_count: 10, max_slots_per_member: 10, incentive_amount_per_slot: round100(2000 * scale), referral_qualification_required: 9 },
+    { level_number: 4, name: 'Level 4 (Gold)', upgrade_amount: round100(15000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(6000 * scale), referral_qualification_required: 12 },
+    { level_number: 5, name: 'Level 5 (Diamond)', upgrade_amount: round100(25000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(10000 * scale), referral_qualification_required: 15 },
+    { level_number: 6, name: 'Level 6 (Crown)', upgrade_amount: round100(40000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(16000 * scale), referral_qualification_required: 18 },
+    { level_number: 7, name: 'Level 7 (Ambassador)', upgrade_amount: round100(60000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(24000 * scale), referral_qualification_required: 21 }
+  ];
+}
+
+export const mgMultiPlanService = {
+  // =========================================================================
+  // 1. ADMIN PLAN MANAGEMENT (CRUD, VERSIONING, DURATION & AUDIT)
+  // =========================================================================
+  listPlans({ includeInactive = false } = {}) {
+    const db = getDb();
+    if (!db) return [];
+    let sql = 'SELECT * FROM mg_membership_plans';
+    if (!includeInactive) sql += " WHERE status = 'ACTIVE'";
+    sql += ' ORDER BY is_original_plan DESC, joining_amount ASC, created_at ASC';
+    const plans = rowsToArray(db.exec(sql));
+
+    return plans.map((p) => {
+      let benefits = [];
+      try { benefits = JSON.parse(p.benefits_json || '[]'); } catch (_) {}
+      const activeCnt = db.exec(
+        "SELECT COUNT(*) FROM mg_member_plan_enrollments WHERE plan_id = ? AND enrollment_status IN ('ACTIVE','GRACE_PERIOD')",
+        [p.plan_id]
+      )[0]?.values[0]?.[0] || 0;
+      const pendingCnt = db.exec(
+        "SELECT COUNT(*) FROM mg_member_plan_enrollments WHERE plan_id = ? AND enrollment_status IN ('PENDING_PAYMENT','PAYMENT_SUBMITTED')",
+        [p.plan_id]
+      )[0]?.values[0]?.[0] || 0;
+      const expiredCnt = db.exec(
+        "SELECT COUNT(*) FROM mg_member_plan_enrollments WHERE plan_id = ? AND enrollment_status = 'EXPIRED'",
+        [p.plan_id]
+      )[0]?.values[0]?.[0] || 0;
+      const levelCnt = db.exec(
+        'SELECT COUNT(*) FROM mg_plan_level_configurations WHERE plan_id = ?',
+        [p.plan_id]
+      )[0]?.values[0]?.[0] || 0;
+
+      return {
+        ...p,
+        benefits,
+        referral_payout_enabled: Boolean(p.referral_payout_enabled),
+        is_original_plan: Boolean(p.is_original_plan),
+        stats: {
+          activeMembers: activeCnt,
+          pendingApprovals: pendingCnt,
+          expiredMembers: expiredCnt,
+          configuredLevels: levelCnt
+        }
+      };
+    });
+  },
+
+  getPlan(planIdOrCode) {
+    const db = getDb();
+    if (!db || !planIdOrCode) return null;
+    const clean = String(planIdOrCode).trim();
+    const row = rowToObj(
+      db.exec('SELECT * FROM mg_membership_plans WHERE plan_id = ? OR UPPER(plan_code) = ?', [clean, clean.toUpperCase()]),
+      0
+    );
+    if (!row) return null;
+    let benefits = [];
+    try { benefits = JSON.parse(row.benefits_json || '[]'); } catch (_) {}
+    const levels = this.getPlanLevels(row.plan_id);
+    const versions = rowsToArray(
+      db.exec('SELECT * FROM mg_membership_plan_versions WHERE plan_id = ? ORDER BY version_number DESC LIMIT 20', [row.plan_id])
+    );
+    return {
+      ...row,
+      benefits,
+      referral_payout_enabled: Boolean(row.referral_payout_enabled),
+      is_original_plan: Boolean(row.is_original_plan),
+      levels,
+      versions
+    };
+  },
+
+  createPlan(payload = {}, adminId = 'Admin') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const planName = String(payload.plan_name || payload.planName || '').trim();
+    const rawCode = String(payload.plan_code || payload.planCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    const joiningAmount = Number(payload.joining_amount ?? payload.joiningAmount);
+    const durationType = String(payload.duration_type || payload.durationType || '1_YEAR').toUpperCase();
+    const durationDays = resolveDurationDays(durationType, payload.duration_days ?? payload.durationDays);
+    const graceDays = Math.max(0, Number(payload.grace_period_days ?? payload.gracePeriodDays ?? 15));
+
+    if (!planName || planName.length < 2) throw new Error('Plan name is required (minimum 2 characters).');
+    if (!rawCode || rawCode.length < 2) throw new Error('Unique plan code is required (e.g., GROWTH, PREMIUM, ELITE).');
+    if (isNaN(joiningAmount) || joiningAmount <= 0) throw new Error('Joining amount must be greater than ₹0.');
+
+    const dup = db.exec('SELECT plan_id FROM mg_membership_plans WHERE UPPER(plan_code) = ?', [rawCode]);
+    if (dup[0] && dup[0].values[0]) {
+      throw new Error(`Plan code "${rawCode}" already exists. Please choose a unique plan code.`);
+    }
+
+    const planId = `PLAN_${rawCode}_${Math.round(joiningAmount)}`;
+    const description = String(payload.description || '').trim();
+    const benefitsArr = Array.isArray(payload.benefits)
+      ? payload.benefits.map((b) => String(b).trim()).filter(Boolean)
+      : typeof payload.benefits === 'string'
+        ? payload.benefits.split('\n').map((s) => s.trim()).filter(Boolean)
+        : [];
+
+    const actCash = Math.max(0, Number(payload.activation_shopping_cash ?? payload.activationShoppingCash ?? 0));
+    const actCoins = Math.max(0, Number(payload.activation_mg_coins ?? payload.activationMgCoins ?? 0));
+    const refEnabled = Boolean(payload.referral_payout_enabled ?? payload.referralPayoutEnabled ?? false) ? 1 : 0;
+    const t1 = Math.max(0, Number(payload.referral_tier1_amount ?? 20));
+    const t2 = Math.max(0, Number(payload.referral_tier2_amount ?? 30));
+    const t3 = Math.max(0, Number(payload.referral_tier3_amount ?? 50));
+    const t4 = Math.max(0, Number(payload.referral_tier4_amount ?? 100));
+    const status = payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    const nowIso = new Date().toISOString();
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(`
+        INSERT INTO mg_membership_plans (
+          plan_id, plan_code, plan_name, joining_amount,
+          duration_type, duration_days, grace_period_days,
+          description, benefits_json,
+          activation_shopping_cash, activation_mg_coins,
+          referral_payout_enabled, referral_tier1_amount, referral_tier2_amount, referral_tier3_amount, referral_tier4_amount,
+          is_original_plan, status, current_version, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?)
+      `, [
+        planId, rawCode, planName, joiningAmount,
+        durationType, durationDays, graceDays,
+        description, JSON.stringify(benefitsArr),
+        actCash, actCoins,
+        refEnabled, t1, t2, t3, t4,
+        status, adminId, nowIso, nowIso
+      ]);
+
+      const snapshot = {
+        plan_id: planId,
+        plan_code: rawCode,
+        plan_name: planName,
+        joining_amount: joiningAmount,
+        duration_type: durationType,
+        duration_days: durationDays,
+        grace_period_days: graceDays,
+        activation_shopping_cash: actCash,
+        activation_mg_coins: actCoins,
+        referral_payout_enabled: Boolean(refEnabled),
+        referral_tier1_amount: t1,
+        referral_tier2_amount: t2,
+        referral_tier3_amount: t3,
+        referral_tier4_amount: t4
+      };
+
+      db.run(`
+        INSERT INTO mg_membership_plan_versions (
+          plan_id, version_number, config_snapshot_json, changed_by, change_reason, created_at
+        ) VALUES (?, 1, ?, ?, ?, ?)
+      `, [planId, JSON.stringify(snapshot), adminId, payload.reason || 'Admin created new membership plan', nowIso]);
+
+      // Seed independent levels for this plan (custom levels OR Starter copy if explicitly requested OR scaled template)
+      let levelsToSeed = [];
+      if (Array.isArray(payload.levels) && payload.levels.length > 0) {
+        levelsToSeed = payload.levels;
+      } else if (payload.copyFromPlanId) {
+        levelsToSeed = this.getPlanLevels(payload.copyFromPlanId);
+      } else {
+        levelsToSeed = buildDefaultLevelsForNewPlan(joiningAmount);
+      }
+
+      for (const l of levelsToSeed) {
+        const lvlNum = Number(l.level_number);
+        const upg = Number(l.upgrade_amount) || joiningAmount;
+        const reqCnt = Math.max(1, Number(l.required_qualifying_count) || 5);
+        const maxSlots = Math.max(1, Number(l.max_slots_per_member) || 5);
+        const slotInc = Math.max(0, Number(l.incentive_amount_per_slot) || 1000);
+        const totInc = maxSlots * slotInc;
+        const refReq = Math.max(0, Number(l.referral_qualification_required ?? lvlNum * 3));
+        db.run(`
+          INSERT OR IGNORE INTO mg_plan_level_configurations (
+            plan_id, level_number, name, upgrade_amount,
+            required_qualifying_count, max_slots_per_member, incentive_amount_per_slot,
+            total_level_incentive, referral_qualification_required,
+            option_a_enabled, option_b_enabled, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+        `, [
+          planId, lvlNum, l.name || `Level ${lvlNum}`, upg,
+          reqCnt, maxSlots, slotInc, totInc, refReq,
+          l.option_a_enabled === false ? 0 : 1,
+          l.option_b_enabled === false ? 0 : 1,
+          nowIso, nowIso
+        ]);
+      }
+
+      db.run(`
+        INSERT INTO mg_admin_configuration_audit (
+          entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+        ) VALUES ('MEMBERSHIP_PLAN', ?, 'CREATE', NULL, ?, ?, ?, ?)
+      `, [planId, JSON.stringify(snapshot), adminId, payload.reason || 'Admin created membership plan', nowIso]);
+
+      db.run('COMMIT');
+      persistDatabase();
+      return this.getPlan(planId);
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  updatePlan(planId, updates = {}, adminId = 'Admin', reason = 'Admin Plan Configuration Update') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const existing = this.getPlan(planId);
+    if (!existing) throw new Error(`Membership plan "${planId}" not found.`);
+
+    // Protect original ₹1,100 Starter plan core fee & rules against accidental modification
+    if (existing.is_original_plan && updates.joining_amount !== undefined && Number(updates.joining_amount) !== 1100) {
+      throw new Error('The original ₹1,100 Starter plan joining amount is protected and cannot be changed.');
+    }
+
+    const planName = updates.plan_name !== undefined ? String(updates.plan_name).trim() : existing.plan_name;
+    const joiningAmount = updates.joining_amount !== undefined ? Number(updates.joining_amount) : existing.joining_amount;
+    if (isNaN(joiningAmount) || joiningAmount <= 0) throw new Error('Joining amount must be greater than ₹0.');
+
+    const durationType = updates.duration_type !== undefined
+      ? String(updates.duration_type).toUpperCase()
+      : existing.duration_type;
+    const durationDays = updates.duration_type !== undefined || updates.duration_days !== undefined
+      ? resolveDurationDays(durationType, updates.duration_days ?? existing.duration_days)
+      : existing.duration_days;
+    const graceDays = updates.grace_period_days !== undefined
+      ? Math.max(0, Number(updates.grace_period_days))
+      : existing.grace_period_days;
+
+    const description = updates.description !== undefined ? String(updates.description).trim() : existing.description;
+    const benefitsArr = updates.benefits !== undefined
+      ? (Array.isArray(updates.benefits)
+          ? updates.benefits.map((b) => String(b).trim()).filter(Boolean)
+          : String(updates.benefits).split('\n').map((s) => s.trim()).filter(Boolean))
+      : existing.benefits;
+
+    const actCash = updates.activation_shopping_cash !== undefined
+      ? Math.max(0, Number(updates.activation_shopping_cash))
+      : existing.activation_shopping_cash;
+    const actCoins = updates.activation_mg_coins !== undefined
+      ? Math.max(0, Number(updates.activation_mg_coins))
+      : existing.activation_mg_coins;
+    const refEnabled = updates.referral_payout_enabled !== undefined
+      ? (updates.referral_payout_enabled ? 1 : 0)
+      : (existing.referral_payout_enabled ? 1 : 0);
+    const t1 = updates.referral_tier1_amount !== undefined ? Math.max(0, Number(updates.referral_tier1_amount)) : existing.referral_tier1_amount;
+    const t2 = updates.referral_tier2_amount !== undefined ? Math.max(0, Number(updates.referral_tier2_amount)) : existing.referral_tier2_amount;
+    const t3 = updates.referral_tier3_amount !== undefined ? Math.max(0, Number(updates.referral_tier3_amount)) : existing.referral_tier3_amount;
+    const t4 = updates.referral_tier4_amount !== undefined ? Math.max(0, Number(updates.referral_tier4_amount)) : existing.referral_tier4_amount;
+    const status = updates.status === 'INACTIVE' ? 'INACTIVE' : updates.status === 'ACTIVE' ? 'ACTIVE' : existing.status;
+
+    const nextVersion = Number(existing.current_version || 1) + 1;
+    const nowIso = new Date().toISOString();
+
+    const newSnap = {
+      plan_id: existing.plan_id,
+      plan_code: existing.plan_code,
+      plan_name: planName,
+      joining_amount: joiningAmount,
+      duration_type: durationType,
+      duration_days: durationDays,
+      grace_period_days: graceDays,
+      activation_shopping_cash: actCash,
+      activation_mg_coins: actCoins,
+      referral_payout_enabled: Boolean(refEnabled),
+      referral_tier1_amount: t1,
+      referral_tier2_amount: t2,
+      referral_tier3_amount: t3,
+      referral_tier4_amount: t4,
+      status
+    };
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(`
+        UPDATE mg_membership_plans SET
+          plan_name = ?, joining_amount = ?,
+          duration_type = ?, duration_days = ?, grace_period_days = ?,
+          description = ?, benefits_json = ?,
+          activation_shopping_cash = ?, activation_mg_coins = ?,
+          referral_payout_enabled = ?,
+          referral_tier1_amount = ?, referral_tier2_amount = ?, referral_tier3_amount = ?, referral_tier4_amount = ?,
+          status = ?, current_version = ?, updated_at = ?
+        WHERE plan_id = ?
+      `, [
+        planName, joiningAmount,
+        durationType, durationDays, graceDays,
+        description, JSON.stringify(benefitsArr),
+        actCash, actCoins,
+        refEnabled, t1, t2, t3, t4,
+        status, nextVersion, nowIso, existing.plan_id
+      ]);
+
+      db.run(`
+        INSERT INTO mg_membership_plan_versions (
+          plan_id, version_number, config_snapshot_json, changed_by, change_reason, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `, [existing.plan_id, nextVersion, JSON.stringify(newSnap), adminId, (reason || 'Admin Plan Update').trim(), nowIso]);
+
+      db.run(`
+        INSERT INTO mg_admin_configuration_audit (
+          entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+        ) VALUES ('MEMBERSHIP_PLAN', ?, 'UPDATE', ?, ?, ?, ?, ?)
+      `, [existing.plan_id, JSON.stringify(existing), JSON.stringify(newSnap), adminId, (reason || 'Admin Plan Update').trim(), nowIso]);
+
+      db.run('COMMIT');
+      persistDatabase();
+      return this.getPlan(existing.plan_id);
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  // =========================================================================
+  // 2. PLAN-SPECIFIC LEVEL CONFIGURATION (INDEPENDENT L1–L7 & FUTURE L8+)
+  // =========================================================================
+  getPlanLevels(planId) {
+    const db = getDb();
+    if (!db) return [];
+    return rowsToArray(
+      db.exec('SELECT * FROM mg_plan_level_configurations WHERE plan_id = ? ORDER BY level_number ASC', [planId])
+    ).map((l) => ({
+      ...l,
+      option_a_enabled: Boolean(l.option_a_enabled),
+      option_b_enabled: Boolean(l.option_b_enabled)
+    }));
+  },
+
+  getPlanLevel(planId, levelNumber) {
+    const db = getDb();
+    if (!db) return null;
+    const l = rowToObj(
+      db.exec('SELECT * FROM mg_plan_level_configurations WHERE plan_id = ? AND level_number = ?', [planId, Number(levelNumber)]),
+      0
+    );
+    if (!l) return null;
+    return { ...l, option_a_enabled: Boolean(l.option_a_enabled), option_b_enabled: Boolean(l.option_b_enabled) };
+  },
+
+  upsertPlanLevel(planId, levelData = {}, adminId = 'Admin', reason = 'Admin Plan Level Update') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const plan = this.getPlan(planId);
+    if (!plan) throw new Error(`Plan "${planId}" not found.`);
+
+    const lvlNum = Number(levelData.level_number);
+    if (isNaN(lvlNum) || lvlNum < 1) throw new Error('Valid level_number (>= 1) is required.');
+
+    const existing = this.getPlanLevel(plan.plan_id, lvlNum);
+    const name = String(levelData.name || existing?.name || `Level ${lvlNum}`).trim();
+    const upgAmt = Number(levelData.upgrade_amount ?? existing?.upgrade_amount ?? plan.joining_amount);
+    const reqCnt = Math.max(1, Number(levelData.required_qualifying_count ?? existing?.required_qualifying_count ?? 5));
+    const maxSlots = Math.max(1, Number(levelData.max_slots_per_member ?? existing?.max_slots_per_member ?? 5));
+    const slotInc = Math.max(0, Number(levelData.incentive_amount_per_slot ?? existing?.incentive_amount_per_slot ?? 1000));
+    const totalInc = maxSlots * slotInc;
+    const refReq = Math.max(0, Number(levelData.referral_qualification_required ?? existing?.referral_qualification_required ?? lvlNum * 3));
+    const optA = levelData.option_a_enabled !== undefined ? (levelData.option_a_enabled ? 1 : 0) : (existing ? (existing.option_a_enabled ? 1 : 0) : 1);
+    const optB = levelData.option_b_enabled !== undefined ? (levelData.option_b_enabled ? 1 : 0) : (existing ? (existing.option_b_enabled ? 1 : 0) : 1);
+    const status = levelData.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    const nowIso = new Date().toISOString();
+
+    if (existing) {
+      db.run(`
+        UPDATE mg_plan_level_configurations SET
+          name = ?, upgrade_amount = ?, required_qualifying_count = ?,
+          max_slots_per_member = ?, incentive_amount_per_slot = ?, total_level_incentive = ?,
+          referral_qualification_required = ?, option_a_enabled = ?, option_b_enabled = ?,
+          status = ?, updated_at = ?
+        WHERE plan_id = ? AND level_number = ?
+      `, [name, upgAmt, reqCnt, maxSlots, slotInc, totalInc, refReq, optA, optB, status, nowIso, plan.plan_id, lvlNum]);
+    } else {
+      db.run(`
+        INSERT INTO mg_plan_level_configurations (
+          plan_id, level_number, name, upgrade_amount,
+          required_qualifying_count, max_slots_per_member, incentive_amount_per_slot,
+          total_level_incentive, referral_qualification_required,
+          option_a_enabled, option_b_enabled, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [plan.plan_id, lvlNum, name, upgAmt, reqCnt, maxSlots, slotInc, totalInc, refReq, optA, optB, status, nowIso, nowIso]);
+    }
+
+    const updated = this.getPlanLevel(plan.plan_id, lvlNum);
+    db.run(`
+      INSERT INTO mg_admin_configuration_audit (
+        entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+      ) VALUES ('PLAN_LEVEL_CONFIG', ?, ?, ?, ?, ?, ?, ?)
+    `, [
+      `${plan.plan_id}:L${lvlNum}`,
+      existing ? 'UPDATE' : 'CREATE',
+      existing ? JSON.stringify(existing) : null,
+      JSON.stringify(updated),
+      adminId,
+      (reason || 'Admin plan level rule update').trim(),
+      nowIso
+    ]);
+
+    persistDatabase();
+    return updated;
+  },
+
+  // =========================================================================
+  // 3. MULTI-PLAN ENROLLMENT, PAYMENT PROOF & SEPARATE ADMIN APPROVAL
+  // =========================================================================
+  enrollInPlan({
+    shoppingUserId,
+    memberId,
+    planId,
+    name,
+    email,
+    phone,
+    sponsorId,
+    paymentUtr = '',
+    paymentScreenshotData = '',
+    paymentScreenshotUrl = '',
+    paymentMethod = 'UPI',
+    idempotencyKey = null
+  }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const plan = this.getPlan(planId);
+    if (!plan) throw new Error(`Membership plan "${planId}" not found.`);
+    if (plan.status !== 'ACTIVE') throw new Error(`Plan "${plan.plan_name}" is currently inactive.`);
+
+    // Idempotency replay check
+    if (idempotencyKey) {
+      const idemRow = rowToObj(db.exec('SELECT * FROM mg_member_plan_enrollments WHERE idempotency_key = ?', [String(idempotencyKey)]), 0);
+      if (idemRow) {
+        return { success: true, alreadyEnrolled: true, duplicatePrevented: true, enrollment: idemRow };
+      }
+    }
+
+    // Resolve or initialize the member's SINGLE canonical MGxxxxx Member ID (NEVER create a second Member ID!)
+    let member = memberId
+      ? membershipService.getUserProfile(memberId)
+      : membershipService.getMemberByShoppingUser(shoppingUserId, email || null, phone || null);
+
+    if (!member) {
+      if (!shoppingUserId || String(shoppingUserId).toLowerCase() === 'cust-guest') {
+        throw new Error('Authenticated Shopping account is required to purchase a membership plan.');
+      }
+      const joined = membershipService.joinFromShoppingUser({
+        shoppingUserId,
+        name,
+        email,
+        phone,
+        sponsorId
+      });
+      member = joined.member;
+    }
+
+    const cleanMemberId = member.member_id.trim().toUpperCase();
+
+    // Prevent duplicate active or pending enrollment for the same member + same plan
+    const existingEnr = rowToObj(
+      db.exec(
+        "SELECT * FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? AND enrollment_status IN ('PENDING_PAYMENT', 'PAYMENT_SUBMITTED', 'ACTIVE', 'GRACE_PERIOD') LIMIT 1",
+        [cleanMemberId, plan.plan_id]
+      ),
+      0
+    );
+    if (existingEnr) {
+      // Refresh live expiry first in case it just passed grace period
+      const refreshed = this.evaluateEnrollmentExpiry(existingEnr.enrollment_id);
+      if (refreshed && refreshed.enrollment_status !== 'EXPIRED') {
+        throw new Error(
+          `Member ${cleanMemberId} already has an ${refreshed.enrollment_status} enrollment (${refreshed.enrollment_id}) in "${plan.plan_name}". Duplicate plan enrollment is blocked.`
+        );
+      }
+    }
+
+    let storedShot = (paymentScreenshotUrl || '').trim();
+    if (paymentScreenshotData && String(paymentScreenshotData).trim().startsWith('data:image/')) {
+      storedShot = saveBase64Screenshot(paymentScreenshotData, `PLAN_${plan.plan_code}_${cleanMemberId}`);
+    } else if (storedShot.startsWith('data:image/')) {
+      storedShot = saveBase64Screenshot(storedShot, `PLAN_${plan.plan_code}_${cleanMemberId}`);
+    }
+
+    const cleanUtr = String(paymentUtr || '').trim();
+    const hasPaymentProof = cleanUtr.length > 0;
+    const enrollmentId = `ENR-${plan.plan_code}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+    const nowIso = new Date().toISOString();
+
+    const snapshot = {
+      plan_id: plan.plan_id,
+      plan_code: plan.plan_code,
+      plan_name: plan.plan_name,
+      version_number: plan.current_version,
+      joining_amount: plan.joining_amount,
+      duration_type: plan.duration_type,
+      duration_days: plan.duration_days,
+      grace_period_days: plan.grace_period_days,
+      activation_shopping_cash: plan.activation_shopping_cash,
+      activation_mg_coins: plan.activation_mg_coins,
+      referral_payout_enabled: Boolean(plan.referral_payout_enabled),
+      referral_tier1_amount: plan.referral_tier1_amount,
+      referral_tier2_amount: plan.referral_tier2_amount,
+      referral_tier3_amount: plan.referral_tier3_amount,
+      referral_tier4_amount: plan.referral_tier4_amount
+    };
+
+    const resolvedSponsor = member.sponsor_id || (sponsorId ? String(sponsorId).trim().toUpperCase() : null);
+
+    db.run(`
+      INSERT INTO mg_member_plan_enrollments (
+        enrollment_id, member_id, shopping_user_id, plan_id, plan_code,
+        plan_version_id, config_snapshot_json, joining_amount,
+        payment_method, payment_utr, payment_screenshot_url,
+        payment_status, approval_status, enrollment_status,
+        current_level, activation_date, expiry_date, grace_until, renewal_count,
+        sponsor_id, idempotency_key, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, 1, NULL, NULL, NULL, 0, ?, ?, ?, ?)
+    `, [
+      enrollmentId,
+      cleanMemberId,
+      member.shopping_user_id || shoppingUserId || cleanMemberId,
+      plan.plan_id,
+      plan.plan_code,
+      plan.current_version || 1,
+      JSON.stringify(snapshot),
+      plan.joining_amount,
+      paymentMethod || 'UPI',
+      cleanUtr,
+      storedShot,
+      hasPaymentProof ? 'SUBMITTED' : 'PENDING',
+      hasPaymentProof ? 'PAYMENT_SUBMITTED' : 'PENDING_PAYMENT',
+      resolvedSponsor,
+      idempotencyKey ? String(idempotencyKey) : null,
+      nowIso,
+      nowIso
+    ]);
+
+    persistDatabase();
+    return {
+      success: true,
+      alreadyEnrolled: false,
+      duplicatePrevented: false,
+      memberId: cleanMemberId,
+      enrollment: this.getEnrollment(enrollmentId)
+    };
+  },
+
+  submitEnrollmentPayment(enrollmentId, { paymentUtr, paymentScreenshotData = '', paymentScreenshotUrl = '', paymentMethod = 'UPI' }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const enr = this.getEnrollment(enrollmentId);
+    if (!enr) throw new Error(`Enrollment "${enrollmentId}" not found.`);
+    if (!paymentUtr || !String(paymentUtr).trim()) throw new Error('Bank UTR / Transaction Reference is required.');
+    if (enr.enrollment_status === 'ACTIVE') throw new Error('Enrollment is already active.');
+
+    let storedShot = (paymentScreenshotUrl || '').trim();
+    if (paymentScreenshotData && String(paymentScreenshotData).trim().startsWith('data:image/')) {
+      storedShot = saveBase64Screenshot(paymentScreenshotData, `PLAN_${enr.plan_code}_${enr.member_id}`);
+    } else if (storedShot.startsWith('data:image/')) {
+      storedShot = saveBase64Screenshot(storedShot, `PLAN_${enr.plan_code}_${enr.member_id}`);
+    }
+
+    const nowIso = new Date().toISOString();
+    db.run(`
+      UPDATE mg_member_plan_enrollments SET
+        payment_method = ?,
+        payment_utr = ?,
+        payment_screenshot_url = COALESCE(NULLIF(?, ''), payment_screenshot_url),
+        payment_status = 'SUBMITTED',
+        approval_status = 'PENDING',
+        enrollment_status = 'PAYMENT_SUBMITTED',
+        updated_at = ?
+      WHERE enrollment_id = ?
+    `, [paymentMethod || 'UPI', String(paymentUtr).trim(), storedShot, nowIso, enrollmentId]);
+
+    persistDatabase();
+    return { success: true, enrollment: this.getEnrollment(enrollmentId) };
+  },
+
+  getEnrollment(enrollmentId) {
+    const db = getDb();
+    if (!db) return null;
+    const row = rowToObj(db.exec('SELECT * FROM mg_member_plan_enrollments WHERE enrollment_id = ?', [enrollmentId]), 0);
+    if (!row) return null;
+    try { row.config_snapshot = JSON.parse(row.config_snapshot_json || '{}'); } catch (_) { row.config_snapshot = {}; }
+    return row;
+  },
+
+  approveEnrollment(enrollmentId, adminId = 'Admin', adminNotes = 'Approved plan enrollment payment') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const enr = this.getEnrollment(enrollmentId);
+    if (!enr) throw new Error(`Enrollment "${enrollmentId}" not found.`);
+
+    // Strict Idempotency Check: never double-activate or double-credit wallets/referrals!
+    const actIdemKey = `ACT-CREDIT-${enr.enrollment_id}`;
+    const alreadyCredited = db.exec('SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?', [actIdemKey]);
+    if (enr.approval_status === 'APPROVED' && enr.enrollment_status === 'ACTIVE') {
+      return {
+        success: true,
+        alreadyApproved: true,
+        duplicatePrevented: true,
+        message: 'Enrollment already approved. Duplicate activation and wallet credit prevented.',
+        enrollment: enr
+      };
+    }
+
+    const plan = this.getPlan(enr.plan_id);
+    if (!plan) throw new Error(`Associated plan "${enr.plan_id}" not found.`);
+    const snap = enr.config_snapshot && enr.config_snapshot.plan_id ? enr.config_snapshot : plan;
+
+    const cleanMemberId = enr.member_id.trim().toUpperCase();
+    const member = membershipService.getUserProfile(cleanMemberId);
+    if (!member) throw new Error(`Member ${cleanMemberId} not found.`);
+
+    const nowIso = new Date().toISOString();
+    const durationDays = snap.duration_type === 'LIFETIME' ? null : (snap.duration_days ?? plan.duration_days ?? null);
+    const graceDays = Number(snap.grace_period_days ?? plan.grace_period_days ?? 15);
+    const expiryDate = durationDays ? addDaysIso(nowIso, durationDays) : null;
+    const graceUntil = expiryDate ? addDaysIso(expiryDate, graceDays) : null;
+
+    const actCash = Number(snap.activation_shopping_cash ?? 0);
+    const actCoins = Number(snap.activation_mg_coins ?? 0);
+
+    let seniorityAssigned = null;
+    let referralResult = null;
+    let walletsCredited = { shoppingCash: 0, mgCoins: 0 };
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      // 1. Mark enrollment APPROVED & ACTIVE
+      db.run(`
+        UPDATE mg_member_plan_enrollments SET
+          payment_status = 'APPROVED',
+          approval_status = 'APPROVED',
+          enrollment_status = 'ACTIVE',
+          activation_date = ?,
+          expiry_date = ?,
+          grace_until = ?,
+          reviewed_by = ?,
+          reviewed_at = ?,
+          admin_notes = ?,
+          updated_at = ?
+        WHERE enrollment_id = ?
+      `, [nowIso, expiryDate, graceUntil, adminId, nowIso, adminNotes || 'Approved', nowIso, enr.enrollment_id]);
+
+      // 2. Log expiry/activation lifecycle record
+      db.run(`
+        INSERT INTO mg_plan_expiry_records (
+          enrollment_id, member_id, plan_id, event_type,
+          previous_expiry_date, new_expiry_date, renewal_payment_utr, renewal_amount,
+          processed_by, notes, created_at
+        ) VALUES (?, ?, ?, 'ACTIVATED', NULL, ?, ?, ?, ?, ?, ?)
+      `, [
+        enr.enrollment_id, cleanMemberId, plan.plan_id,
+        expiryDate, enr.payment_utr || '', enr.joining_amount,
+        adminId, `Plan "${plan.plan_name}" activated (${snap.duration_type})`, nowIso
+      ]);
+
+      // 3. Ensure common member profile status is ACTIVE (NEVER creates a new Member ID!)
+      if (member.membership_status !== 'ACTIVE') {
+        db.run(
+          "UPDATE mg_members SET membership_status = 'ACTIVE', membership_activated_at = COALESCE(membership_activated_at, ?), updated_at = ? WHERE UPPER(member_id) = ?",
+          [nowIso, nowIso, cleanMemberId]
+        );
+      }
+
+      // 4. Atomic Idempotent Activation Wallet Credits (Only if configured for this plan & not yet credited!)
+      if ((!alreadyCredited[0] || !alreadyCredited[0].values[0]) && (actCash > 0 || actCoins > 0)) {
+        db.run(`
+          INSERT INTO mg_plan_financial_idempotency (
+            idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+          ) VALUES (?, 'PLAN_ACTIVATION_CREDIT', ?, ?, ?, ?, ?)
+        `, [actIdemKey, cleanMemberId, plan.plan_id, enr.enrollment_id, actCash + actCoins, nowIso]);
+
+        db.run(`
+          INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+          VALUES (?, ?, ?, ?, 0.0, 0.0, ?)
+          ON CONFLICT(member_id) DO UPDATE SET
+            shopping_cash_balance = shopping_cash_balance + ?,
+            mg_coin_balance = mg_coin_balance + ?,
+            updated_at = ?
+        `, [member.id, cleanMemberId, actCash, actCoins, nowIso, actCash, actCoins, nowIso]);
+
+        const balRes = db.exec('SELECT shopping_cash_balance, mg_coin_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanMemberId]);
+        const [newCashBal, newCoinBal] = balRes[0]?.values[0] || [actCash, actCoins];
+
+        if (actCash > 0) {
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'PLAN_ACTIVATION_BONUS', ?, ?, ?, ?, ?)
+          `, [
+            cleanMemberId, actCash, newCashBal, enr.enrollment_id,
+            `[${plan.plan_name}] Activation Shopping Cash Credit (Enrollment ${enr.enrollment_id})`,
+            nowIso
+          ]);
+          walletsCredited.shoppingCash = actCash;
+        }
+
+        if (actCoins > 0) {
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, created_at
+            ) VALUES (?, 'MG_COIN', 'CREDIT', 'PLAN_ACTIVATION_BONUS', ?, ?, ?, ?, ?)
+          `, [
+            cleanMemberId, actCoins, newCoinBal, enr.enrollment_id,
+            `[${plan.plan_name}] Activation MG Coin Credit (Enrollment ${enr.enrollment_id})`,
+            nowIso
+          ]);
+          walletsCredited.mgCoins = actCoins;
+        }
+      }
+
+      // 5. Independent Plan-Specific Level 1 Seniority Queue Entry (NEVER touches any other plan!)
+      seniorityAssigned = this.assignPlanSequentialSeniority(
+        plan.plan_id,
+        1,
+        enr.enrollment_id,
+        cleanMemberId,
+        member.id,
+        nowIso,
+        { skipPersist: true }
+      );
+
+      // If this is the original ₹1,100 Starter plan, also mirror into legacy single-plan queue for 100% backward compatibility
+      if (plan.is_original_plan) {
+        try {
+          mgSeniorityQueueService.assignSequentialSeniority(1, cleanMemberId, member.id, nowIso, { skipPersist: true });
+        } catch (_) {}
+      }
+
+      // 6. Plan-Wise Referral Attribution (ONE canonical sponsor chain, ZERO commission multiplication!)
+      const sponsorToUse = enr.sponsor_id || member.sponsor_id;
+      if (sponsorToUse) {
+        referralResult = this.distributePlanReferralAttribution(
+          enr.enrollment_id,
+          plan.plan_id,
+          cleanMemberId,
+          sponsorToUse,
+          snap,
+          { skipPersist: true }
+        );
+      }
+
+      db.run('COMMIT');
+      persistDatabase();
+
+      return {
+        success: true,
+        alreadyApproved: false,
+        duplicatePrevented: false,
+        enrollment: this.getEnrollment(enr.enrollment_id),
+        walletsCredited,
+        seniorityAssigned,
+        referralResult
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  rejectEnrollment(enrollmentId, adminId = 'Admin', reason = 'Payment verification rejected') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const enr = this.getEnrollment(enrollmentId);
+    if (!enr) throw new Error(`Enrollment "${enrollmentId}" not found.`);
+    if (enr.enrollment_status === 'ACTIVE') throw new Error('Cannot reject an already active enrollment.');
+    const nowIso = new Date().toISOString();
+    db.run(`
+      UPDATE mg_member_plan_enrollments SET
+        payment_status = 'REJECTED',
+        approval_status = 'REJECTED',
+        enrollment_status = 'REJECTED',
+        reviewed_by = ?,
+        reviewed_at = ?,
+        admin_notes = ?,
+        updated_at = ?
+      WHERE enrollment_id = ?
+    `, [adminId, nowIso, reason || 'Rejected', nowIso, enrollmentId]);
+    persistDatabase();
+    return { success: true, enrollment: this.getEnrollment(enrollmentId) };
+  },
+
+  // =========================================================================
+  // 4. INDEPENDENT PLAN-SPECIFIC SENIORITY & STRICT INCREMENTAL SLOT ENGINE
+  // =========================================================================
+  assignPlanSequentialSeniority(planId, levelNumber, enrollmentId, memberId, userId, approvalTimestamp, options = {}) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const lvl = Number(levelNumber);
+    const cleanMemberId = memberId.trim().toUpperCase();
+
+    // Prevent duplicate seniority entry for the same enrollment in the same (plan_id, level_number)
+    const existing = db.exec(
+      'SELECT queue_id, seniority_number, queue_status, is_active_head FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND enrollment_id = ?',
+      [planId, lvl, enrollmentId]
+    );
+    if (existing[0] && existing[0].values[0]) {
+      return {
+        planId,
+        levelNumber: lvl,
+        enrollmentId,
+        memberId: cleanMemberId,
+        seniorityNumber: existing[0].values[0][1],
+        queueStatus: existing[0].values[0][2],
+        isActiveHead: existing[0].values[0][3] === 1,
+        alreadyAssigned: true
+      };
+    }
+
+    // Strict independent seniority counter scoped ONLY to (plan_id, level_number)
+    const maxRes = db.exec(
+      'SELECT COALESCE(MAX(seniority_number), 0) FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ?',
+      [planId, lvl]
+    );
+    const nextSeniorityNumber = (maxRes[0]?.values[0]?.[0] || 0) + 1;
+
+    const headRes = db.exec(
+      "SELECT COUNT(*) FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND is_active_head = 1 AND queue_status = 'ACTIVE'",
+      [planId, lvl]
+    );
+    const hasHead = (headRes[0]?.values[0]?.[0] || 0) > 0;
+    const isActiveHead = !hasHead ? 1 : 0;
+    const countedFlag = isActiveHead === 1 ? 1 : 0;
+    const nowIso = new Date().toISOString();
+
+    db.run(`
+      INSERT INTO mg_plan_seniority_queues (
+        plan_id, level_number, enrollment_id, member_id, user_id,
+        seniority_number, approval_timestamp, active_slots_earned,
+        current_slot_progress, counted_in_slot_engine, is_active_head,
+        queue_status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'ACTIVE', ?)
+    `, [planId, lvl, enrollmentId, cleanMemberId, userId, nextSeniorityNumber, approvalTimestamp || nowIso, countedFlag, isActiveHead, nowIso]);
+
+    this.evaluatePlanSlotOpenings(planId, lvl, options);
+
+    if (!options.skipPersist) persistDatabase();
+    return {
+      planId,
+      levelNumber: lvl,
+      enrollmentId,
+      memberId: cleanMemberId,
+      seniorityNumber: nextSeniorityNumber,
+      isActiveHead: isActiveHead === 1,
+      alreadyAssigned: false
+    };
+  },
+
+  evaluatePlanSlotOpenings(planId, levelNumber, options = {}) {
+    const db = getDb();
+    if (!db) return;
+
+    const lvl = Number(levelNumber);
+    const levelCfg = this.getPlanLevel(planId, lvl);
+    if (!levelCfg) return;
+
+    const maxSlots = Math.max(1, Number(levelCfg.max_slots_per_member) || 5);
+    const reqPerSlot = Math.max(1, Number(levelCfg.required_qualifying_count) || 5);
+    const slotIncentive = Number(levelCfg.incentive_amount_per_slot) || 0;
+
+    const getOrPromoteHead = () => {
+      const headRes = db.exec(
+        "SELECT queue_id, enrollment_id, member_id, seniority_number, active_slots_earned, COALESCE(current_slot_progress, 0) FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND is_active_head = 1 AND queue_status = 'ACTIVE' LIMIT 1",
+        [planId, lvl]
+      );
+      if (headRes[0] && headRes[0].values[0]) {
+        const [queueId, enrollmentId, memberId, seniorityNumber, activeSlotsEarned, currentSlotProgress] = headRes[0].values[0];
+        return { queueId, enrollmentId, memberId, seniorityNumber, activeSlotsEarned, currentSlotProgress };
+      }
+
+      const nextHead = db.exec(
+        "SELECT queue_id, enrollment_id, member_id, seniority_number, active_slots_earned, COALESCE(current_slot_progress, 0) FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND queue_status = 'ACTIVE' ORDER BY seniority_number ASC LIMIT 1",
+        [planId, lvl]
+      );
+      if (nextHead[0] && nextHead[0].values[0]) {
+        const [queueId, enrollmentId, memberId, seniorityNumber, activeSlotsEarned] = nextHead[0].values[0];
+        db.run('UPDATE mg_plan_seniority_queues SET is_active_head = 1, current_slot_progress = 0, counted_in_slot_engine = 1 WHERE queue_id = ?', [queueId]);
+        return { queueId, enrollmentId, memberId, seniorityNumber, activeSlotsEarned, currentSlotProgress: 0 };
+      }
+      return null;
+    };
+
+    if (!getOrPromoteHead()) return;
+
+    const uncountedRes = db.exec(
+      'SELECT queue_id, member_id, seniority_number FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND COALESCE(counted_in_slot_engine, 0) = 0 ORDER BY seniority_number ASC',
+      [planId, lvl]
+    );
+    if (!uncountedRes[0] || uncountedRes[0].values.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+
+    for (const row of uncountedRes[0].values) {
+      const [activatingQueueId] = row;
+      db.run('UPDATE mg_plan_seniority_queues SET counted_in_slot_engine = 1 WHERE queue_id = ?', [activatingQueueId]);
+
+      const head = getOrPromoteHead();
+      if (!head) break;
+      if (activatingQueueId === head.queueId) continue;
+
+      const newProgress = (head.currentSlotProgress || 0) + 1;
+      if (newProgress >= reqPerSlot) {
+        const nextSlot = head.activeSlotsEarned + 1;
+        if (nextSlot <= maxSlots) {
+          try {
+            db.run(`
+              INSERT INTO mg_plan_slot_records (
+                plan_id, level_number, queue_id, enrollment_id, member_id,
+                slot_number, required_qualifying_count, completed_qualifying_count,
+                slot_opened_at, incentive_amount, eligibility_status,
+                admin_review_status, payment_status, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ELIGIBLE', 'APPROVED', 'APPROVED_FOR_PAYMENT', ?)
+            `, [planId, lvl, head.queueId, head.enrollmentId, head.memberId, nextSlot, reqPerSlot, reqPerSlot, nowIso, slotIncentive, nowIso]);
+          } catch (_) {}
+
+          db.run(
+            'UPDATE mg_plan_seniority_queues SET active_slots_earned = ?, current_slot_progress = 0 WHERE queue_id = ?',
+            [nextSlot, head.queueId]
+          );
+
+          if (nextSlot >= maxSlots) {
+            db.run("UPDATE mg_plan_seniority_queues SET queue_status = 'COMPLETED', is_active_head = 0, current_slot_progress = 0 WHERE queue_id = ?", [head.queueId]);
+            const nextCand = db.exec(
+              "SELECT queue_id FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND queue_status = 'ACTIVE' ORDER BY seniority_number ASC LIMIT 1",
+              [planId, lvl]
+            );
+            if (nextCand[0] && nextCand[0].values[0]) {
+              db.run('UPDATE mg_plan_seniority_queues SET is_active_head = 1, current_slot_progress = 0 WHERE queue_id = ?', [nextCand[0].values[0][0]]);
+            }
+          }
+        }
+      } else {
+        db.run('UPDATE mg_plan_seniority_queues SET current_slot_progress = ? WHERE queue_id = ?', [newProgress, head.queueId]);
+      }
+    }
+
+    if (!options.skipPersist) persistDatabase();
+  },
+
+  // =========================================================================
+  // 5. PLAN-WISE REFERRAL ATTRIBUTION (ZERO DUPLICATION, ZERO MULTIPLICATION)
+  // =========================================================================
+  distributePlanReferralAttribution(sourceEnrollmentId, planId, newMemberId, directSponsorId, planConfig, options = {}) {
+    const db = getDb();
+    if (!db) return { distributed: [] };
+
+    const payoutEnabled = Boolean(planConfig.referral_payout_enabled);
+    const tiers = [
+      { tier: 1, amount: Number(planConfig.referral_tier1_amount ?? 20) },
+      { tier: 2, amount: Number(planConfig.referral_tier2_amount ?? 30) },
+      { tier: 3, amount: Number(planConfig.referral_tier3_amount ?? 50) },
+      { tier: 4, amount: Number(planConfig.referral_tier4_amount ?? 100) }
+    ];
+
+    const nowIso = new Date().toISOString();
+    const distributed = [];
+    const visited = new Set([newMemberId.trim().toUpperCase()]);
+    let currentBeneficiary = directSponsorId ? directSponsorId.trim().toUpperCase() : null;
+
+    for (const rate of tiers) {
+      if (!currentBeneficiary) break;
+      if (visited.has(currentBeneficiary)) break;
+      visited.add(currentBeneficiary);
+
+      const uRes = db.exec(
+        'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
+        [currentBeneficiary]
+      );
+      if (!uRes[0] || !uRes[0].values[0]) break;
+      const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = uRes[0].values[0];
+
+      // Check whether this beneficiary has an EXPIRED enrollment on THIS plan (beyond 15-day grace)
+      const benPlanEnr = rowToObj(
+        db.exec('SELECT enrollment_id, enrollment_status FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? ORDER BY created_at DESC LIMIT 1', [benMemberId.toUpperCase(), planId]),
+        0
+      );
+      const isPlanExpired = benPlanEnr && benPlanEnr.enrollment_status === 'EXPIRED';
+
+      // Idempotency guard: UNIQUE(source_enrollment_id, beneficiary_member_id, referral_tier)
+      const dupAttr = db.exec(
+        'SELECT attribution_id FROM mg_plan_referral_attributions WHERE source_enrollment_id = ? AND UPPER(beneficiary_member_id) = ? AND referral_tier = ?',
+        [sourceEnrollmentId, benMemberId.toUpperCase(), rate.tier]
+      );
+
+      if (!dupAttr[0] || !dupAttr[0].values[0]) {
+        const shouldCredit = payoutEnabled && benStatus === 'ACTIVE' && !isPlanExpired && rate.amount > 0;
+        const commStatus = isPlanExpired ? 'PAUSED_EXPIRED' : shouldCredit ? 'CREDITED' : 'TRACKED_ONLY';
+        const creditedAmt = shouldCredit ? rate.amount : 0.0;
+        const walletTxRef = shouldCredit ? `PLAN-REF-${sourceEnrollmentId}-${benMemberId}-T${rate.tier}` : null;
+
+        db.run(`
+          INSERT INTO mg_plan_referral_attributions (
+            source_enrollment_id, plan_id, new_member_id, beneficiary_member_id,
+            referral_tier, commission_amount, commission_status, wallet_tx_ref, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [sourceEnrollmentId, planId, newMemberId, benMemberId, rate.tier, creditedAmt, commStatus, walletTxRef, nowIso]);
+
+        if (shouldCredit) {
+          // Financial idempotency guard
+          const idemCheck = db.exec('SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?', [walletTxRef]);
+          if (!idemCheck[0] || !idemCheck[0].values[0]) {
+            db.run(`
+              INSERT INTO mg_plan_financial_idempotency (
+                idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+              ) VALUES (?, 'PLAN_REFERRAL_COMMISSION', ?, ?, ?, ?, ?)
+            `, [walletTxRef, benMemberId, planId, sourceEnrollmentId, creditedAmt, nowIso]);
+
+            db.run(`
+              INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+              VALUES (?, ?, 0.0, 0.0, ?, ?, ?)
+              ON CONFLICT(member_id) DO UPDATE SET
+                withdrawal_cash_balance = withdrawal_cash_balance + ?,
+                lifetime_earnings = lifetime_earnings + ?,
+                updated_at = ?
+            `, [benUserId, benMemberId, creditedAmt, creditedAmt, nowIso, creditedAmt, creditedAmt, nowIso]);
+
+            const balRes = db.exec('SELECT withdrawal_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [benMemberId.toUpperCase()]);
+            const balAfter = balRes[0]?.values[0]?.[0] || creditedAmt;
+
+            db.run(`
+              INSERT INTO mg_unified_wallet_transactions (
+                member_id, wallet_type, type, category, amount, balance_after,
+                reference_id, description, created_at
+              ) VALUES (?, 'WITHDRAWAL_CASH', 'CREDIT', 'PLAN_REFERRAL_INCOME', ?, ?, ?, ?, ?)
+            `, [
+              benMemberId, creditedAmt, balAfter, sourceEnrollmentId,
+              `[${planConfig.plan_name || planId}] Tier L${rate.tier} Referral Income from ${newMemberId}`,
+              nowIso
+            ]);
+          }
+        }
+
+        distributed.push({
+          tier: rate.tier,
+          beneficiary: benMemberId,
+          name: benName,
+          amount: creditedAmt,
+          status: commStatus
+        });
+      }
+
+      currentBeneficiary = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
+    }
+
+    if (!options.skipPersist) persistDatabase();
+    return { sourceEnrollmentId, planId, distributed };
+  },
+
+  // =========================================================================
+  // 6. PLAN-SPECIFIC OPTION A / OPTION B UPGRADE & PAYOUT WORKFLOW
+  // =========================================================================
+  checkPlanLevelEligibility(planId, enrollmentId, memberId, levelNumber) {
+    const db = getDb();
+    if (!db) return { isEligible: false };
+    const lvl = Number(levelNumber);
+    const cleanMemberId = memberId.trim().toUpperCase();
+    const levelCfg = this.getPlanLevel(planId, lvl);
+    const requiredSlots = Number(levelCfg?.max_slots_per_member || 5);
+    const requiredReferrals = Number(levelCfg?.referral_qualification_required ?? lvl * 3);
+
+    const slotsCompleted = db.exec(
+      "SELECT COUNT(*) FROM mg_plan_slot_records WHERE plan_id = ? AND enrollment_id = ? AND level_number = ? AND admin_review_status = 'APPROVED'",
+      [planId, enrollmentId, lvl]
+    )[0]?.values[0]?.[0] || 0;
+
+    // Count active direct referrals in THIS plan (for original Starter plan, also honors existing active mg_members)
+    let activeDirectCount = db.exec(
+      "SELECT COUNT(DISTINCT member_id) FROM mg_member_plan_enrollments WHERE plan_id = ? AND UPPER(sponsor_id) = ? AND enrollment_status IN ('ACTIVE', 'GRACE_PERIOD')",
+      [planId, cleanMemberId]
+    )[0]?.values[0]?.[0] || 0;
+    if (planId === ORIGINAL_STARTER_PLAN_ID) {
+      const legacyRef = db.exec(
+        "SELECT COUNT(*) FROM mg_members WHERE UPPER(sponsor_id) = ? AND membership_status = 'ACTIVE'",
+        [cleanMemberId]
+      )[0]?.values[0]?.[0] || 0;
+      activeDirectCount = Math.max(activeDirectCount, legacyRef);
+    }
+
+    const isSlotsCompleted = slotsCompleted >= requiredSlots;
+    const isReferralsCompleted = activeDirectCount >= requiredReferrals;
+    return {
+      planId,
+      enrollmentId,
+      levelNumber: lvl,
+      requiredSlots,
+      completedSlots: slotsCompleted,
+      isSlotsCompleted,
+      requiredReferrals,
+      completedReferrals: activeDirectCount,
+      isReferralsCompleted,
+      isEligible: isSlotsCompleted && isReferralsCompleted
+    };
+  },
+
+  submitPlanUpgradeOrWithdrawal({ planId, enrollmentId, memberId, currentLevel, chosenOption, bankDetails = {} }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const enr = this.evaluateEnrollmentExpiry(enrollmentId);
+    if (!enr) throw new Error(`Enrollment "${enrollmentId}" not found.`);
+    if (enr.plan_id !== planId) throw new Error('Enrollment does not belong to specified plan.');
+
+    // Approved 15-Day Grace Policy: if EXPIRED past grace period, block new OPTION_A_UPGRADE until renewed!
+    if (enr.enrollment_status === 'EXPIRED' && chosenOption === 'OPTION_A_UPGRADE') {
+      throw new Error(`Plan "${enr.plan_code}" has expired past its 15-day grace period. Please renew the plan before upgrading to the next level.`);
+    }
+
+    const lvl = Number(currentLevel);
+    const elig = this.checkPlanLevelEligibility(planId, enrollmentId, memberId, lvl);
+    if (!elig.isEligible) {
+      throw new Error(`Not eligible in this plan: Slots ${elig.completedSlots}/${elig.requiredSlots}, Active Plan Referrals ${elig.completedReferrals}/${elig.requiredReferrals}.`);
+    }
+
+    const approvedBal = db.exec(
+      "SELECT COALESCE(SUM(incentive_amount), 0) FROM mg_plan_slot_records WHERE plan_id = ? AND enrollment_id = ? AND level_number = ? AND admin_review_status = 'APPROVED' AND payment_status != 'CASH_PAID'",
+      [planId, enrollmentId, lvl]
+    )[0]?.values[0]?.[0] || 0;
+    if (approvedBal <= 0) throw new Error('No unpaid approved slot incentive balance available for this plan level.');
+
+    let upgradeFee = 0;
+    let cashWithdrawal = approvedBal;
+    if (chosenOption === 'OPTION_A_UPGRADE') {
+      const nextLvl = this.getPlanLevel(planId, lvl + 1);
+      if (!nextLvl) throw new Error(`Level ${lvl + 1} is not configured for this plan.`);
+      upgradeFee = Number(nextLvl.upgrade_amount || 0);
+      if (approvedBal < upgradeFee) {
+        throw new Error(`Approved incentive (₹${approvedBal}) is less than Level ${lvl + 1} upgrade fee (₹${upgradeFee}).`);
+      }
+      cashWithdrawal = approvedBal - upgradeFee;
+    }
+
+    const reqCode = `PL-REQ-${enr.plan_code}-${Date.now().toString(36).toUpperCase()}`;
+    const idemKey = `UPG-REQ-${enrollmentId}-L${lvl}`;
+    const existingReq = rowToObj(db.exec('SELECT * FROM mg_plan_upgrade_requests WHERE idempotency_key = ?', [idemKey]), 0);
+    if (existingReq) {
+      return { success: true, duplicatePrevented: true, request: existingReq };
+    }
+
+    const nowIso = new Date().toISOString();
+    db.run(`
+      INSERT INTO mg_plan_upgrade_requests (
+        request_code, plan_id, enrollment_id, member_id, current_level, chosen_option,
+        total_approved_incentive, next_level_upgrade_amount, requested_cash_withdrawal,
+        bank_account_holder, bank_account_number, bank_ifsc, bank_name, upi_id,
+        admin_review_status, cash_paid_status, idempotency_key, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 'UNPAID', ?, ?)
+    `, [
+      reqCode, planId, enrollmentId, memberId.trim().toUpperCase(), lvl, chosenOption,
+      approvedBal, upgradeFee, cashWithdrawal,
+      bankDetails.accountHolder || '', bankDetails.accountNumber || '', bankDetails.ifsc || '',
+      bankDetails.bankName || '', bankDetails.upiId || '',
+      idemKey, nowIso
+    ]);
+
+    persistDatabase();
+    return {
+      success: true,
+      requestCode: reqCode,
+      planId,
+      enrollmentId,
+      chosenOption,
+      totalApproved: approvedBal,
+      upgradeAmount: upgradeFee,
+      requestedCashWithdrawal: cashWithdrawal
+    };
+  },
+
+  recordPlanUpgradePayout(requestCode, utr, adminId = 'Admin', remarks = 'Plan Level Incentive Bank Transfer') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const req = rowToObj(db.exec('SELECT * FROM mg_plan_upgrade_requests WHERE request_code = ?', [requestCode]), 0);
+    if (!req) throw new Error(`Plan upgrade request "${requestCode}" not found.`);
+    if (req.cash_paid_status === 'PAID') {
+      return { success: true, alreadyPaid: true, duplicatePrevented: true, request: req };
+    }
+
+    const nowIso = new Date().toISOString();
+    let upgradeCommissions = null;
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(`
+        UPDATE mg_plan_upgrade_requests SET
+          admin_review_status = 'APPROVED',
+          cash_paid_status = 'PAID',
+          payment_reference_utr = ?,
+          payment_timestamp = ?,
+          admin_id = ?,
+          admin_remarks = ?
+        WHERE request_code = ?
+      `, [utr, nowIso, adminId, remarks, requestCode]);
+
+      db.run(`
+        UPDATE mg_plan_slot_records SET
+          payment_status = 'CASH_PAID',
+          cash_payment_date = ?,
+          cash_payment_utr = ?,
+          admin_remarks = ?
+        WHERE plan_id = ? AND enrollment_id = ? AND level_number = ? AND admin_review_status = 'APPROVED'
+      `, [nowIso, utr, remarks, req.plan_id, req.enrollment_id, req.current_level]);
+
+      if (req.chosen_option === 'OPTION_A_UPGRADE') {
+        const nextLvl = Number(req.current_level) + 1;
+        const member = membershipService.getUserProfile(req.member_id);
+        this.assignPlanSequentialSeniority(req.plan_id, nextLvl, req.enrollment_id, req.member_id, member?.id || req.member_id, nowIso, { skipPersist: true });
+        db.run('UPDATE mg_member_plan_enrollments SET current_level = ?, updated_at = ? WHERE enrollment_id = ?', [nextLvl, nowIso, req.enrollment_id]);
+
+        if (req.plan_id === ORIGINAL_STARTER_PLAN_ID && member) {
+          db.run('UPDATE mg_members SET mg_level = ?, updated_at = ? WHERE id = ?', [nextLvl, nowIso, member.id]);
+        }
+
+        if (Number(req.next_level_upgrade_amount) > 0) {
+          upgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
+            requestCode,
+            req.member_id,
+            req.next_level_upgrade_amount,
+            { inTransaction: true }
+          );
+        }
+      } else if (req.chosen_option === 'OPTION_B_CLOSE') {
+        db.run(
+          "UPDATE mg_plan_seniority_queues SET queue_status = 'CLOSED', is_active_head = 0 WHERE plan_id = ? AND enrollment_id = ? AND level_number = ?",
+          [req.plan_id, req.enrollment_id, req.current_level]
+        );
+      }
+
+      db.run('COMMIT');
+      persistDatabase();
+      return { success: true, requestCode, utr, status: 'PAID', upgradeCommissions };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  // =========================================================================
+  // 7. PLAN EXPIRY, 15-DAY GRACE PERIOD & RENEWAL ENGINE (SECTION 9)
+  // =========================================================================
+  evaluateEnrollmentExpiry(enrollmentId, nowOverride = null) {
+    const db = getDb();
+    if (!db) return null;
+    const enr = this.getEnrollment(enrollmentId);
+    if (!enr) return null;
+    if (!enr.expiry_date) return enr; // LIFETIME plan never expires!
+    if (enr.enrollment_status !== 'ACTIVE' && enr.enrollment_status !== 'GRACE_PERIOD') return enr;
+
+    const nowMs = nowOverride ? new Date(nowOverride).getTime() : Date.now();
+    const expMs = new Date(enr.expiry_date).getTime();
+    const graceMs = enr.grace_until ? new Date(enr.grace_until).getTime() : expMs + 15 * 86400000;
+    const nowIso = new Date(nowMs).toISOString();
+
+    if (nowMs > graceMs && enr.enrollment_status !== 'EXPIRED') {
+      db.run("UPDATE mg_member_plan_enrollments SET enrollment_status = 'EXPIRED', updated_at = ? WHERE enrollment_id = ?", [nowIso, enrollmentId]);
+      // Pause active queue rows ONLY for this expired enrollment (already-earned slots & balances remain 100% protected!)
+      db.run(
+        "UPDATE mg_plan_seniority_queues SET queue_status = 'PAUSED_EXPIRED', is_active_head = 0 WHERE enrollment_id = ? AND queue_status = 'ACTIVE'",
+        [enrollmentId]
+      );
+      db.run(`
+        INSERT INTO mg_plan_expiry_records (
+          enrollment_id, member_id, plan_id, event_type,
+          previous_expiry_date, new_expiry_date, processed_by, notes, created_at
+        ) VALUES (?, ?, ?, 'EXPIRED', ?, NULL, 'System', '15-day grace period elapsed; future upgrades & slot progress paused for this plan only until renewal (earned balances preserved)', ?)
+      `, [enrollmentId, enr.member_id, enr.plan_id, enr.expiry_date, nowIso]);
+      persistDatabase();
+      return this.getEnrollment(enrollmentId);
+    }
+
+    if (nowMs > expMs && nowMs <= graceMs && enr.enrollment_status === 'ACTIVE') {
+      db.run("UPDATE mg_member_plan_enrollments SET enrollment_status = 'GRACE_PERIOD', updated_at = ? WHERE enrollment_id = ?", [nowIso, enrollmentId]);
+      db.run(`
+        INSERT INTO mg_plan_expiry_records (
+          enrollment_id, member_id, plan_id, event_type,
+          previous_expiry_date, new_expiry_date, processed_by, notes, created_at
+        ) VALUES (?, ?, ?, 'GRACE_ENTERED', ?, ?, 'System', 'Plan reached expiry date; entered 15-day grace period allowing in-progress slots to finish', ?)
+      `, [enrollmentId, enr.member_id, enr.plan_id, enr.expiry_date, enr.grace_until, nowIso]);
+      persistDatabase();
+      return this.getEnrollment(enrollmentId);
+    }
+
+    return enr;
+  },
+
+  renewPlanEnrollment(enrollmentId, { paymentUtr, paymentScreenshotData = '', paymentMethod = 'UPI' }, adminId = 'Admin', autoApprove = false) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const enr = this.evaluateEnrollmentExpiry(enrollmentId);
+    if (!enr) throw new Error(`Enrollment "${enrollmentId}" not found.`);
+    const plan = this.getPlan(enr.plan_id);
+    if (!plan) throw new Error('Plan not found.');
+    if (plan.duration_type === 'LIFETIME') throw new Error('Lifetime plans do not require renewal.');
+    if (!paymentUtr || !String(paymentUtr).trim()) throw new Error('Renewal payment UTR is required.');
+
+    let shotUrl = '';
+    if (paymentScreenshotData && String(paymentScreenshotData).trim().startsWith('data:image/')) {
+      shotUrl = saveBase64Screenshot(paymentScreenshotData, `RENEW_${plan.plan_code}_${enr.member_id}`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const durationDays = plan.duration_days || 365;
+    const graceDays = Number(plan.grace_period_days ?? 15);
+    const newExpiry = addDaysIso(nowIso, durationDays);
+    const newGrace = addDaysIso(newExpiry, graceDays);
+
+    if (autoApprove) {
+      db.run(`
+        UPDATE mg_member_plan_enrollments SET
+          enrollment_status = 'ACTIVE',
+          payment_status = 'APPROVED',
+          approval_status = 'APPROVED',
+          payment_utr = ?,
+          payment_screenshot_url = COALESCE(NULLIF(?, ''), payment_screenshot_url),
+          expiry_date = ?,
+          grace_until = ?,
+          renewal_count = renewal_count + 1,
+          reviewed_by = ?,
+          reviewed_at = ?,
+          updated_at = ?
+        WHERE enrollment_id = ?
+      `, [String(paymentUtr).trim(), shotUrl, newExpiry, newGrace, adminId, nowIso, nowIso, enrollmentId]);
+
+      // Resume any paused queue rows cleanly without losing seniority position!
+      db.run(
+        "UPDATE mg_plan_seniority_queues SET queue_status = 'ACTIVE' WHERE enrollment_id = ? AND queue_status = 'PAUSED_EXPIRED'",
+        [enrollmentId]
+      );
+
+      db.run(`
+        INSERT INTO mg_plan_expiry_records (
+          enrollment_id, member_id, plan_id, event_type,
+          previous_expiry_date, new_expiry_date, renewal_payment_utr, renewal_amount,
+          processed_by, notes, created_at
+        ) VALUES (?, ?, ?, 'RENEWED', ?, ?, ?, ?, ?, 'Plan renewed & reactivated; past history preserved', ?)
+      `, [enrollmentId, enr.member_id, plan.plan_id, enr.expiry_date, newExpiry, String(paymentUtr).trim(), plan.joining_amount, adminId, nowIso]);
+    } else {
+      db.run(`
+        INSERT INTO mg_plan_expiry_records (
+          enrollment_id, member_id, plan_id, event_type,
+          previous_expiry_date, new_expiry_date, renewal_payment_utr, renewal_amount,
+          processed_by, notes, created_at
+        ) VALUES (?, ?, ?, 'RENEWAL_SUBMITTED', ?, ?, ?, ?, ?, 'Member submitted renewal payment proof', ?)
+      `, [enrollmentId, enr.member_id, plan.plan_id, enr.expiry_date, newExpiry, String(paymentUtr).trim(), plan.joining_amount, `MEMBER:${enr.member_id}`, nowIso]);
+    }
+
+    persistDatabase();
+    return {
+      success: true,
+      enrollment: this.getEnrollment(enrollmentId),
+      history: rowsToArray(db.exec('SELECT * FROM mg_plan_expiry_records WHERE enrollment_id = ? ORDER BY expiry_event_id DESC', [enrollmentId]))
+    };
+  },
+
+  // =========================================================================
+  // 8. USER MULTI-PLAN DASHBOARD, PLAN-WISE INCOME & CONSOLIDATED SUMMARY
+  // =========================================================================
+  getMemberMultiPlanDashboard(memberId) {
+    const db = getDb();
+    if (!db) return null;
+    const cleanMemberId = memberId.trim().toUpperCase();
+    const member = membershipService.getUserProfile(cleanMemberId);
+    if (!member) return null;
+
+    const allPlans = this.listPlans({ includeInactive: false });
+    const rawEnrollments = rowsToArray(
+      db.exec('SELECT * FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? ORDER BY created_at ASC', [cleanMemberId])
+    );
+
+    // Refresh expiry state for all time-based enrollments
+    const enrollments = rawEnrollments.map((e) => this.evaluateEnrollmentExpiry(e.enrollment_id) || e);
+    const enrollmentByPlan = new Map();
+    for (const e of enrollments) {
+      enrollmentByPlan.set(e.plan_id, e);
+    }
+
+    const wallets = mgWalletService.getWallets(cleanMemberId);
+    const planCards = [];
+    const planWiseIncome = [];
+    let totalPlanLevelApproved = 0;
+    let totalPlanLevelPaid = 0;
+    let totalPlanReferralIncome = 0;
+
+    for (const plan of allPlans) {
+      const enr = enrollmentByPlan.get(plan.plan_id) || null;
+      const levels = this.getPlanLevels(plan.plan_id);
+      let seniorityPositions = [];
+      let slotRecords = [];
+      let currentLevelEligibility = null;
+      let expiryHistory = [];
+      let remainingDays = null;
+
+      if (enr) {
+        if (enr.expiry_date) {
+          remainingDays = Math.ceil((new Date(enr.expiry_date).getTime() - Date.now()) / 86400000);
+        }
+        seniorityPositions = rowsToArray(db.exec(`
+          SELECT q.queue_id, q.level_number, q.seniority_number, q.active_slots_earned,
+                 COALESCE(q.current_slot_progress, 0) AS current_slot_progress,
+                 q.queue_status, q.is_active_head,
+                 COALESCE(l.required_qualifying_count, 5) AS required_qualifying_count,
+                 COALESCE(l.max_slots_per_member, 5) AS max_slots_per_member
+          FROM mg_plan_seniority_queues q
+          LEFT JOIN mg_plan_level_configurations l ON l.plan_id = q.plan_id AND l.level_number = q.level_number
+          WHERE q.enrollment_id = ?
+          ORDER BY q.level_number ASC
+        `, [enr.enrollment_id])).map((p) => ({
+          ...p,
+          levelNumber: p.level_number,
+          seniorityNumber: p.seniority_number,
+          activeSlotsEarned: p.active_slots_earned,
+          currentSlotProgress: p.current_slot_progress,
+          requiredQualifyingCount: p.required_qualifying_count,
+          maxSlotsPerMember: p.max_slots_per_member,
+          queueStatus: p.queue_status,
+          isActiveHead: p.is_active_head === 1
+        }));
+
+        slotRecords = rowsToArray(
+          db.exec('SELECT * FROM mg_plan_slot_records WHERE enrollment_id = ? ORDER BY level_number ASC, slot_number ASC', [enr.enrollment_id])
+        );
+        currentLevelEligibility = this.checkPlanLevelEligibility(plan.plan_id, enr.enrollment_id, cleanMemberId, enr.current_level || 1);
+        expiryHistory = rowsToArray(
+          db.exec('SELECT * FROM mg_plan_expiry_records WHERE enrollment_id = ? ORDER BY expiry_event_id DESC LIMIT 10', [enr.enrollment_id])
+        );
+      }
+
+      // Plan-wise Referral Income & Level Incentive calculation (strictly isolated per plan!)
+      let planRefIncome = db.exec(
+        "SELECT COALESCE(SUM(commission_amount), 0) FROM mg_plan_referral_attributions WHERE UPPER(beneficiary_member_id) = ? AND plan_id = ? AND commission_status IN ('CREDITED', 'PAID')",
+        [cleanMemberId, plan.plan_id]
+      )[0]?.values[0]?.[0] || 0;
+
+      // Include historical Starter ₹1,100 referral ledger for ORIGINAL_STARTER_PLAN_ID without double-counting
+      if (plan.is_original_plan) {
+        const legacyRefSum = db.exec(
+          'SELECT COALESCE(SUM(incentive_amount), 0) FROM mg_four_tier_referral_ledger WHERE UPPER(beneficiary_member_id) = ?',
+          [cleanMemberId]
+        )[0]?.values[0]?.[0] || 0;
+        planRefIncome = Math.round((planRefIncome + legacyRefSum) * 100) / 100;
+      }
+
+      const planLevelApproved = slotRecords
+        .filter((s) => s.admin_review_status === 'APPROVED' && s.payment_status !== 'CASH_PAID')
+        .reduce((sum, s) => sum + Number(s.incentive_amount || 0), 0);
+      const planLevelPaid = slotRecords
+        .filter((s) => s.payment_status === 'CASH_PAID')
+        .reduce((sum, s) => sum + Number(s.incentive_amount || 0), 0);
+
+      totalPlanReferralIncome += planRefIncome;
+      totalPlanLevelApproved += planLevelApproved;
+      totalPlanLevelPaid += planLevelPaid;
+
+      planWiseIncome.push({
+        planId: plan.plan_id,
+        planCode: plan.plan_code,
+        planName: plan.plan_name,
+        status: enr ? enr.enrollment_status : 'AVAILABLE',
+        referralIncome: planRefIncome,
+        levelIncentiveApproved: planLevelApproved,
+        levelIncentivePaid: planLevelPaid,
+        totalPlanIncome: Math.round((planRefIncome + planLevelApproved + planLevelPaid) * 100) / 100
+      });
+
+      planCards.push({
+        plan,
+        enrollment: enr,
+        displayStatus: enr ? enr.enrollment_status : 'AVAILABLE',
+        remainingDays,
+        isLifetime: plan.duration_type === 'LIFETIME',
+        levels,
+        seniorityPositions,
+        slotRecords,
+        currentLevelEligibility,
+        expiryHistory
+      });
+    }
+
+    const referralWalletBalance = Number(wallets?.withdrawalCashBalance || 0);
+    const eligibleLevelIncentive = planCards
+      .filter((c) => c.currentLevelEligibility?.isEligible)
+      .reduce((sum, c) => {
+        const inc = planWiseIncome.find((x) => x.planId === c.plan.plan_id);
+        return sum + Number(inc?.levelIncentiveApproved || 0);
+      }, 0);
+
+    const eligibleWithdrawalAmount =
+      (referralWalletBalance >= 500 ? referralWalletBalance : 0) + eligibleLevelIncentive;
+
+    return {
+      memberId: cleanMemberId,
+      memberName: member.name,
+      referralLinkPath: `/join/${cleanMemberId}`,
+      sponsorId: member.sponsor_id || null,
+      wallets,
+      plans: planCards,
+      planWiseIncome,
+      consolidatedSummary: {
+        isDisplayOnly: true,
+        totalReferralIncome: Math.round(totalPlanReferralIncome * 100) / 100,
+        referralWalletBalance,
+        referralMinWithdrawal: 500,
+        referralWithdrawalEligible: referralWalletBalance >= 500,
+        totalLevelIncentiveApproved: Math.round(totalPlanLevelApproved * 100) / 100,
+        totalLevelIncentivePaid: Math.round(totalPlanLevelPaid * 100) / 100,
+        totalIncome: Math.round((referralWalletBalance + totalPlanLevelApproved) * 100) / 100,
+        eligibleWithdrawalAmount: Math.round(eligibleWithdrawalAmount * 100) / 100
+      }
+    };
+  },
+
+  // =========================================================================
+  // 9. ADMIN PLAN-WISE MEMBER LISTS, PAYMENTS & REPORTS
+  // =========================================================================
+  getAdminPlanEnrollments({ planId = null, status = null } = {}) {
+    const db = getDb();
+    if (!db) return [];
+    let sql = `
+      SELECT e.*, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
+             p.plan_name, p.duration_type, p.duration_days
+      FROM mg_member_plan_enrollments e
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
+      LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
+      WHERE 1=1
+    `;
+    const params = [];
+    if (planId && planId !== 'ALL') {
+      sql += ' AND e.plan_id = ?';
+      params.push(planId);
+    }
+    if (status && status !== 'ALL') {
+      sql += ' AND e.enrollment_status = ?';
+      params.push(status);
+    }
+    sql += ' ORDER BY e.created_at DESC LIMIT 200';
+    return rowsToArray(db.exec(sql, params));
+  },
+
+  getAdminPlanReport(planId) {
+    const db = getDb();
+    if (!db) return null;
+    const plan = this.getPlan(planId);
+    if (!plan) return null;
+
+    const enrollments = this.getAdminPlanEnrollments({ planId: plan.plan_id });
+    const totalCollected = db.exec(
+      "SELECT COALESCE(SUM(joining_amount), 0) FROM mg_member_plan_enrollments WHERE plan_id = ? AND payment_status = 'APPROVED'",
+      [plan.plan_id]
+    )[0]?.values[0]?.[0] || 0;
+    const totalSlotsOpened = db.exec(
+      'SELECT COUNT(*) FROM mg_plan_slot_records WHERE plan_id = ?',
+      [plan.plan_id]
+    )[0]?.values[0]?.[0] || 0;
+    const totalSlotIncentiveApproved = db.exec(
+      "SELECT COALESCE(SUM(incentive_amount), 0) FROM mg_plan_slot_records WHERE plan_id = ? AND admin_review_status = 'APPROVED'",
+      [plan.plan_id]
+    )[0]?.values[0]?.[0] || 0;
+    const totalReferralAttributions = db.exec(
+      'SELECT COUNT(*), COALESCE(SUM(commission_amount), 0) FROM mg_plan_referral_attributions WHERE plan_id = ?',
+      [plan.plan_id]
+    )[0]?.values[0] || [0, 0];
+
+    const queueByLevel = rowsToArray(db.exec(`
+      SELECT level_number, queue_status, COUNT(*) AS member_count, SUM(active_slots_earned) AS slots_earned
+      FROM mg_plan_seniority_queues
+      WHERE plan_id = ?
+      GROUP BY level_number, queue_status
+      ORDER BY level_number ASC
+    `, [plan.plan_id]));
+
+    return {
+      plan,
+      summary: {
+        totalEnrollments: enrollments.length,
+        activeCount: enrollments.filter((e) => e.enrollment_status === 'ACTIVE').length,
+        graceCount: enrollments.filter((e) => e.enrollment_status === 'GRACE_PERIOD').length,
+        pendingCount: enrollments.filter((e) => e.enrollment_status === 'PAYMENT_SUBMITTED' || e.enrollment_status === 'PENDING_PAYMENT').length,
+        expiredCount: enrollments.filter((e) => e.enrollment_status === 'EXPIRED').length,
+        totalFeesCollected: totalCollected,
+        totalSlotsOpened,
+        totalSlotIncentiveApproved,
+        referralAttributionCount: totalReferralAttributions[0] || 0,
+        referralCommissionCredited: totalReferralAttributions[1] || 0
+      },
+      queueByLevel,
+      enrollments
+    };
+  },
+
+  getAdminPlanQueue(planId, levelNumber) {
+    const db = getDb();
+    if (!db) return { queue: [], slots: [] };
+    const queue = rowsToArray(db.exec(`
+      SELECT q.*, m.name AS member_name, m.phone AS member_phone
+      FROM mg_plan_seniority_queues q
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(q.member_id)
+      WHERE q.plan_id = ? AND q.level_number = ?
+      ORDER BY q.seniority_number ASC
+    `, [planId, Number(levelNumber)]));
+    const slots = rowsToArray(db.exec(
+      'SELECT * FROM mg_plan_slot_records WHERE plan_id = ? AND level_number = ? ORDER BY slot_id DESC',
+      [planId, Number(levelNumber)]
+    ));
+    return { planId, levelNumber: Number(levelNumber), queue, slots };
+  }
+};
