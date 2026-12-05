@@ -8,6 +8,7 @@ import { mgWalletService } from './services/mgWalletService.js';
 import { memberBankService } from './services/memberBankService.js';
 import { mgCommissionService } from './services/mgCommissionService.js';
 import { mgMultiPlanService } from './services/mgMultiPlanService.js';
+import { mgEmailService, CUSTOMER_EMAIL_EVENTS, ADMIN_EMAIL_EVENTS } from './services/mgEmailService.js';
 
 export const mgApiRouter = express.Router();
 
@@ -770,6 +771,8 @@ mgApiRouter.get('/admin/audit-logs', requireUnifiedAdminAuth, (req, res) => {
   }
 });
 
+
+
 mgApiRouter.get('/admin/payment-config', requireUnifiedAdminAuth, (req, res) => {
   try {
     const config = membershipService.getPaymentConfig(false);
@@ -893,6 +896,8 @@ mgApiRouter.get('/admin/commissions/audit', requireUnifiedAdminAuth, (req, res) 
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+
 
 mgApiRouter.get('/admin/commissions/ledger', requireUnifiedAdminAuth, (req, res) => {
   try {
@@ -1175,5 +1180,433 @@ mgApiRouter.get('/admin/plans-audit', requireUnifiedAdminAuth, (req, res) => {
     res.json({ success: true, logs });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 11. V4 CENTRALIZED AUTHORITATIVE MEMBER PROFILE (SINGLE SOURCE OF TRUTH)
+// ===========================================================================
+function computeProfileCompletion(p) {
+  const checks = [
+    { key: 'fullName', label: 'Full Name', done: Boolean(p.personalInfo.fullName && p.personalInfo.fullName.trim().length >= 2) },
+    { key: 'mobile', label: 'Mobile Number', done: Boolean(p.personalInfo.mobile && /^\d{10}$/.test(p.personalInfo.mobile)) },
+    { key: 'email', label: 'Email Address', done: Boolean(p.personalInfo.email && p.personalInfo.email.includes('@')) },
+    { key: 'dob', label: 'Date of Birth', done: Boolean(p.personalInfo.dob && p.personalInfo.dob.trim()) },
+    { key: 'address', label: 'Complete Address & Pincode', done: Boolean((p.addressDetails.doorNumber || p.addressDetails.street || p.addressDetails.addressLine1) && p.addressDetails.city && p.addressDetails.pincode) },
+    { key: 'bank', label: 'Bank Account Details', done: Boolean(p.bankDetails.accountHolderName && p.bankDetails.bankName && p.bankDetails.ifscCode && p.bankDetails.hasAccountNumber) },
+    { key: 'emailVerified', label: 'Email Verified', done: Boolean(p.accountSettings.emailVerified) }
+  ];
+  const completedCount = checks.filter((c) => c.done).length;
+  const percent = Math.round((completedCount / checks.length) * 100);
+  return { percent, completedCount, totalCount: checks.length, checks };
+}
+
+mgApiRouter.get('/profile/:identifier', (req, res) => {
+  try {
+    const db = getDb();
+    const rawId = String(req.params.identifier || '').trim();
+    if (!rawId) return res.status(400).json({ success: false, error: 'Member identifier is required.' });
+
+    const upperId = rawId.toUpperCase();
+    // Resolve authoritative user + mg_member records
+    let mgMember = membershipService.getUserProfile(rawId);
+    let shopRow = null;
+
+    const uRes = db.exec(
+      "SELECT * FROM users WHERE id = ? OR UPPER(COALESCE(member_id, '')) = ? OR UPPER(COALESCE(customer_code, '')) = ? LIMIT 1",
+      [rawId, upperId, upperId]
+    );
+    if (uRes[0] && uRes[0].values[0]) {
+      shopRow = {};
+      uRes[0].columns.forEach((c, i) => { shopRow[c] = uRes[0].values[0][i]; });
+      if (!mgMember && shopRow.id) {
+        mgMember = membershipService.getMemberByShoppingUser(shopRow.id, shopRow.email, null);
+      }
+    } else if (mgMember?.shopping_user_id) {
+      const u2 = db.exec('SELECT * FROM users WHERE id = ? LIMIT 1', [mgMember.shopping_user_id]);
+      if (u2[0] && u2[0].values[0]) {
+        shopRow = {};
+        u2[0].columns.forEach((c, i) => { shopRow[c] = u2[0].values[0][i]; });
+      }
+    }
+
+    if (!mgMember && !shopRow) {
+      return res.status(404).json({ success: false, error: 'Member profile not found.' });
+    }
+
+    const canonicalMemberId = (mgMember?.member_id || shopRow?.member_id || shopRow?.customer_code || '').toUpperCase();
+    const origin = `${req.protocol}://${req.get('host')}`;
+
+    // Resolve bank details (masked for security!)
+    let primaryBank = null;
+    if (canonicalMemberId && /^MG\d{5}$/i.test(canonicalMemberId)) {
+      try {
+        const banks = memberBankService.getBankAccounts(canonicalMemberId);
+        primaryBank = banks.find((b) => b.is_default) || banks[0] || null;
+      } catch (_) {}
+    }
+
+    const rawAccNum = primaryBank?.account_number || mgMember?.bank_account_number || shopRow?.account_number || '';
+    const maskedAccNum = rawAccNum ? maskAccountNumber(rawAccNum) : '';
+
+    // Parse legacy Shopping addresses if structured columns empty
+    let savedAddresses = [];
+    try { savedAddresses = JSON.parse(shopRow?.addresses_json || '[]'); } catch (_) {}
+    const firstAddr = savedAddresses[0] || {};
+
+    const referralSummary = canonicalMemberId && /^MG\d{5}$/i.test(canonicalMemberId)
+      ? referralService.getReferralSummary(canonicalMemberId)
+      : null;
+
+    const profilePayload = {
+      userId: shopRow?.id || mgMember?.shopping_user_id || mgMember?.id,
+      memberId: canonicalMemberId,
+      personalInfo: {
+        memberId: canonicalMemberId,
+        fullName: mgMember?.name || shopRow?.name || '',
+        mobile: mgMember?.phone || shopRow?.mobile || '',
+        email: mgMember?.email || shopRow?.email || '',
+        dob: mgMember?.dob || shopRow?.dob || ''
+      },
+      addressDetails: {
+        doorNumber: mgMember?.door_number || shopRow?.door_number || '',
+        street: mgMember?.street || shopRow?.street || mgMember?.address_line1 || firstAddr.addressLine1 || '',
+        area: mgMember?.area || shopRow?.area || mgMember?.address_line2 || firstAddr.addressLine2 || '',
+        city: mgMember?.city || shopRow?.city || firstAddr.city || '',
+        district: mgMember?.district || shopRow?.district || firstAddr.district || '',
+        state: mgMember?.state || shopRow?.state || firstAddr.state || '',
+        pincode: mgMember?.pincode || shopRow?.pincode || firstAddr.pinCode || '',
+        addressLine1: mgMember?.address_line1 || firstAddr.addressLine1 || '',
+        addressLine2: mgMember?.address_line2 || firstAddr.addressLine2 || '',
+        savedAddresses
+      },
+      bankDetails: {
+        accountHolderName: primaryBank?.account_holder_name || mgMember?.bank_holder_name || shopRow?.account_holder_name || '',
+        bankName: primaryBank?.bank_name || mgMember?.bank_name || shopRow?.bank_name || '',
+        maskedAccountNumber: maskedAccNum,
+        hasAccountNumber: Boolean(rawAccNum && String(rawAccNum).trim().length >= 4),
+        ifscCode: primaryBank?.ifsc_code || mgMember?.bank_ifsc || shopRow?.ifsc_code || '',
+        upiId: primaryBank?.upi_id || mgMember?.upi_id || shopRow?.upi_id || '',
+        verificationStatus: primaryBank?.verification_status || 'PENDING'
+      },
+      referralDetails: {
+        referralCode: canonicalMemberId,
+        referralLink: canonicalMemberId ? `${origin}/join/${canonicalMemberId}` : '',
+        referralLinkPath: canonicalMemberId ? `/join/${canonicalMemberId}` : '',
+        sponsorId: mgMember?.sponsor_id || shopRow?.referred_by || null,
+        sponsorName: mgMember?.sponsor_name || null,
+        directReferralsCount: referralSummary?.directReferralsCount || 0,
+        activeDirectCount: referralSummary?.activeDirectCount || 0,
+        totalNetworkCount: referralSummary?.totalNetworkCount || 0,
+        levelCounts: referralSummary?.levelCounts || { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+        referredMembers: referralSummary?.network?.[1] || [],
+        network: referralSummary?.network || { 1: [], 2: [], 3: [], 4: [], 5: [] }
+      },
+      accountSettings: {
+        emailVerified: Boolean(shopRow?.email_verified || mgMember?.email_verified),
+        emailVerifiedAt: shopRow?.email_verified_at || mgMember?.email_verified_at || null,
+        accountActivatedAt: shopRow?.account_activated_at || mgMember?.membership_activated_at || null,
+        membershipStatus: mgMember?.membership_status || shopRow?.membership_status || 'REGISTERED',
+        createdAt: shopRow?.created_at || mgMember?.created_at || null
+      }
+    };
+
+    profilePayload.profileCompletion = computeProfileCompletion(profilePayload);
+    res.json({ success: true, profile: profilePayload });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.put('/profile/:identifier', (req, res) => {
+  try {
+    const db = getDb();
+    const rawId = String(req.params.identifier || '').trim();
+    if (!rawId) return res.status(400).json({ success: false, error: 'Member identifier is required.' });
+
+    const upperId = rawId.toUpperCase();
+    const body = req.body || {};
+
+    // Locate both records
+    let mgMember = membershipService.getUserProfile(rawId);
+    const uRes = db.exec(
+      "SELECT * FROM users WHERE id = ? OR UPPER(COALESCE(member_id, '')) = ? OR UPPER(COALESCE(customer_code, '')) = ? LIMIT 1",
+      [rawId, upperId, upperId]
+    );
+    let shopUserId = uRes[0]?.values[0]?.[uRes[0].columns.indexOf('id')] || mgMember?.shopping_user_id || null;
+    if (!mgMember && shopUserId) {
+      mgMember = membershipService.getMemberByShoppingUser(shopUserId, null, null);
+    }
+    if (!mgMember && !shopUserId) {
+      return res.status(404).json({ success: false, error: 'Member profile not found.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const fullName = typeof body.fullName === 'string' && body.fullName.trim().length >= 2 ? body.fullName.trim() : (typeof body.name === 'string' && body.name.trim().length >= 2 ? body.name.trim() : null);
+    const dob = body.dob !== undefined ? String(body.dob || '').trim() : null;
+
+    const addr = body.addressDetails || body.address || {};
+    const doorNumber = addr.doorNumber !== undefined ? String(addr.doorNumber || '').trim() : (body.doorNumber !== undefined ? String(body.doorNumber || '').trim() : null);
+    const street = addr.street !== undefined ? String(addr.street || '').trim() : (body.street !== undefined ? String(body.street || '').trim() : null);
+    const area = addr.area !== undefined ? String(addr.area || '').trim() : (body.area !== undefined ? String(body.area || '').trim() : null);
+    const city = addr.city !== undefined ? String(addr.city || '').trim() : (body.city !== undefined ? String(body.city || '').trim() : null);
+    const district = addr.district !== undefined ? String(addr.district || '').trim() : (body.district !== undefined ? String(body.district || '').trim() : null);
+    const state = addr.state !== undefined ? String(addr.state || '').trim() : (body.state !== undefined ? String(body.state || '').trim() : null);
+    const pincode = addr.pincode !== undefined ? String(addr.pincode || '').trim() : (body.pincode !== undefined ? String(body.pincode || '').trim() : null);
+
+    const composedLine1 = [doorNumber, street].filter(Boolean).join(', ') || addr.addressLine1 || null;
+    const composedLine2 = [area, district].filter(Boolean).join(', ') || addr.addressLine2 || null;
+
+    const bank = body.bankDetails || {};
+    const bankHolder = bank.accountHolderName !== undefined ? String(bank.accountHolderName || '').trim() : null;
+    const bankName = bank.bankName !== undefined ? String(bank.bankName || '').trim() : null;
+    const rawAccInput = bank.accountNumber !== undefined ? String(bank.accountNumber || '').trim() : '';
+    const bankAccountNumber = rawAccInput && !/^X+\d*$/i.test(rawAccInput) ? rawAccInput : null; // Ignore masked echo
+    const bankIfsc = bank.ifscCode !== undefined ? String(bank.ifscCode || '').trim().toUpperCase() : null;
+    const bankUpi = bank.upiId !== undefined ? String(bank.upiId || '').trim() : null;
+
+    // 1. Atomic update on mg_members
+    if (mgMember?.member_id) {
+      db.run(`
+        UPDATE mg_members SET
+          name = COALESCE(?, name),
+          dob = COALESCE(?, dob),
+          door_number = COALESCE(?, door_number),
+          street = COALESCE(?, street),
+          area = COALESCE(?, area),
+          city = COALESCE(?, city),
+          district = COALESCE(?, district),
+          state = COALESCE(?, state),
+          pincode = COALESCE(?, pincode),
+          address_line1 = COALESCE(?, address_line1),
+          address_line2 = COALESCE(?, address_line2),
+          bank_holder_name = COALESCE(?, bank_holder_name),
+          bank_name = COALESCE(?, bank_name),
+          bank_account_number = COALESCE(?, bank_account_number),
+          bank_ifsc = COALESCE(?, bank_ifsc),
+          upi_id = COALESCE(?, upi_id),
+          updated_at = ?
+        WHERE UPPER(member_id) = ?
+      `, [
+        fullName, dob, doorNumber, street, area, city, district, state, pincode,
+        composedLine1, composedLine2,
+        bankHolder, bankName, bankAccountNumber, bankIfsc, bankUpi,
+        nowIso, mgMember.member_id.toUpperCase()
+      ]);
+
+      // Keep primary mg_member_bank_accounts row synced if full bank info provided
+      if (bankHolder && bankName && bankAccountNumber && bankIfsc) {
+        try {
+          const existingBanks = memberBankService.getBankAccounts(mgMember.member_id);
+          if (existingBanks.length > 0) {
+            db.run(`
+              UPDATE mg_member_bank_accounts SET
+                account_holder_name = ?, bank_name = ?, account_number = ?, ifsc_code = ?, upi_id = ?, updated_at = ?
+              WHERE bank_id = ?
+            `, [bankHolder, bankName, bankAccountNumber, bankIfsc, bankUpi || '', nowIso, existingBanks[0].bank_id]);
+          } else {
+            memberBankService.addBankAccount(mgMember.member_id, {
+              accountHolderName: bankHolder,
+              bankName,
+              accountNumber: bankAccountNumber,
+              ifscCode: bankIfsc,
+              upiId: bankUpi || '',
+              isDefault: true
+            });
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 2. Atomic sync on Shopping users table (Single Source of Truth!)
+    if (shopUserId) {
+      let existingAddressesJson = null;
+      if (composedLine1 || city || pincode) {
+        try {
+          const curRes = db.exec('SELECT addresses_json, name, mobile FROM users WHERE id = ?', [shopUserId]);
+          const curList = JSON.parse(curRes[0]?.values[0]?.[0] || '[]');
+          const curName = fullName || curRes[0]?.values[0]?.[1] || '';
+          const curMob = curRes[0]?.values[0]?.[2] || '';
+          const primaryAddr = {
+            id: curList[0]?.id || 'addr-primary',
+            label: curList[0]?.label || 'Home',
+            fullName: curName,
+            mobile: curMob,
+            addressLine1: composedLine1 || curList[0]?.addressLine1 || '',
+            addressLine2: composedLine2 || curList[0]?.addressLine2 || '',
+            city: city || curList[0]?.city || '',
+            district: district || curList[0]?.district || city || '',
+            state: state || curList[0]?.state || '',
+            pinCode: pincode || curList[0]?.pinCode || '',
+            isDefault: true
+          };
+          if (curList.length > 0) curList[0] = primaryAddr;
+          else curList.push(primaryAddr);
+          existingAddressesJson = JSON.stringify(curList);
+        } catch (_) {}
+      }
+
+      db.run(`
+        UPDATE users SET
+          name = COALESCE(?, name),
+          dob = COALESCE(?, dob),
+          door_number = COALESCE(?, door_number),
+          street = COALESCE(?, street),
+          area = COALESCE(?, area),
+          city = COALESCE(?, city),
+          district = COALESCE(?, district),
+          state = COALESCE(?, state),
+          pincode = COALESCE(?, pincode),
+          addresses_json = COALESCE(?, addresses_json),
+          account_holder_name = COALESCE(?, account_holder_name),
+          bank_name = COALESCE(?, bank_name),
+          account_number = COALESCE(?, account_number),
+          ifsc_code = COALESCE(?, ifsc_code),
+          upi_id = COALESCE(?, upi_id)
+        WHERE id = ?
+      `, [
+        fullName, dob, doorNumber, street, area, city, district, state, pincode,
+        existingAddressesJson,
+        bankHolder, bankName, bankAccountNumber, bankIfsc, bankUpi,
+        shopUserId
+      ]);
+    }
+
+    persistDatabase();
+    res.json({ success: true, message: 'Profile saved and synchronized across Shopping & MG Membership.' });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 12. V4 DEDICATED ACTIVE PLAN DASHBOARD (15 DATA POINTS, PLAN-ISOLATED)
+// ===========================================================================
+mgApiRouter.get('/plans/:planId/member-dashboard/:memberId', (req, res) => {
+  try {
+    const dashboard = mgMultiPlanService.getDedicatedMemberPlanDashboard(req.params.planId, req.params.memberId);
+    if (!dashboard) {
+      return res.status(404).json({ success: false, error: 'Plan or member not found.' });
+    }
+    res.json({ success: true, dashboard });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 13. V4 ADMIN 5-LEVEL REFERRAL MANAGEMENT & LEDGER (L5 DEFAULT 0 / DISABLED)
+// ===========================================================================
+mgApiRouter.get('/referrals/five-level-config', (req, res) => {
+  try {
+    const config = referralService.getFiveLevelConfig();
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/referrals/five-level-config', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const config = referralService.getFiveLevelConfig();
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.put('/admin/referrals/five-level-config', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const config = referralService.updateFiveLevelConfig(req.body || {}, adminId, req.body?.reason || 'Admin 5-Level Referral Config Update');
+    res.json({ success: true, config, message: '5-Level referral configuration updated successfully.' });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/referrals/five-level-ledger', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const limit = Number(req.query.limit) || 100;
+    const ledger = referralService.getFiveLevelReferralLedger(limit);
+    const config = referralService.getFiveLevelConfig();
+    res.json({ success: true, config, ledger });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 14. V4 ADMIN TRANSACTIONAL EMAIL SETTINGS & DELIVERY LOGS
+// ===========================================================================
+mgApiRouter.get('/admin/email/settings', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const settings = mgEmailService.getEmailSettings();
+    res.json({
+      success: true,
+      settings,
+      availableCustomerEvents: CUSTOMER_EMAIL_EVENTS,
+      availableAdminEvents: ADMIN_EMAIL_EVENTS
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.put('/admin/email/settings', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const settings = mgEmailService.updateEmailSettings(req.body || {}, adminId);
+    res.json({ success: true, settings, message: 'Transactional email settings saved successfully.' });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/email/test', requireUnifiedAdminAuth, async (req, res) => {
+  try {
+    const recipientEmail = String(req.body?.recipientEmail || '').trim();
+    if (!recipientEmail || !recipientEmail.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Please provide a valid test recipient email address.' });
+    }
+    const result = await mgEmailService.sendEventEmail({
+      eventType: 'ADMIN_MEMBERSHIP_EVENT',
+      recipientRole: 'ADMIN',
+      recipientEmail,
+      memberId: 'MG00000',
+      templateData: {
+        name: 'Administrator',
+        memberId: 'MG00000',
+        eventSummary: 'SMTP & Transactional Email System Verification Test',
+        details: 'This is a verified test notification sent from Magizh Admin Email Settings.'
+      }
+    });
+    res.json({ success: true, result, message: result.status === 'SENT' ? 'Test email sent via configured SMTP!' : 'Test email logged safely (Staging/Demo mode when live SMTP is not configured).' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/email/logs', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const result = mgEmailService.getDeliveryLogs({
+      status: String(req.query.status || ''),
+      eventType: String(req.query.eventType || ''),
+      recipientRole: String(req.query.recipientRole || ''),
+      search: String(req.query.search || ''),
+      limit: Number(req.query.limit) || 100
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/email/logs/:logId/retry', requireUnifiedAdminAuth, async (req, res) => {
+  try {
+    const result = await mgEmailService.retryDeliveryLog(req.params.logId);
+    res.json({ success: true, result });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });

@@ -14,6 +14,9 @@ import {
   EyeOff,
   ShoppingBag,
   UserCheck,
+  Copy,
+  Check,
+  BadgeCheck,
 } from 'lucide-react';
 import { StorageService } from '../../services/storage';
 import { User } from '../../types';
@@ -31,7 +34,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onSuccess,
   onRegistrationSuccess,
 }) => {
-  const [view, setView] = useState<'login' | 'register' | 'forgot'>('login');
+  const [view, setView] = useState<'login' | 'register' | 'register-success' | 'forgot'>('login');
+
+  // Unified Member ID Login Identifier (Primary: MG41477, fallback: Email)
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+
+  // Registration Success Screen State
+  const [registeredUser, setRegisteredUser] = useState<User | null>(null);
+  const [registeredMemberId, setRegisteredMemberId] = useState('');
+  const [registeredVerificationUrl, setRegisteredVerificationUrl] = useState('');
+  const [copiedNewMemberId, setCopiedNewMemberId] = useState(false);
 
   // Customer Registration & Login Fields
   const [name, setName] = useState('');
@@ -124,14 +136,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setSuccessMsg('');
   };
 
-  // 1. Password-Based Login
+  // 1. Unified Member ID + Password Login (Supports MGxxxxx primary, Email fallback)
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
     setLoading(true);
 
-    if (!mobile && !email) {
-      setError('Please enter your mobile number or email address.');
+    const rawId = loginIdentifier.trim();
+    if (!rawId) {
+      setError('Please enter your Member ID (e.g., MG41477) or registered email address.');
       setLoading(false);
       return;
     }
@@ -142,14 +155,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     try {
+      const payload: Record<string, string> = { password, identifier: rawId };
+      if (/^MG\d{5}$/i.test(rawId)) {
+        payload.memberId = rawId.toUpperCase();
+      } else if (rawId.includes('@')) {
+        payload.email = rawId.toLowerCase();
+      } else if (/^\d{10}$/.test(rawId)) {
+        payload.mobile = rawId;
+      } else {
+        payload.memberId = rawId.toUpperCase();
+      }
+
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mobile: mobile ? mobile.trim() : undefined,
-          email: email ? email.trim() : undefined,
-          password,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -162,29 +182,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setLoading(false);
         return;
       } else {
-        setError(data.error || 'Invalid credentials. User not found.');
+        setError(data.error || 'Invalid credentials. Please verify your Member ID (e.g., MG41477) and password.');
         setLoading(false);
         return;
       }
     } catch {
-      // Local fallback
-      const user = mobile
-        ? StorageService.findUserByMobile(mobile.trim())
-        : StorageService.findUserByEmail(email.trim());
-
-      if (user) {
-        try { sessionStorage.setItem('magizh_intro_shown', 'true'); } catch {}
-        StorageService.setCurrentUser(user);
-        onSuccess(user);
-        onClose();
-      } else {
-        setError('Invalid credentials. User not found.');
-      }
+      setError('Unable to reach authentication server. Please try again.');
       setLoading(false);
     }
   };
 
-  // 2. Password-Based Customer Registration (Strictly creates a Customer account)
+  // 2. Unified Customer Registration (Generates canonical MGxxxxx Member ID & shows Registration Success Screen)
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     resetMessages();
@@ -238,17 +246,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         try {
           sessionStorage.setItem('magizh_intro_shown', 'true');
           sessionStorage.removeItem('pending_sponsor_code');
+          sessionStorage.removeItem('magizh_pending_sponsor');
         } catch {}
         StorageService.saveUser(data.user);
         StorageService.setCurrentUser(data.user);
+        StorageService.syncUnifiedMemberProfile(data.user.id);
 
-        // Notify registration celebration trigger
-        if (onRegistrationSuccess) {
-          onRegistrationSuccess(data.user);
-        } else {
-          onSuccess(data.user);
-        }
-        onClose();
+        const canonicalId = data.memberId || data.user.memberId || data.user.customerCode || '';
+        setRegisteredUser(data.user);
+        setRegisteredMemberId(canonicalId);
+        setRegisteredVerificationUrl(data.verificationUrl || '');
+        setLoginIdentifier(canonicalId);
+        setView('register-success');
       } else {
         setError(data.error || 'Registration failed.');
       }
@@ -256,6 +265,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setLoading(false);
       setError('Registration failed due to network error.');
     }
+  };
+
+  const handleFinishRegistrationSuccess = () => {
+    if (registeredUser) {
+      if (onRegistrationSuccess) {
+        onRegistrationSuccess(registeredUser);
+      } else {
+        onSuccess(registeredUser);
+      }
+    }
+    setView('login');
+    onClose();
   };
 
   // 3. Password Recovery Flow
@@ -374,19 +395,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </span>
           </div>
           <h3 className="text-xl sm:text-2xl font-black tracking-tight">
-            {view === 'login' && 'Customer Sign In'}
-            {view === 'register' && 'Create Customer Account'}
+            {view === 'login' && 'Unified Member Sign In'}
+            {view === 'register' && 'Create Member Account'}
+            {view === 'register-success' && 'Registration Successful!'}
             {view === 'forgot' && 'Password Recovery'}
           </h3>
           <p className="text-xs text-cream-200 mt-1">
-            {view === 'login' && 'Sign in to access your 50% MG Coin savings & order history'}
-            {view === 'register' && 'Join Magizh Shopping for pure traditional wellness & rewards'}
+            {view === 'login' && 'Sign in with your Member ID (e.g., MG41477) & Password for Shopping + MG Membership'}
+            {view === 'register' && 'Get your permanent MG Member ID instantly — up to 5 accounts allowed per mobile'}
+            {view === 'register-success' && 'Your unique permanent Magizh Member ID has been generated'}
             {view === 'forgot' && 'Reset your password securely via email verification'}
           </p>
         </div>
 
         {/* Modal Form Container */}
-        <div className="p-5 sm:p-6 space-y-4">
+        <div className="p-5 sm:p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800 font-semibold flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 shrink-0 text-red-600" />
@@ -401,33 +424,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {/* VIEW 1: SIGN IN */}
+          {/* VIEW 1: UNIFIED MEMBER ID SIGN IN */}
           {view === 'login' && (
             <form onSubmit={handlePasswordLogin} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-darkbrown-900 mb-1">
-                  Registered Mobile Number or Email Address
+                  Member ID (e.g., MG41477)
                 </label>
                 <div className="relative">
                   <UserIcon className="w-4 h-4 absolute left-3 top-3 text-gray-400" />
                   <input
                     type="text"
-                    value={mobile || email}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val.includes('@')) {
-                        setEmail(val);
-                        setMobile('');
-                      } else {
-                        setMobile(val.replace(/\D/g, ''));
-                        setEmail('');
-                      }
-                    }}
-                    placeholder="9876543210 or user@magizh.in"
-                    className="w-full pl-9 pr-3 py-2.5 bg-cream-50 border border-cream-300 rounded-xl text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-magizh-700 text-darkbrown-900"
+                    value={loginIdentifier}
+                    onChange={(e) => setLoginIdentifier(e.target.value)}
+                    placeholder="MG41477 (or registered email)"
+                    className="w-full pl-9 pr-3 py-2.5 bg-cream-50 border border-cream-300 rounded-xl text-xs sm:text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-magizh-700 text-darkbrown-900"
                     required
                   />
                 </div>
+                <p className="text-[10px] text-gray-500 mt-1">
+                  Enter your 7-character Member ID (MG + 5 digits). One login works for both Shopping &amp; MG Membership.
+                </p>
               </div>
 
               <div>
@@ -511,6 +528,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                   />
                 </div>
+                <p className="text-[10px] text-gray-500 mt-1">
+                  Up to 5 separate Member IDs can be registered using the same mobile number. Each Member ID has its own independent login &amp; wallet.
+                </p>
               </div>
 
               <div>
@@ -548,7 +568,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       if (!isSponsorLocked) setSponsorCode(e.target.value.toUpperCase());
                     }}
                     disabled={isSponsorLocked}
-                    placeholder="e.g. MC63171"
+                    placeholder="e.g. MG41477"
                     className={`w-full pl-9 pr-3 py-2 bg-cream-50 border border-cream-300 rounded-xl text-xs sm:text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-magizh-700 text-darkbrown-900 ${
                       isSponsorLocked ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 cursor-not-allowed' : ''
                     }`}
@@ -752,7 +772,80 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
+          {/* VIEW 2B: REGISTRATION SUCCESS SCREEN (DISPLAYS GENERATED MGxxxxx MEMBER ID) */}
+          {view === 'register-success' && (
+            <div className="space-y-4 text-center py-2">
+              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 border-2 border-emerald-400 flex items-center justify-center">
+                <BadgeCheck className="w-8 h-8 text-emerald-700" />
+              </div>
+              <div>
+                <h4 className="text-lg font-black text-darkbrown-900">Welcome, {registeredUser?.name || name}!</h4>
+                <p className="text-xs text-gray-600 mt-1">
+                  Your unified account for Magizh Shopping &amp; MG Membership is ready.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-amber-50 border-2 border-emerald-300 space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-800 block">
+                  Your Permanent Member ID
+                </span>
+                <div className="flex items-center justify-center gap-2">
+                  <span
+                    data-testid="registered-member-id"
+                    className="text-2xl sm:text-3xl font-mono font-black tracking-wider text-magizh-900"
+                  >
+                    {registeredMemberId}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(registeredMemberId);
+                      setCopiedNewMemberId(true);
+                      setTimeout(() => setCopiedNewMemberId(false), 2000);
+                    }}
+                    className="p-2 rounded-xl bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-100 transition-colors"
+                    title="Copy Member ID"
+                  >
+                    {copiedNewMemberId ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+                {copiedNewMemberId && (
+                  <p className="text-[11px] font-bold text-emerald-700">Member ID copied to clipboard!</p>
+                )}
+              </div>
+
+              <div className="p-3 rounded-xl bg-cream-50 border border-cream-300 text-left text-xs text-darkbrown-800 space-y-1.5">
+                <p className="font-bold text-darkbrown-900">Login Instructions:</p>
+                <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-700">
+                  <li>Always sign in using your Member ID (<strong className="font-mono">{registeredMemberId}</strong>) and your password.</li>
+                  <li>This single login works for both <strong>Magizh Shopping</strong> and <strong>MG Membership</strong>.</li>
+                  <li>A welcome &amp; email verification message has been dispatched to <strong>{registeredUser?.email || email}</strong>.</li>
+                </ul>
+                {registeredVerificationUrl && (
+                  <div className="pt-2 border-t border-cream-200 mt-2">
+                    <a
+                      href={registeredVerificationUrl}
+                      className="text-[11px] font-bold text-emerald-700 underline hover:text-emerald-900"
+                    >
+                      Verify Email Address Now &rarr;
+                    </a>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleFinishRegistrationSuccess}
+                className="w-full py-3 bg-gradient-to-r from-magizh-800 to-magizh-900 hover:from-magizh-900 hover:to-darkbrown-900 text-white rounded-xl text-xs sm:text-sm font-black shadow-md transition-all flex items-center justify-center gap-2"
+              >
+                <span>Continue to My Account</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {/* Toggle Register / Login */}
+          {view !== 'register-success' && (
           <div className="pt-3 border-t border-cream-200 text-center text-xs text-gray-600">
             {view === 'login' ? (
               <span>
@@ -784,6 +877,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </span>
             ) : null}
           </div>
+          )}
         </div>
       </div>
     </div>

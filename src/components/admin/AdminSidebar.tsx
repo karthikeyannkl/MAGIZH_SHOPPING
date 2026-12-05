@@ -28,6 +28,7 @@ import {
   Banknote,
   Landmark,
   FileBarChart2,
+  Mail,
 } from 'lucide-react';
 
 export type AdminTab =
@@ -46,6 +47,7 @@ export type AdminTab =
   | 'mg_wallets'
   | 'mg_withdrawals'
   | 'mg_bank_details'
+  | 'mg_email_settings'
   | 'mg_reports_settings'
   | 'products'
   | 'categories'
@@ -111,6 +113,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     { id: 'mg_wallets', label: 'Wallet Management', icon: Wallet },
     { id: 'mg_withdrawals', label: 'Withdrawal Management', icon: Banknote },
     { id: 'mg_bank_details', label: 'Bank Details', icon: Landmark },
+    { id: 'mg_email_settings', label: 'Email Settings & Logs', icon: Mail },
     { id: 'mg_reports_settings', label: 'Reports & Settings', icon: FileBarChart2 },
   ];
 

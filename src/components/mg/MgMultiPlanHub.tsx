@@ -49,13 +49,18 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  // Buy / Renew Modal State
+  // Buy / Renew Modal State (6-step flow: Details -> Payment -> Proof)
   const [modalMode, setModalMode] = useState<'BUY' | 'RENEW' | null>(null);
+  const [buyStep, setBuyStep] = useState<'DETAILS' | 'PAYMENT'>('DETAILS');
   const [targetCard, setTargetCard] = useState<any | null>(null);
   const [utr, setUtr] = useState('');
   const [screenshotData, setScreenshotData] = useState('');
   const [screenshotName, setScreenshotName] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Dedicated 15-Section Active Plan Dashboard State (Plan-Isolated)
+  const [dedicatedPlanDash, setDedicatedPlanDash] = useState<any | null>(null);
+  const [dedicatedTab, setDedicatedTab] = useState<'OVERVIEW' | 'HISTORY' | 'REFERRALS' | 'TRANSACTIONS'>('OVERVIEW');
 
   // Option A / B Submit State
   const [submittingUpgrade, setSubmittingUpgrade] = useState(false);
@@ -93,6 +98,20 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     if (memberId) loadDashboard();
   }, [memberId]);
 
+  useEffect(() => {
+    if (!memberId || !selectedPlanId) {
+      setDedicatedPlanDash(null);
+      return;
+    }
+    fetch(`/api/mg/plans/${encodeURIComponent(selectedPlanId)}/member-dashboard/${encodeURIComponent(memberId)}?_t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success && d.dashboard) setDedicatedPlanDash(d.dashboard);
+        else setDedicatedPlanDash(null);
+      })
+      .catch(() => setDedicatedPlanDash(null));
+  }, [memberId, selectedPlanId, dashboard]);
+
   const handleScreenshotUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -111,6 +130,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const openBuyModal = (card: any) => {
     setTargetCard(card);
     setModalMode('BUY');
+    setBuyStep('DETAILS');
     setUtr('');
     setScreenshotData('');
     setScreenshotName('');
@@ -119,6 +139,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const openRenewModal = (card: any) => {
     setTargetCard(card);
     setModalMode('RENEW');
+    setBuyStep('PAYMENT');
     setUtr('');
     setScreenshotData('');
     setScreenshotName('');
@@ -731,6 +752,179 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                     </div>
                   </div>
                 )}
+
+              {/* DEDICATED ACTIVE PLAN DASHBOARD DETAILS (15 DATA POINTS, PLAN-ISOLATED) */}
+              {dedicatedPlanDash && (
+                <div className="pt-4 border-t border-cream-200 space-y-4" data-testid="dedicated-active-plan-dashboard">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-xs sm:text-sm font-black text-darkbrown-900">
+                        Dedicated Plan Ledger &amp; History — {dedicatedPlanDash.planInfo?.planName}
+                      </h5>
+                      <p className="text-[11px] text-gray-500">
+                        Activated: {dedicatedPlanDash.activationDate ? new Date(dedicatedPlanDash.activationDate).toLocaleDateString('en-IN') : '—'} •{' '}
+                        {dedicatedPlanDash.expiryInfo?.isLifetime
+                          ? 'Lifetime Validity'
+                          : `Expires: ${dedicatedPlanDash.expiryInfo?.expiryDate ? new Date(dedicatedPlanDash.expiryInfo.expiryDate).toLocaleDateString('en-IN') : '—'}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                      {(['OVERVIEW', 'HISTORY', 'REFERRALS', 'TRANSACTIONS'] as const).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => setDedicatedTab(t)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap ${
+                            dedicatedTab === t ? 'bg-darkbrown-900 text-amber-300' : 'bg-cream-100 text-darkbrown-800 hover:bg-cream-200'
+                          }`}
+                        >
+                          {t === 'OVERVIEW' && 'Benefits & Status'}
+                          {t === 'HISTORY' && 'Payments & Upgrades'}
+                          {t === 'REFERRALS' && `Plan Referrals (${dedicatedPlanDash.eligibleReferrals?.length || 0})`}
+                          {t === 'TRANSACTIONS' && `Plan Txns (${dedicatedPlanDash.planTransactions?.length || 0})`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {dedicatedTab === 'OVERVIEW' && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-1.5">
+                        <span className="text-[10px] font-black uppercase text-gray-500 block">Stage Counts (L1–L7)</span>
+                        <div className="flex items-center justify-between">
+                          <span>Completed Levels:</span>
+                          <strong className="text-emerald-700">{dedicatedPlanDash.stageCounts?.completedCount || 0}</strong>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span>In-Progress Levels:</span>
+                          <strong className="text-amber-700">{dedicatedPlanDash.stageCounts?.inProgressCount || 0}</strong>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span>Pending Levels:</span>
+                          <strong className="text-gray-700">{dedicatedPlanDash.stageCounts?.pendingCount || 0}</strong>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-1.5">
+                        <span className="text-[10px] font-black uppercase text-gray-500 block">Coin &amp; Wallet Allocation</span>
+                        <div className="flex items-center justify-between">
+                          <span>Plan MG Coins:</span>
+                          <strong className="font-mono text-amber-800">{dedicatedPlanDash.coinDetails?.allocatedMgCoins || 0} MG</strong>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span>Credited Coins:</span>
+                          <strong className="font-mono text-emerald-700">{dedicatedPlanDash.coinDetails?.creditedMgCoins || 0} MG</strong>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span>Shopping Cash Credit:</span>
+                          <strong className="font-mono text-magizh-800">₹{dedicatedPlanDash.coinDetails?.allocatedShoppingCash || 0}</strong>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-1">
+                        <span className="text-[10px] font-black uppercase text-gray-500 block">Included Plan Benefits</span>
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-darkbrown-800">
+                          {(dedicatedPlanDash.benefits || []).length > 0 ? (
+                            dedicatedPlanDash.benefits.slice(0, 4).map((b: string, idx: number) => <li key={idx}>{b}</li>)
+                          ) : (
+                            <li>Independent Level 1–7 Tracking, Seniority Queue &amp; Sales Incentives</li>
+                          )}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+
+                  {dedicatedTab === 'HISTORY' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-2">
+                        <h6 className="font-black text-darkbrown-900">Plan Payment History</h6>
+                        {(dedicatedPlanDash.paymentHistory || []).length === 0 ? (
+                          <p className="text-[11px] text-gray-500">No payments recorded yet.</p>
+                        ) : (
+                          dedicatedPlanDash.paymentHistory.map((ph: any) => (
+                            <div key={ph.enrollmentId} className="p-2 rounded-xl bg-white border border-cream-200 flex justify-between gap-2">
+                              <div>
+                                <span className="font-mono font-bold block">{ph.paymentUtr || ph.enrollmentId}</span>
+                                <span className="text-[10px] text-gray-500">{ph.submittedAt ? new Date(ph.submittedAt).toLocaleDateString('en-IN') : ''}</span>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-mono font-black block">₹{Number(ph.amount || 0).toLocaleString('en-IN')}</span>
+                                <span className="text-[10px] font-bold text-emerald-700">{ph.enrollmentStatus}</span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-2">
+                        <h6 className="font-black text-darkbrown-900">Plan Upgrade &amp; Payout History</h6>
+                        {(dedicatedPlanDash.upgradeHistory || []).length === 0 ? (
+                          <p className="text-[11px] text-gray-500">No level upgrade requests submitted for this plan yet.</p>
+                        ) : (
+                          dedicatedPlanDash.upgradeHistory.map((uh: any) => (
+                            <div key={uh.request_code} className="p-2 rounded-xl bg-white border border-cream-200 flex justify-between gap-2">
+                              <div>
+                                <span className="font-bold block">Level {uh.current_level} ({uh.chosen_option})</span>
+                                <span className="font-mono text-[10px] text-gray-500">{uh.request_code}</span>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-mono font-black block">₹{Number(uh.requested_cash_withdrawal || 0).toLocaleString('en-IN')}</span>
+                                <span className="text-[10px] font-bold text-amber-700">{uh.cash_paid_status}</span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {dedicatedTab === 'REFERRALS' && (
+                    <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-2 text-xs">
+                      <h6 className="font-black text-darkbrown-900">Eligible Referrals for {dedicatedPlanDash.planInfo?.planName}</h6>
+                      {(dedicatedPlanDash.eligibleReferrals || []).length === 0 ? (
+                        <p className="text-[11px] text-gray-500">No members referred into this plan yet.</p>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {dedicatedPlanDash.eligibleReferrals.map((er: any) => (
+                            <div key={er.member_id} className="p-2 rounded-xl bg-white border border-cream-200 flex justify-between items-center">
+                              <div>
+                                <span className="font-bold block">{er.name}</span>
+                                <span className="font-mono text-[10px] text-amber-800">{er.member_id}</span>
+                              </div>
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                {er.enrollment_status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {dedicatedTab === 'TRANSACTIONS' && (
+                    <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-2 text-xs">
+                      <h6 className="font-black text-darkbrown-900">Plan-Wise Wallet Transactions</h6>
+                      {(dedicatedPlanDash.planTransactions || []).length === 0 ? (
+                        <p className="text-[11px] text-gray-500">No plan-specific wallet transactions recorded yet.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {dedicatedPlanDash.planTransactions.slice(0, 10).map((tx: any) => (
+                            <div key={tx.tx_id} className="p-2 rounded-xl bg-white border border-cream-200 flex justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="font-bold block truncate">{tx.description}</span>
+                                <span className="text-[10px] text-gray-500">{tx.wallet_type} • {tx.created_at ? new Date(tx.created_at).toLocaleDateString('en-IN') : ''}</span>
+                              </div>
+                              <span className={`font-mono font-black shrink-0 ${tx.type === 'CREDIT' ? 'text-emerald-700' : 'text-rose-600'}`}>
+                                {tx.type === 'CREDIT' ? '+' : '-'}₹{Number(tx.amount || 0).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -833,104 +1027,218 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
       </div>
 
       {/* =================================================================== */}
-      {/* BUY / RENEW PLAN PAYMENT MODAL (QR + BANK + SCREENSHOT UPLOAD)      */}
+      {/* 6-STEP PLAN SELECTION, DETAILS & PAYMENT SUBMISSION MODAL           */}
       {/* =================================================================== */}
       {modalMode && targetCard && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-cream-200 my-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-amber-600" />
-                {modalMode === 'RENEW' ? `Renew ${targetCard.plan.plan_name}` : `Join ${targetCard.plan.plan_name}`}
-              </h3>
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-cream-200 my-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+              <div>
+                <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-amber-600" />
+                  {modalMode === 'RENEW'
+                    ? `Renew ${targetCard.plan.plan_name}`
+                    : buyStep === 'DETAILS'
+                    ? `Step 2: ${targetCard.plan.plan_name} Details`
+                    : `Step 3 & 4: Pay & Submit Proof — ${targetCard.plan.plan_name}`}
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Member ID: <strong className="font-mono text-amber-900">{memberId}</strong>
+                </p>
+              </div>
               <button type="button" onClick={() => setModalMode(null)} className="p-1.5 rounded-xl bg-cream-100">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2 text-xs">
-              <div className="flex justify-between font-bold">
-                <span className="text-amber-900">Member ID (Same ID Reused)</span>
-                <span className="font-mono font-black text-darkbrown-900">{memberId}</span>
+            {modalMode === 'BUY' && buyStep === 'DETAILS' ? (
+              <div className="space-y-4 text-xs" data-testid="plan-details-step">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                    <span className="text-[10px] font-bold text-amber-800 uppercase block">Plan Price</span>
+                    <span className="text-base font-mono font-black text-darkbrown-900">
+                      ₹{Number(targetCard.plan.joining_amount).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Duration</span>
+                    <span className="text-sm font-black text-darkbrown-900">
+                      {DURATION_BADGE[targetCard.plan.duration_type] || targetCard.plan.duration_type}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                    <span className="text-[10px] font-bold text-emerald-800 uppercase block">MG Coin Credit</span>
+                    <span className="text-sm font-mono font-black text-emerald-900">
+                      {Number(targetCard.plan.activation_mg_coins || 0).toLocaleString('en-IN')} MG
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200">
+                    <span className="text-[10px] font-bold text-blue-800 uppercase block">Shopping Cash</span>
+                    <span className="text-sm font-mono font-black text-blue-900">
+                      ₹{Number(targetCard.plan.activation_shopping_cash || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                </div>
+
+                {targetCard.plan.description && (
+                  <p className="text-gray-700 leading-relaxed">{targetCard.plan.description}</p>
+                )}
+
+                <div className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200 space-y-1.5">
+                  <h4 className="font-black text-darkbrown-900">Plan Benefits</h4>
+                  <ul className="list-disc pl-4 space-y-1 text-[11px] text-darkbrown-800">
+                    {(targetCard.plan.benefits || []).length > 0 ? (
+                      targetCard.plan.benefits.map((b: string, i: number) => <li key={i}>{b}</li>)
+                    ) : (
+                      <>
+                        <li>Independent Level 1–7 Tracking &amp; Seniority Queue isolated strictly to this plan</li>
+                        <li>Same Member ID ({memberId}) and canonical referral link across all plans</li>
+                      </>
+                    )}
+                  </ul>
+                </div>
+
+                {Array.isArray(targetCard.levels) && targetCard.levels.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="font-black text-darkbrown-900">Applicable Level 1–7 Structure</h4>
+                    <div className="overflow-x-auto rounded-2xl border border-cream-200">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-cream-100 text-darkbrown-900 font-black">
+                          <tr>
+                            <th className="p-2">Level</th>
+                            <th className="p-2">Upgrade</th>
+                            <th className="p-2">Slots</th>
+                            <th className="p-2">Slot Incentive</th>
+                            <th className="p-2">Referrals</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-cream-100">
+                          {targetCard.levels.map((l: any) => (
+                            <tr key={l.level_number}>
+                              <td className="p-2 font-bold">{l.name || `L${l.level_number}`}</td>
+                              <td className="p-2 font-mono">₹{Number(l.upgrade_amount || 0).toLocaleString('en-IN')}</td>
+                              <td className="p-2">{l.max_slots_per_member} x {l.required_qualifying_count}</td>
+                              <td className="p-2 font-mono font-bold text-emerald-700">₹{Number(l.incentive_amount_per_slot || 0).toLocaleString('en-IN')}</td>
+                              <td className="p-2">{l.referral_qualification_required}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-[11px] text-gray-600">
+                  <strong>Terms &amp; Activation Policy:</strong> Submitting payment proof enters Admin Verification queue. Only this selected plan ({targetCard.plan.plan_name}) is activated upon Admin approval. Existing plans and wallets remain unaffected.
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setModalMode(null)} className="px-4 py-2 rounded-xl font-bold text-gray-600">
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBuyStep('PAYMENT')}
+                    className="px-5 py-2.5 rounded-xl bg-magizh-800 hover:bg-magizh-900 text-white font-black shadow"
+                  >
+                    Proceed to Payment (Step 3) &rarr;
+                  </button>
+                </div>
               </div>
-              <div className="flex justify-between font-bold">
-                <span className="text-amber-900">Amount Payable</span>
-                <span className="font-mono text-base font-black text-darkbrown-900">
-                  ₹{Number(targetCard.plan.joining_amount).toLocaleString()}
-                </span>
-              </div>
-              {paymentConfig && (
-                <div className="pt-2 border-t border-amber-200/70 space-y-1 text-[11px] text-darkbrown-800">
-                  <p>
-                    <strong>UPI ID:</strong> {paymentConfig.upi_id} ({paymentConfig.merchant_name})
-                  </p>
-                  <p>
-                    <strong>Bank:</strong> {paymentConfig.bank_name} • A/C: {paymentConfig.account_number} • IFSC:{' '}
-                    {paymentConfig.ifsc_code}
-                  </p>
-                  {paymentConfig.qr_image_url && (
-                    <div className="pt-2 flex flex-col items-center gap-1.5">
-                      <img
-                        src={paymentConfig.qr_image_url}
-                        alt="Company UPI QR"
-                        className="w-36 h-36 rounded-xl border border-amber-300 bg-white p-1 object-contain"
-                      />
-                      <a
-                        href={paymentConfig.qr_image_url}
-                        download={`Magizh_${targetCard.plan.plan_code}_QR.png`}
-                        className="inline-flex items-center gap-1 text-[11px] font-black text-amber-800 hover:underline"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Download QR Code
-                      </a>
+            ) : (
+              <>
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2 text-xs">
+                  <div className="flex justify-between font-bold">
+                    <span className="text-amber-900">Member ID (Same ID Reused)</span>
+                    <span className="font-mono font-black text-darkbrown-900">{memberId}</span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span className="text-amber-900">Amount Payable</span>
+                    <span className="font-mono text-base font-black text-darkbrown-900">
+                      ₹{Number(targetCard.plan.joining_amount).toLocaleString()}
+                    </span>
+                  </div>
+                  {paymentConfig && (
+                    <div className="pt-2 border-t border-amber-200/70 space-y-1 text-[11px] text-darkbrown-800">
+                      <p>
+                        <strong>UPI ID:</strong> {paymentConfig.upi_id} ({paymentConfig.merchant_name})
+                      </p>
+                      <p>
+                        <strong>Bank:</strong> {paymentConfig.bank_name} • A/C: {paymentConfig.account_number} • IFSC:{' '}
+                        {paymentConfig.ifsc_code}
+                      </p>
+                      {paymentConfig.qr_image_url && (
+                        <div className="pt-2 flex flex-col items-center gap-1.5">
+                          <img
+                            src={paymentConfig.qr_image_url}
+                            alt="Company UPI QR"
+                            className="w-36 h-36 rounded-xl border border-amber-300 bg-white p-1 object-contain"
+                          />
+                          <a
+                            href={paymentConfig.qr_image_url}
+                            download={`Magizh_${targetCard.plan.plan_code}_QR.png`}
+                            className="inline-flex items-center gap-1 text-[11px] font-black text-amber-800 hover:underline"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Download QR Code
+                          </a>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            <form onSubmit={handleSubmitBuyOrRenew} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold mb-1">Bank UTR / UPI Transaction Reference *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Enter 12-digit UTR / Ref Number"
-                  value={utr}
-                  onChange={(e) => setUtr(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-cream-300 font-mono font-bold"
-                />
-              </div>
+                <form onSubmit={handleSubmitBuyOrRenew} className="space-y-3 text-xs">
+                  <div>
+                    <label className="block font-bold mb-1">Bank UTR / UPI Transaction Reference *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter 12-digit UTR / Ref Number"
+                      value={utr}
+                      onChange={(e) => setUtr(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-cream-300 font-mono font-bold"
+                    />
+                  </div>
 
-              <div>
-                <label className="block font-bold mb-1">Upload Payment Screenshot (PNG / JPG)</label>
-                <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-amber-300 bg-cream-50 hover:bg-amber-50 cursor-pointer font-bold text-amber-900">
-                  <Upload className="w-4 h-4" />
-                  <span>{screenshotName || 'Choose Payment Screenshot File'}</span>
-                  <input type="file" accept="image/*" onChange={handleScreenshotUpload} className="hidden" />
-                </label>
-              </div>
+                  <div>
+                    <label className="block font-bold mb-1">Upload Payment Screenshot (PNG / JPG)</label>
+                    <label className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-amber-300 bg-cream-50 hover:bg-amber-50 cursor-pointer font-bold text-amber-900">
+                      <Upload className="w-4 h-4" />
+                      <span>{screenshotName || 'Choose Payment Screenshot File'}</span>
+                      <input type="file" accept="image/*" onChange={handleScreenshotUpload} className="hidden" />
+                    </label>
+                  </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalMode(null)}
-                  className="px-4 py-2 rounded-xl font-bold text-gray-600"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black shadow disabled:opacity-50"
-                >
-                  {submitting
-                    ? 'Submitting...'
-                    : modalMode === 'RENEW'
-                    ? 'Submit Renewal Proof'
-                    : `Submit ${targetCard.plan.plan_name} Payment`}
-                </button>
-              </div>
-            </form>
+                  <div className="flex items-center justify-between gap-2 pt-2">
+                    {modalMode === 'BUY' ? (
+                      <button type="button" onClick={() => setBuyStep('DETAILS')} className="px-3 py-2 rounded-xl font-bold text-darkbrown-700 hover:bg-cream-100">
+                        &larr; Back to Plan Details
+                      </button>
+                    ) : <span />}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setModalMode(null)}
+                        className="px-4 py-2 rounded-xl font-bold text-gray-600"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black shadow disabled:opacity-50"
+                      >
+                        {submitting
+                          ? 'Submitting...'
+                          : modalMode === 'RENEW'
+                          ? 'Submit Renewal Proof'
+                          : `Submit ${targetCard.plan.plan_name} Payment`}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}

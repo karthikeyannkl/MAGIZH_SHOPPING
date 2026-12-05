@@ -476,11 +476,13 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setIsEditProfileOpen(true)}
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'account' } }));
+            }}
             className="px-3.5 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 text-darkbrown-900 text-xs font-bold transition-colors flex items-center gap-1.5"
           >
             <Edit className="w-3.5 h-3.5" />
-            <span>Edit Profile &amp; Bank</span>
+            <span>Manage My Profile</span>
           </button>
         </div>
       </div>
@@ -596,98 +598,6 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
 
       {/* SUB-TAB 3: MG LEVEL TRACKING (L1-L7, OPTION A / OPTION B) */}
       {activeTab === 'leveltracking' && <MgLevelTracking user={mgMember} />}
-
-      {/* MODAL: EDIT ADDRESS & DUAL BANK ACCOUNTS */}
-      {isEditProfileOpen && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl border border-cream-300 p-6 max-w-lg w-full shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-cream-200 pb-3">
-              <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
-                <Edit className="w-4 h-4 text-amber-600" />
-                <span>Edit Address &amp; Bank Details</span>
-              </h3>
-              <button onClick={() => setIsEditProfileOpen(false)} className="text-gray-400 hover:text-gray-700">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
-              <div className="space-y-2">
-                <h4 className="font-bold text-darkbrown-900 flex items-center gap-1">
-                  <Home className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Delivery Address</span>
-                </h4>
-                <input
-                  type="text"
-                  placeholder="Address Line 1"
-                  value={addressLine1}
-                  onChange={(e) => setAddressLine1(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-cream-300"
-                />
-                <div className="grid grid-cols-3 gap-2">
-                  <input type="text" placeholder="City" value={city} onChange={(e) => setCity(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300" />
-                  <input type="text" placeholder="State" value={state} onChange={(e) => setState(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300" />
-                  <input type="text" placeholder="Pincode" value={pincode} onChange={(e) => setPincode(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono" />
-                </div>
-              </div>
-
-              <div className="space-y-3 pt-2 border-t border-cream-200">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-darkbrown-900 flex items-center gap-1">
-                    <Building className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Bank Account 1</span>
-                  </h4>
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-amber-800 cursor-pointer">
-                    <input type="radio" name="primaryBankSlot" checked={primaryBankSlot === 1} onChange={() => setPrimaryBankSlot(1)} />
-                    <span>Primary Account</span>
-                  </label>
-                </div>
-                <input type="text" placeholder="Account Holder Name" value={bankHolderName} onChange={(e) => setBankHolderName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300" />
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="text" placeholder="Bank Name" value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300" />
-                  <input type="text" placeholder="IFSC Code" value={bankIfsc} onChange={(e) => setBankIfsc(e.target.value.toUpperCase())} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono uppercase" />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="text" placeholder="Account Number" value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono" />
-                  <input type="text" placeholder="UPI ID (e.g. name@upi)" value={upiId} onChange={(e) => setUpiId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono" />
-                </div>
-              </div>
-
-              <div className="space-y-3 pt-2 border-t border-cream-200">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-darkbrown-900 flex items-center gap-1">
-                    <Building className="w-3.5 h-3.5 text-gray-500" />
-                    <span>Bank Account 2 (Optional)</span>
-                  </h4>
-                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-amber-800 cursor-pointer">
-                    <input type="radio" name="primaryBankSlot" checked={primaryBankSlot === 2} onChange={() => setPrimaryBankSlot(2)} />
-                    <span>Primary Account</span>
-                  </label>
-                </div>
-                <input type="text" placeholder="Account 2 Holder Name" value={bankHolderName2} onChange={(e) => setBankHolderName2(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300" />
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="text" placeholder="Bank 2 Name" value={bankName2} onChange={(e) => setBankName2(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300" />
-                  <input type="text" placeholder="Bank 2 IFSC Code" value={bankIfsc2} onChange={(e) => setBankIfsc2(e.target.value.toUpperCase())} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono uppercase" />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <input type="text" placeholder="Bank 2 Account Number" value={bankAccountNumber2} onChange={(e) => setBankAccountNumber2(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono" />
-                  <input type="text" placeholder="Bank 2 UPI ID" value={upiId2} onChange={(e) => setUpiId2(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono" />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3">
-                <button type="button" onClick={() => setIsEditProfileOpen(false)} className="px-4 py-2 rounded-xl font-bold text-gray-600 hover:bg-cream-100">
-                  Cancel
-                </button>
-                <button type="submit" disabled={isSaving} className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black shadow-md flex items-center gap-1.5">
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

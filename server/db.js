@@ -65,7 +65,7 @@ export async function initDatabase() {
   db.run(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
-      mobile TEXT UNIQUE NOT NULL,
+      mobile TEXT NOT NULL,
       name TEXT NOT NULL,
       email TEXT UNIQUE NOT NULL,
       password_hash TEXT,
@@ -898,7 +898,31 @@ function seedDatabase() {
 export const dbService = {
   // Users & Auth
   findUserByMobile(mobile) {
-    const res = db.exec("SELECT * FROM users WHERE mobile = ?", [mobile]);
+    const res = db.exec("SELECT * FROM users WHERE mobile = ? ORDER BY created_at ASC LIMIT 1", [mobile]);
+    if (!res[0] || !res[0].values[0]) return null;
+    return mapUserRow(res[0].columns, res[0].values[0]);
+  },
+
+  findUsersByMobile(mobile) {
+    if (!mobile) return [];
+    const res = db.exec("SELECT * FROM users WHERE mobile = ? ORDER BY created_at ASC", [String(mobile).trim()]);
+    if (!res[0]) return [];
+    return res[0].values.map((row) => mapUserRow(res[0].columns, row));
+  },
+
+  countCustomerAccountsByMobile(mobile) {
+    if (!mobile) return 0;
+    const res = db.exec("SELECT COUNT(*) FROM users WHERE mobile = ? AND role = 'customer'", [String(mobile).trim()]);
+    return Number(res[0]?.values[0]?.[0] || 0);
+  },
+
+  findUserByMemberId(memberId) {
+    if (!memberId) return null;
+    const clean = String(memberId).trim().toUpperCase();
+    const res = db.exec(
+      "SELECT * FROM users WHERE UPPER(COALESCE(member_id, '')) = ? OR UPPER(COALESCE(customer_code, '')) = ? LIMIT 1",
+      [clean, clean]
+    );
     if (!res[0] || !res[0].values[0]) return null;
     return mapUserRow(res[0].columns, res[0].values[0]);
   },
@@ -974,13 +998,21 @@ export const dbService = {
     );
 
     persistDatabase();
-    return this.findUserByMobile(userData.mobile);
+    return this.findUserById(userData.id);
   },
 
   updateUserPassword(email, newPasswordHash) {
     db.run(
       "UPDATE users SET password_hash = ? WHERE LOWER(email) = LOWER(?)",
       [newPasswordHash, email.trim()]
+    );
+    persistDatabase();
+  },
+
+  updateUserPasswordById(userId, newPasswordHash) {
+    db.run(
+      "UPDATE users SET password_hash = ? WHERE id = ?",
+      [newPasswordHash, userId]
     );
     persistDatabase();
   },
@@ -3022,6 +3054,16 @@ function mapUserRow(cols, row) {
     upiId: cols.indexOf('upi_id') !== -1 ? row[cols.indexOf('upi_id')] : '',
     profilePhoto: cols.indexOf('profile_photo') !== -1 ? row[cols.indexOf('profile_photo')] : null,
     emailVerified: cols.indexOf('email_verified') !== -1 ? Boolean(row[cols.indexOf('email_verified')]) : false,
+    emailVerifiedAt: cols.indexOf('email_verified_at') !== -1 ? row[cols.indexOf('email_verified_at')] : null,
+    accountActivatedAt: cols.indexOf('account_activated_at') !== -1 ? row[cols.indexOf('account_activated_at')] : null,
+    dob: cols.indexOf('dob') !== -1 ? (row[cols.indexOf('dob')] || '') : '',
+    doorNumber: cols.indexOf('door_number') !== -1 ? (row[cols.indexOf('door_number')] || '') : '',
+    street: cols.indexOf('street') !== -1 ? (row[cols.indexOf('street')] || '') : '',
+    area: cols.indexOf('area') !== -1 ? (row[cols.indexOf('area')] || '') : '',
+    city: cols.indexOf('city') !== -1 ? (row[cols.indexOf('city')] || '') : '',
+    district: cols.indexOf('district') !== -1 ? (row[cols.indexOf('district')] || '') : '',
+    state: cols.indexOf('state') !== -1 ? (row[cols.indexOf('state')] || '') : '',
+    pincode: cols.indexOf('pincode') !== -1 ? (row[cols.indexOf('pincode')] || '') : '',
   };
 }
 

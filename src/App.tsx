@@ -198,7 +198,9 @@ export default function App() {
     }
   };
 
-  // Browser Back / Forward Button Listener
+  // Browser Back / Forward Button Listener + Unified Navigation Event + Email Verification Link Handler
+  const [emailVerifyResult, setEmailVerifyResult] = useState<{ status: 'success' | 'error'; message: string } | null>(null);
+
   useEffect(() => {
     const handlePopState = () => {
       const route = getRouteFromPath(window.location.pathname);
@@ -206,8 +208,43 @@ export default function App() {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     };
 
+    const handleCustomNavigate = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.view) {
+        navigateTo(detail.view);
+      }
+    };
+
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('magizh:navigate', handleCustomNavigate);
+
+    // Automatically process /verify-email?token=... links
+    if (window.location.pathname.toLowerCase().startsWith('/verify-email')) {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token');
+      if (token) {
+        fetch(`/api/auth/verify-email-link?token=${encodeURIComponent(token)}`)
+          .then((r) => r.json())
+          .then((d) => {
+            if (d.success) {
+              setEmailVerifyResult({ status: 'success', message: d.message || 'Email verified successfully!' });
+              if (currentUser?.id && !currentUser.isGuest) {
+                StorageService.syncUnifiedMemberProfile(currentUser.id);
+              }
+            } else {
+              setEmailVerifyResult({ status: 'error', message: d.error || 'Email verification failed.' });
+            }
+          })
+          .catch(() => {
+            setEmailVerifyResult({ status: 'error', message: 'Unable to verify email link right now.' });
+          });
+      }
+    }
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('magizh:navigate', handleCustomNavigate);
+    };
   }, []);
 
   // Guarantee route-aware scroll restoration on every view/tab change
@@ -549,6 +586,27 @@ export default function App() {
             setCurrentUser(StorageService.getCurrentUser());
           }}
         />
+      )}
+
+      {/* Email Verification Result Banner (when arriving via /verify-email?token=...) */}
+      {emailVerifyResult && (
+        <div
+          data-testid="email-verify-banner"
+          className={`max-w-4xl mx-auto mt-3 px-4 py-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 ${
+            emailVerifyResult.status === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : 'bg-red-50 border-red-300 text-red-900'
+          }`}
+        >
+          <span>{emailVerifyResult.message}</span>
+          <button
+            type="button"
+            onClick={() => setEmailVerifyResult(null)}
+            className="px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white text-[11px] font-black"
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* Main Dynamic View */}

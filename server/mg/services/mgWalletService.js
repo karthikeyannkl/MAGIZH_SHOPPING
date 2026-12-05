@@ -1,4 +1,5 @@
 import { getDb, persistDatabase } from '../../db.js';
+import { mgEmailService } from './mgEmailService.js';
 
 export const mgWalletService = {
   // 1. Get Member Wallets
@@ -105,6 +106,29 @@ export const mgWalletService = {
     ]);
 
     persistDatabase();
+
+    // Non-blocking transactional email on Admin wallet credit
+    if (type === 'CREDIT') {
+      try {
+        const mRes = db.exec('SELECT name, email FROM mg_members WHERE UPPER(member_id) = ?', [cleanMemberId]);
+        if (mRes[0] && mRes[0].values[0] && mRes[0].values[0][1]) {
+          mgEmailService.dispatchSafe({
+            eventType: 'WALLET_CREDIT',
+            recipientRole: 'CUSTOMER',
+            recipientEmail: mRes[0].values[0][1],
+            memberId: cleanMemberId,
+            templateData: {
+              name: mRes[0].values[0][0],
+              memberId: cleanMemberId,
+              amount: amt,
+              walletName: walletType.replace('_', ' '),
+              description: description || `Admin credit by ${adminId}`
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
     return {
       memberId: cleanMemberId,
       walletType,
@@ -184,6 +208,33 @@ export const mgWalletService = {
     ]);
 
     persistDatabase();
+
+    // Non-blocking withdrawal request notifications (strictly masked bank account number!)
+    try {
+      const mRes = db.exec('SELECT name, email FROM mg_members WHERE UPPER(member_id) = ?', [cleanMemberId]);
+      const mName = mRes[0]?.values[0]?.[0] || 'Member';
+      const mEmail = mRes[0]?.values[0]?.[1] || '';
+      const maskedAcc = accountNumber.trim().length > 4
+        ? `${'X'.repeat(Math.max(4, accountNumber.trim().length - 4))}${accountNumber.trim().slice(-4)}`
+        : 'XXXX';
+      if (mEmail) {
+        mgEmailService.dispatchSafe({
+          eventType: 'WITHDRAWAL_REQUEST',
+          recipientRole: 'CUSTOMER',
+          recipientEmail: mEmail,
+          memberId: cleanMemberId,
+          idempotencyKey: `WD_REQ:${reqCode}`,
+          templateData: { name: mName, memberId: cleanMemberId, amount: reqAmount, maskedAccountNumber: maskedAcc }
+        });
+      }
+      mgEmailService.dispatchSafe({
+        eventType: 'ADMIN_WITHDRAWAL_REQUEST',
+        recipientRole: 'ADMIN',
+        memberId: cleanMemberId,
+        idempotencyKey: `ADMIN_WD_REQ:${reqCode}`,
+        templateData: { name: mName, memberId: cleanMemberId, amount: reqAmount }
+      });
+    } catch (_) {}
 
     return {
       success: true,

@@ -108,7 +108,7 @@ export const AdminPanel: React.FC = () => {
         'dashboard', 'orders', 'membership', 'leveltracking',
         'mg_dashboard', 'mg_plans', 'mg_approvals', 'mg_members', 'mg_referrals',
         'mg_levels', 'mg_seniority', 'mg_incentives', 'mg_wallets',
-        'mg_withdrawals', 'mg_bank_details', 'mg_reports_settings',
+        'mg_withdrawals', 'mg_bank_details', 'mg_email_settings', 'mg_reports_settings',
         'products', 'categories', 'gallery', 'banners', 'customers',
         'coins', 'payments', 'partners', 'inventory', 'reports', 'settings', 'database'
       ];

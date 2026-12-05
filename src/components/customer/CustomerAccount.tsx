@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { User, Address, AddressType, PartnerBill } from '../../types';
+import { UnifiedMyProfileSections } from './UnifiedMyProfileSections';
 
 interface CustomerAccountProps {
   onNavigateOrders: () => void;
@@ -730,6 +731,18 @@ export const CustomerAccount: React.FC<CustomerAccountProps> = ({
           )}
         </div>
       )}
+
+      {/* ONE CENTRALIZED MY PROFILE (SECTIONS A-E: PERSONAL, ADDRESS, MASKED BANK, REFERRAL, ACCOUNT SETTINGS) */}
+      <UnifiedMyProfileSections
+        userId={currentUser.id}
+        memberId={canonicalMemberId}
+        onProfileSynced={() => {
+          StorageService.syncUnifiedMemberProfile(currentUser.id).then((st) => {
+            if (st) setMgStatus(st);
+          });
+        }}
+        onNavigateReferral={onNavigateReferral}
+      />
 
       {/* In-Store Partner Bills for Customer Approval */}
       {pendingBills.length > 0 && (

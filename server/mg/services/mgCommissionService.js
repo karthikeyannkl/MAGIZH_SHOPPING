@@ -33,6 +33,9 @@ export const mgCommissionService = {
       l2_enabled: Boolean(c.l2_enabled),
       l3_enabled: Boolean(c.l3_enabled),
       l4_enabled: Boolean(c.l4_enabled),
+      l5_percent: Number(c.l5_percent ?? 0),
+      l5_enabled: Boolean(c.l5_enabled ?? 0),
+      max_total_commission_percent: Number(c.max_total_commission_percent ?? 30),
       policy_approved: Boolean(c.policy_approved)
     }));
   },
@@ -49,6 +52,9 @@ export const mgCommissionService = {
       l2_enabled: Boolean(c.l2_enabled),
       l3_enabled: Boolean(c.l3_enabled),
       l4_enabled: Boolean(c.l4_enabled),
+      l5_percent: Number(c.l5_percent ?? 0),
+      l5_enabled: Boolean(c.l5_enabled ?? 0),
+      max_total_commission_percent: Number(c.max_total_commission_percent ?? 30),
       policy_approved: Boolean(c.policy_approved)
     };
   },
@@ -68,21 +74,25 @@ export const mgCommissionService = {
     const l2 = updates.l2_percent !== undefined ? Number(updates.l2_percent) : existing.l2_percent;
     const l3 = updates.l3_percent !== undefined ? Number(updates.l3_percent) : existing.l3_percent;
     const l4 = updates.l4_percent !== undefined ? Number(updates.l4_percent) : existing.l4_percent;
+    const l5 = updates.l5_percent !== undefined ? Number(updates.l5_percent) : Number(existing.l5_percent || 0);
+    const maxCap = updates.max_total_commission_percent !== undefined ? Number(updates.max_total_commission_percent) : Number(existing.max_total_commission_percent || 30);
 
     // Strict validation: prevent negative, NaN, or excessive percentages
-    for (const [label, val] of [['L1', l1], ['L2', l2], ['L3', l3], ['L4', l4]]) {
+    for (const [label, val] of [['L1', l1], ['L2', l2], ['L3', l3], ['L4', l4], ['L5', l5]]) {
       if (isNaN(val) || val < 0 || val > 50) {
         throw new Error(`Invalid ${label} percentage (${val}). Allowed range is 0% to 50%.`);
       }
     }
-    if (l1 + l2 + l3 + l4 > 100) {
-      throw new Error(`Combined L1–L4 commission total (${l1 + l2 + l3 + l4}%) cannot exceed 100%.`);
-    }
-
     const l1En = updates.l1_enabled !== undefined ? (updates.l1_enabled ? 1 : 0) : (existing.l1_enabled ? 1 : 0);
     const l2En = updates.l2_enabled !== undefined ? (updates.l2_enabled ? 1 : 0) : (existing.l2_enabled ? 1 : 0);
     const l3En = updates.l3_enabled !== undefined ? (updates.l3_enabled ? 1 : 0) : (existing.l3_enabled ? 1 : 0);
     const l4En = updates.l4_enabled !== undefined ? (updates.l4_enabled ? 1 : 0) : (existing.l4_enabled ? 1 : 0);
+    const l5En = updates.l5_enabled !== undefined ? (updates.l5_enabled ? 1 : 0) : (existing.l5_enabled ? 1 : 0);
+
+    const activeTotal = (l1En ? l1 : 0) + (l2En ? l2 : 0) + (l3En ? l3 : 0) + (l4En ? l4 : 0) + (l5En ? l5 : 0);
+    if (activeTotal > maxCap) {
+      throw new Error(`Combined active L1–L5 commission total (${activeTotal.toFixed(2)}%) exceeds maximum allowed allocation cap (${maxCap.toFixed(2)}%).`);
+    }
 
     const policyApproved = updates.policy_approved !== undefined
       ? (updates.policy_approved ? 1 : 0)
@@ -99,8 +109,9 @@ export const mgCommissionService = {
 
     db.run(`
       UPDATE mg_commission_config SET
-        l1_percent = ?, l2_percent = ?, l3_percent = ?, l4_percent = ?,
-        l1_enabled = ?, l2_enabled = ?, l3_enabled = ?, l4_enabled = ?,
+        l1_percent = ?, l2_percent = ?, l3_percent = ?, l4_percent = ?, l5_percent = ?,
+        l1_enabled = ?, l2_enabled = ?, l3_enabled = ?, l4_enabled = ?, l5_enabled = ?,
+        max_total_commission_percent = ?,
         calculation_base_policy = ?,
         calculation_base_description = ?,
         policy_approved = ?,
@@ -110,8 +121,9 @@ export const mgCommissionService = {
         updated_at = ?
       WHERE config_type = ?
     `, [
-      l1, l2, l3, l4,
-      l1En, l2En, l3En, l4En,
+      l1, l2, l3, l4, l5,
+      l1En, l2En, l3En, l4En, l5En,
+      maxCap,
       calcBasePolicy, calcBaseDesc,
       policyApproved,
       policyApproved, adminId,
@@ -198,7 +210,8 @@ export const mgCommissionService = {
       { level: 1, percent: Number(config.l1_percent) || 0, enabled: Boolean(config.l1_enabled) },
       { level: 2, percent: Number(config.l2_percent) || 0, enabled: Boolean(config.l2_enabled) },
       { level: 3, percent: Number(config.l3_percent) || 0, enabled: Boolean(config.l3_enabled) },
-      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) }
+      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) },
+      { level: 5, percent: Number(config.l5_percent) || 0, enabled: Boolean(config.l5_enabled) }
     ];
 
     const nowIso = new Date().toISOString();
@@ -381,7 +394,8 @@ export const mgCommissionService = {
       { level: 1, percent: Number(config.l1_percent) || 0, enabled: Boolean(config.l1_enabled) },
       { level: 2, percent: Number(config.l2_percent) || 0, enabled: Boolean(config.l2_enabled) },
       { level: 3, percent: Number(config.l3_percent) || 0, enabled: Boolean(config.l3_enabled) },
-      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) }
+      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) },
+      { level: 5, percent: Number(config.l5_percent) || 0, enabled: Boolean(config.l5_enabled) }
     ];
 
     const nowIso = new Date().toISOString();

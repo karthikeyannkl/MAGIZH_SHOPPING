@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { StorageService } from '../../services/storage';
 import { MgAdminPlanManager } from './MgAdminPlanManager';
+import { MgAdminEmailManager, MgAdminFiveLevelReferralPanel } from './MgAdminEmailAndFiveLevelManager';
 import {
   MembershipApplication,
   WithdrawalRequest,
@@ -56,6 +57,7 @@ export type MgAdminSubTab =
   | 'incentives'
   | 'solvency'
   | 'wallets'
+  | 'email'
   | 'audit'
   | 'settings';
 
@@ -90,6 +92,8 @@ const mapSidebarSectionToSubTab = (section?: string): MgAdminSubTab => {
       return 'payouts';
     case 'mg_bank_details':
       return 'settings';
+    case 'mg_email_settings':
+      return 'email';
     case 'mg_reports_settings':
       return 'solvency';
     default:
@@ -109,6 +113,7 @@ const SECTION_LABELS: Record<MgAdminSubTab, string> = {
   wallets: 'Wallet Management',
   payouts: 'Withdrawal Management',
   settings: 'Bank Details & Payment QR',
+  email: 'Transactional Email Settings & Logs',
   solvency: 'Reports & Settings',
   audit: 'Audit History',
 };
@@ -762,6 +767,9 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
         {/* TAB 0: MULTI-PLAN MANAGEMENT */}
         {activeTab === 'plans' && <MgAdminPlanManager />}
 
+        {/* TAB 0B: TRANSACTIONAL EMAIL SETTINGS & DELIVERY LOGS */}
+        {activeTab === 'email' && <MgAdminEmailManager />}
+
         {/* TAB 1: DASHBOARD */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
@@ -1279,6 +1287,7 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
         {/* TAB 7: REFERRAL NETWORK & TRACKING (7TH MENU WITH 7 SUBMENUS) */}
         {activeTab === 'referrals' && (
           <div className="space-y-6">
+            <MgAdminFiveLevelReferralPanel />
             <div className="bg-gradient-to-r from-purple-900 to-indigo-950 p-6 rounded-3xl text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4 border border-purple-500/30">
               <div>
                 <div className="flex items-center gap-2">

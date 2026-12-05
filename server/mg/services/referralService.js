@@ -14,10 +14,13 @@ export const referralService = {
     while (exists && attempts < 1000) {
       attempts++;
       // Secure random 5-digit number (e.g. 09865, 48219)
-      const randomNum = crypto.randomInt(1000, 99999);
+      const randomNum = crypto.randomInt(10000, 99999);
       uniqueId = `MG${String(randomNum).padStart(5, '0')}`;
-      const checkRes = db.exec('SELECT id FROM mg_members WHERE member_id = ?', [uniqueId]);
-      if (!checkRes[0] || !checkRes[0].values || checkRes[0].values.length === 0) {
+      const checkMg = db.exec('SELECT id FROM mg_members WHERE UPPER(member_id) = ?', [uniqueId]);
+      const checkUsr = db.exec("SELECT id FROM users WHERE UPPER(COALESCE(member_id, '')) = ? OR UPPER(COALESCE(customer_code, '')) = ?", [uniqueId, uniqueId]);
+      const mgTaken = Boolean(checkMg[0] && checkMg[0].values && checkMg[0].values.length > 0);
+      const usrTaken = Boolean(checkUsr[0] && checkUsr[0].values && checkUsr[0].values.length > 0);
+      if (!mgTaken && !usrTaken) {
         exists = false;
       }
     }
@@ -67,16 +70,199 @@ export const referralService = {
     };
   },
 
-  // 3. Four-Tier Referral Commission Distribution (Strict 4 Tiers: L1=₹20, L2=₹30, L3=₹50, L4=₹100)
+  // 2b. Five-Level Referral Configuration (Level 5 defaults strictly to 0% / DISABLED until Admin compliance review)
+  getFiveLevelConfig() {
+    const db = getDb();
+    const defaults = {
+      config_id: 1,
+      max_levels: 5,
+      l1_enabled: true,
+      l2_enabled: true,
+      l3_enabled: true,
+      l4_enabled: true,
+      l5_enabled: false,
+      l1_rate_percent: 2.0,
+      l2_rate_percent: 3.0,
+      l3_rate_percent: 5.0,
+      l4_rate_percent: 10.0,
+      l5_rate_percent: 0.0,
+      max_total_allocation_percent: 30.0,
+      starter_l1_flat_amount: 20.0,
+      starter_l2_flat_amount: 30.0,
+      starter_l3_flat_amount: 50.0,
+      starter_l4_flat_amount: 100.0,
+      starter_l5_flat_amount: 0.0,
+      compliance_reviewed: false,
+      compliance_notes: 'Level 5 commission remains disabled (0%) until Admin completes Indian legal/compliance review and explicitly activates it.',
+      updated_by: 'System',
+      updated_at: new Date().toISOString()
+    };
+    if (!db) return defaults;
+    try {
+      const res = db.exec('SELECT * FROM mg_five_level_referral_config WHERE config_id = 1');
+      if (!res[0] || !res[0].values[0]) return defaults;
+      const cols = res[0].columns;
+      const row = {};
+      cols.forEach((c, i) => { row[c] = res[0].values[0][i]; });
+      const activeTotal =
+        (row.l1_enabled ? Number(row.l1_rate_percent || 0) : 0) +
+        (row.l2_enabled ? Number(row.l2_rate_percent || 0) : 0) +
+        (row.l3_enabled ? Number(row.l3_rate_percent || 0) : 0) +
+        (row.l4_enabled ? Number(row.l4_rate_percent || 0) : 0) +
+        (row.l5_enabled ? Number(row.l5_rate_percent || 0) : 0);
+      return {
+        ...row,
+        l1_enabled: Boolean(row.l1_enabled),
+        l2_enabled: Boolean(row.l2_enabled),
+        l3_enabled: Boolean(row.l3_enabled),
+        l4_enabled: Boolean(row.l4_enabled),
+        l5_enabled: Boolean(row.l5_enabled),
+        compliance_reviewed: Boolean(row.compliance_reviewed),
+        active_total_allocation_percent: Math.round(activeTotal * 100) / 100
+      };
+    } catch (_) {
+      return defaults;
+    }
+  },
+
+  updateFiveLevelConfig(updates = {}, adminId = 'Admin', reason = 'Admin 5-Level Referral Config Update') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const existing = this.getFiveLevelConfig();
+
+    const l1Rate = updates.l1_rate_percent !== undefined ? Number(updates.l1_rate_percent) : Number(existing.l1_rate_percent);
+    const l2Rate = updates.l2_rate_percent !== undefined ? Number(updates.l2_rate_percent) : Number(existing.l2_rate_percent);
+    const l3Rate = updates.l3_rate_percent !== undefined ? Number(updates.l3_rate_percent) : Number(existing.l3_rate_percent);
+    const l4Rate = updates.l4_rate_percent !== undefined ? Number(updates.l4_rate_percent) : Number(existing.l4_rate_percent);
+    const l5Rate = updates.l5_rate_percent !== undefined ? Number(updates.l5_rate_percent) : Number(existing.l5_rate_percent);
+    const maxCap = updates.max_total_allocation_percent !== undefined ? Number(updates.max_total_allocation_percent) : Number(existing.max_total_allocation_percent || 30);
+
+    for (const [label, v] of [['L1', l1Rate], ['L2', l2Rate], ['L3', l3Rate], ['L4', l4Rate], ['L5', l5Rate]]) {
+      if (isNaN(v) || v < 0 || v > 50) {
+        throw new Error(`Invalid ${label} percentage (${v}). Must be between 0% and 50%.`);
+      }
+    }
+    if (isNaN(maxCap) || maxCap < 1 || maxCap > 50) {
+      throw new Error('Maximum total commission allocation cap must be between 1% and 50%.');
+    }
+
+    const l1En = updates.l1_enabled !== undefined ? (updates.l1_enabled ? 1 : 0) : (existing.l1_enabled ? 1 : 0);
+    const l2En = updates.l2_enabled !== undefined ? (updates.l2_enabled ? 1 : 0) : (existing.l2_enabled ? 1 : 0);
+    const l3En = updates.l3_enabled !== undefined ? (updates.l3_enabled ? 1 : 0) : (existing.l3_enabled ? 1 : 0);
+    const l4En = updates.l4_enabled !== undefined ? (updates.l4_enabled ? 1 : 0) : (existing.l4_enabled ? 1 : 0);
+    const l5En = updates.l5_enabled !== undefined ? (updates.l5_enabled ? 1 : 0) : (existing.l5_enabled ? 1 : 0);
+
+    const effectiveTotal =
+      (l1En ? l1Rate : 0) +
+      (l2En ? l2Rate : 0) +
+      (l3En ? l3Rate : 0) +
+      (l4En ? l4Rate : 0) +
+      (l5En ? l5Rate : 0);
+
+    if (effectiveTotal > maxCap) {
+      throw new Error(`Combined active L1–L5 commission allocation (${effectiveTotal.toFixed(2)}%) exceeds maximum allowed cap (${maxCap.toFixed(2)}%).`);
+    }
+
+    const s1 = updates.starter_l1_flat_amount !== undefined ? Math.max(0, Number(updates.starter_l1_flat_amount)) : Number(existing.starter_l1_flat_amount ?? 20);
+    const s2 = updates.starter_l2_flat_amount !== undefined ? Math.max(0, Number(updates.starter_l2_flat_amount)) : Number(existing.starter_l2_flat_amount ?? 30);
+    const s3 = updates.starter_l3_flat_amount !== undefined ? Math.max(0, Number(updates.starter_l3_flat_amount)) : Number(existing.starter_l3_flat_amount ?? 50);
+    const s4 = updates.starter_l4_flat_amount !== undefined ? Math.max(0, Number(updates.starter_l4_flat_amount)) : Number(existing.starter_l4_flat_amount ?? 100);
+    const s5 = updates.starter_l5_flat_amount !== undefined ? Math.max(0, Number(updates.starter_l5_flat_amount)) : Number(existing.starter_l5_flat_amount ?? 0);
+
+    const complianceReviewed = updates.compliance_reviewed !== undefined ? (updates.compliance_reviewed ? 1 : 0) : (existing.compliance_reviewed ? 1 : 0);
+    const complianceNotes = updates.compliance_notes !== undefined ? String(updates.compliance_notes).trim() : (existing.compliance_notes || '');
+    const nowIso = new Date().toISOString();
+
+    db.run(`
+      INSERT INTO mg_five_level_referral_config (
+        config_id, max_levels, l1_enabled, l2_enabled, l3_enabled, l4_enabled, l5_enabled,
+        l1_rate_percent, l2_rate_percent, l3_rate_percent, l4_rate_percent, l5_rate_percent,
+        max_total_allocation_percent,
+        starter_l1_flat_amount, starter_l2_flat_amount, starter_l3_flat_amount, starter_l4_flat_amount, starter_l5_flat_amount,
+        compliance_reviewed, compliance_notes, updated_by, updated_at
+      ) VALUES (1, 5, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(config_id) DO UPDATE SET
+        l1_enabled = excluded.l1_enabled,
+        l2_enabled = excluded.l2_enabled,
+        l3_enabled = excluded.l3_enabled,
+        l4_enabled = excluded.l4_enabled,
+        l5_enabled = excluded.l5_enabled,
+        l1_rate_percent = excluded.l1_rate_percent,
+        l2_rate_percent = excluded.l2_rate_percent,
+        l3_rate_percent = excluded.l3_rate_percent,
+        l4_rate_percent = excluded.l4_rate_percent,
+        l5_rate_percent = excluded.l5_rate_percent,
+        max_total_allocation_percent = excluded.max_total_allocation_percent,
+        starter_l1_flat_amount = excluded.starter_l1_flat_amount,
+        starter_l2_flat_amount = excluded.starter_l2_flat_amount,
+        starter_l3_flat_amount = excluded.starter_l3_flat_amount,
+        starter_l4_flat_amount = excluded.starter_l4_flat_amount,
+        starter_l5_flat_amount = excluded.starter_l5_flat_amount,
+        compliance_reviewed = excluded.compliance_reviewed,
+        compliance_notes = excluded.compliance_notes,
+        updated_by = excluded.updated_by,
+        updated_at = excluded.updated_at
+    `, [
+      l1En, l2En, l3En, l4En, l5En,
+      l1Rate, l2Rate, l3Rate, l4Rate, l5Rate,
+      maxCap,
+      s1, s2, s3, s4, s5,
+      complianceReviewed, complianceNotes, adminId, nowIso
+    ]);
+
+    const updated = this.getFiveLevelConfig();
+    try {
+      db.run(`
+        INSERT INTO mg_admin_configuration_audit (
+          entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+        ) VALUES ('FIVE_LEVEL_REFERRAL_CONFIG', '1', 'UPDATE', ?, ?, ?, ?, ?)
+      `, [JSON.stringify(existing), JSON.stringify(updated), adminId, reason, nowIso]);
+    } catch (_) {}
+
+    persistDatabase();
+    return updated;
+  },
+
+  getFiveLevelReferralLedger(limit = 100) {
+    const db = getDb();
+    if (!db) return [];
+    try {
+      const res = db.exec(`
+        SELECT l.*,
+               src.name AS source_member_name,
+               ben.name AS beneficiary_name,
+               p.plan_name
+        FROM mg_five_level_referral_ledger l
+        LEFT JOIN mg_members src ON UPPER(src.member_id) = UPPER(l.source_member_id)
+        LEFT JOIN mg_members ben ON UPPER(ben.member_id) = UPPER(l.beneficiary_member_id)
+        LEFT JOIN mg_membership_plans p ON p.plan_id = l.plan_id
+        ORDER BY l.ledger_id DESC
+        LIMIT ?
+      `, [Math.max(1, Math.min(500, Number(limit) || 100))]);
+      if (!res[0]) return [];
+      const cols = res[0].columns;
+      return res[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    } catch (_) {
+      return [];
+    }
+  },
+
+  // 3. Five-Level Referral Commission Distribution (Preserves Starter L1=₹20, L2=₹30, L3=₹50, L4=₹100; L5 strictly 0 until Admin enables)
   distributeFourTierReferrals(sourceActivationId, newMemberId, directSponsorId, options = {}) {
     const db = getDb();
     if (!db) return { success: false, error: 'Database not initialized' };
 
+    const cfg = this.getFiveLevelConfig();
     const tierRates = [
-      { tier: 1, amount: 20.0 },
-      { tier: 2, amount: 30.0 },
-      { tier: 3, amount: 50.0 },
-      { tier: 4, amount: 100.0 }
+      { tier: 1, amount: cfg.l1_enabled ? Number(cfg.starter_l1_flat_amount ?? 20.0) : 0 },
+      { tier: 2, amount: cfg.l2_enabled ? Number(cfg.starter_l2_flat_amount ?? 30.0) : 0 },
+      { tier: 3, amount: cfg.l3_enabled ? Number(cfg.starter_l3_flat_amount ?? 50.0) : 0 },
+      { tier: 4, amount: cfg.l4_enabled ? Number(cfg.starter_l4_flat_amount ?? 100.0) : 0 },
+      { tier: 5, amount: cfg.l5_enabled ? Number(cfg.starter_l5_flat_amount ?? 0.0) : 0 }
     ];
 
     let currentBeneficiary = directSponsorId ? directSponsorId.trim().toUpperCase() : null;
@@ -95,16 +281,37 @@ export const referralService = {
 
       const [beneficiaryUserId, beneficiaryMemberId, beneficiaryName, nextSponsorId, beneficiaryStatus] = userRes[0].values[0];
 
-      // Only credit eligible ACTIVE members for referral activations
-      if (beneficiaryStatus === 'ACTIVE') {
-        // Insert into mg_four_tier_referral_ledger (UNIQUE constraint prevents duplicate payouts)
+      // Record traceable 5-level ledger entry (even when L5 is 0% / disabled, for audit transparency)
+      const shouldCredit = beneficiaryStatus === 'ACTIVE' && rate.amount > 0;
+      try {
+        const fiveIdem = `STARTER-ACT:${sourceActivationId}:${beneficiaryMemberId}:L${rate.tier}`;
+        db.run(`
+          INSERT OR IGNORE INTO mg_five_level_referral_ledger (
+            idempotency_key, source_event_id, source_event_type, plan_id,
+            source_member_id, beneficiary_member_id, referral_level,
+            base_amount, commission_rate_percent, commission_amount,
+            wallet_type, commission_status, created_at
+          ) VALUES (?, ?, 'STARTER_ACTIVATION', 'PLAN_STARTER_1100', ?, ?, ?, 1100.0, 0.0, ?, 'WITHDRAWAL_CASH', ?, ?)
+        `, [
+          fiveIdem, sourceActivationId, newMemberId, beneficiaryMemberId, rate.tier,
+          shouldCredit ? rate.amount : 0.0,
+          shouldCredit ? 'CREDITED' : (rate.amount <= 0 ? 'SKIPPED_ZERO_RATE' : 'TRACKED'),
+          nowIso
+        ]);
+      } catch (_) {}
+
+      // Only credit eligible ACTIVE members with positive rate
+      if (shouldCredit) {
+        // Insert into mg_four_tier_referral_ledger for L1-L4 (existing constraint preserved)
         try {
-          db.run(`
-            INSERT INTO mg_four_tier_referral_ledger (
-              source_activation_id, new_member_id, beneficiary_member_id,
-              referral_tier, incentive_amount, commission_status, created_at
-            ) VALUES (?, ?, ?, ?, ?, 'CREDITED', ?)
-          `, [sourceActivationId, newMemberId, beneficiaryMemberId, rate.tier, rate.amount, nowIso]);
+          if (rate.tier <= 4) {
+            db.run(`
+              INSERT INTO mg_four_tier_referral_ledger (
+                source_activation_id, new_member_id, beneficiary_member_id,
+                referral_tier, incentive_amount, commission_status, created_at
+              ) VALUES (?, ?, ?, ?, ?, 'CREDITED', ?)
+            `, [sourceActivationId, newMemberId, beneficiaryMemberId, rate.tier, rate.amount, nowIso]);
+          }
 
           // Credit beneficiary wallet (Withdrawal Cash)
           db.run(`
@@ -158,88 +365,47 @@ export const referralService = {
     return { success: true, sourceActivationId, newMemberId, distributed };
   },
 
-  // 4. Get 4-Tier Referral Network
+  // 4. Get 5-Level Referral Network (L1 through L5 with cycle guard)
   getReferralNetwork(memberId) {
     const db = getDb();
-    if (!db) return { tiers: { 1: [], 2: [], 3: [], 4: [] }, totalCount: 0 };
+    if (!db) return { tiers: { 1: [], 2: [], 3: [], 4: [], 5: [] }, totalCount: 0 };
 
     const cleanMemberId = memberId.trim().toUpperCase();
-    const network = { 1: [], 2: [], 3: [], 4: [] };
+    const network = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+    const seen = new Set([cleanMemberId]);
 
-    // Tier 1: Direct Referrals
-    const t1Res = db.exec(`
-      SELECT member_id, name, email, phone, membership_status, created_at
-      FROM mg_members WHERE UPPER(sponsor_id) = ? ORDER BY id DESC
-    `, [cleanMemberId]);
-
-    if (t1Res[0]) {
-      const cols = t1Res[0].columns;
-      for (const row of t1Res[0].values) {
-        const item = {};
-        cols.forEach((c, i) => item[c] = row[i]);
-        network[1].push(item);
-      }
-    }
-
-    // Tier 2: Referrals of Tier 1
-    const t1Ids = network[1].map(m => m.member_id.toUpperCase());
-    if (t1Ids.length > 0) {
-      const placeholders = t1Ids.map(() => '?').join(',');
-      const t2Res = db.exec(`
+    let parentIds = [cleanMemberId];
+    for (let lvl = 1; lvl <= 5; lvl++) {
+      if (parentIds.length === 0) break;
+      const placeholders = parentIds.map(() => '?').join(',');
+      const res = db.exec(`
         SELECT member_id, name, email, phone, membership_status, created_at, sponsor_id
         FROM mg_members WHERE UPPER(sponsor_id) IN (${placeholders}) ORDER BY id DESC
-      `, t1Ids);
-      if (t2Res[0]) {
-        const cols = t2Res[0].columns;
-        for (const row of t2Res[0].values) {
+      `, parentIds);
+
+      const nextParents = [];
+      if (res[0]) {
+        const cols = res[0].columns;
+        for (const row of res[0].values) {
           const item = {};
-          cols.forEach((c, i) => item[c] = row[i]);
-          network[2].push(item);
+          cols.forEach((c, i) => { item[c] = row[i]; });
+          const upperMem = String(item.member_id || '').toUpperCase();
+          if (upperMem && !seen.has(upperMem)) {
+            seen.add(upperMem);
+            network[lvl].push(item);
+            nextParents.push(upperMem);
+          }
         }
       }
+      parentIds = nextParents;
     }
 
-    // Tier 3: Referrals of Tier 2
-    const t2Ids = network[2].map(m => m.member_id.toUpperCase());
-    if (t2Ids.length > 0) {
-      const placeholders = t2Ids.map(() => '?').join(',');
-      const t3Res = db.exec(`
-        SELECT member_id, name, email, phone, membership_status, created_at, sponsor_id
-        FROM mg_members WHERE UPPER(sponsor_id) IN (${placeholders}) ORDER BY id DESC
-      `, t2Ids);
-      if (t3Res[0]) {
-        const cols = t3Res[0].columns;
-        for (const row of t3Res[0].values) {
-          const item = {};
-          cols.forEach((c, i) => item[c] = row[i]);
-          network[3].push(item);
-        }
-      }
-    }
-
-    // Tier 4: Referrals of Tier 3
-    const t3Ids = network[3].map(m => m.member_id.toUpperCase());
-    if (t3Ids.length > 0) {
-      const placeholders = t3Ids.map(() => '?').join(',');
-      const t4Res = db.exec(`
-        SELECT member_id, name, email, phone, membership_status, created_at, sponsor_id
-        FROM mg_members WHERE UPPER(sponsor_id) IN (${placeholders}) ORDER BY id DESC
-      `, t3Ids);
-      if (t4Res[0]) {
-        const cols = t4Res[0].columns;
-        for (const row of t4Res[0].values) {
-          const item = {};
-          cols.forEach((c, i) => item[c] = row[i]);
-          network[4].push(item);
-        }
-      }
-    }
-
-    const totalCount = network[1].length + network[2].length + network[3].length + network[4].length;
+    const totalCount =
+      network[1].length + network[2].length + network[3].length + network[4].length + network[5].length;
     return { tiers: network, totalCount };
   },
 
-  // 5. Get Member Referral Summary & Earnings
+  // 5. Get Member Referral Summary & Earnings (5-Level Structure + Plan-Wise Attribution)
   getReferralSummary(memberId) {
     const db = getDb();
     if (!db) return null;
@@ -254,19 +420,58 @@ export const referralService = {
     const aRes = db.exec("SELECT COUNT(*) FROM mg_members WHERE UPPER(sponsor_id) = ? AND membership_status = 'ACTIVE'", [cleanMemberId]);
     const activeDirectCount = aRes[0]?.values[0]?.[0] || 0;
 
-    // Total referral earnings
+    // Total referral earnings across legacy 4-tier + multi-plan attributions + 5-level L5 credits
     const eRes = db.exec("SELECT COALESCE(SUM(incentive_amount), 0) FROM mg_four_tier_referral_ledger WHERE UPPER(beneficiary_member_id) = ?", [cleanMemberId]);
-    const totalEarned = eRes[0]?.values[0]?.[0] || 0.0;
+    const legacyEarned = Number(eRes[0]?.values[0]?.[0] || 0);
+    const mpRes = db.exec("SELECT COALESCE(SUM(commission_amount), 0) FROM mg_plan_referral_attributions WHERE UPPER(beneficiary_member_id) = ? AND commission_status IN ('CREDITED','PAID')", [cleanMemberId]);
+    const mpEarned = Number(mpRes[0]?.values[0]?.[0] || 0);
+    const totalEarned = Math.round((legacyEarned + mpEarned) * 100) / 100;
 
     const network = this.getReferralNetwork(cleanMemberId);
+    const fiveLevelConfig = this.getFiveLevelConfig();
+
+    // Plan-wise referral breakdown (referred members who enrolled in any plan)
+    let planWiseReferrals = [];
+    try {
+      const pRes = db.exec(`
+        SELECT p.plan_id, p.plan_name, p.plan_code,
+               COUNT(DISTINCT e.member_id) AS referred_enrollments,
+               SUM(CASE WHEN e.enrollment_status IN ('ACTIVE','GRACE_PERIOD') THEN 1 ELSE 0 END) AS active_referred_enrollments
+        FROM mg_membership_plans p
+        LEFT JOIN mg_member_plan_enrollments e ON e.plan_id = p.plan_id AND UPPER(e.sponsor_id) = ?
+        WHERE p.status = 'ACTIVE'
+        GROUP BY p.plan_id
+        ORDER BY p.is_original_plan DESC, p.joining_amount ASC
+      `, [cleanMemberId]);
+      if (pRes[0]) {
+        const cols = pRes[0].columns;
+        planWiseReferrals = pRes[0].values.map((row) => {
+          const obj = {};
+          cols.forEach((c, i) => { obj[c] = row[i]; });
+          return obj;
+        });
+      }
+    } catch (_) {}
 
     return {
       memberId: cleanMemberId,
+      referralCode: cleanMemberId,
+      referralLinkPath: `/join/${cleanMemberId}`,
+      maxLevels: 5,
       directReferralsCount: directCount,
       activeDirectCount,
       totalNetworkCount: network.totalCount,
+      levelCounts: {
+        1: network.tiers[1].length,
+        2: network.tiers[2].length,
+        3: network.tiers[3].length,
+        4: network.tiers[4].length,
+        5: network.tiers[5].length
+      },
       totalReferralEarnings: totalEarned,
       network: network.tiers,
+      planWiseReferrals,
+      fiveLevelConfig,
       threeReferralRequirement: {
         required: 3,
         completed: activeDirectCount,
@@ -292,7 +497,7 @@ export const referralService = {
         u.created_at, u.membership_activated_at
       FROM mg_members u
       LEFT JOIN mg_members s ON UPPER(u.sponsor_id) = UPPER(s.member_id)
-      WHERE u.role = 'USER' AND u.sponsor_id IS NOT NULL AND u.sponsor_id != ''
+      WHERE u.member_id != 'MG00000' AND u.sponsor_id IS NOT NULL AND u.sponsor_id != ''
       ORDER BY u.id DESC
     `);
     if (!res[0]) return [];
@@ -317,7 +522,7 @@ export const referralService = {
       FROM mg_members s
       JOIN mg_members u ON UPPER(u.sponsor_id) = UPPER(s.member_id)
       LEFT JOIN mg_four_tier_referral_ledger l ON UPPER(l.beneficiary_member_id) = UPPER(s.member_id)
-      WHERE s.role = 'USER'
+      WHERE s.member_id IS NOT NULL AND s.member_id != ''
       GROUP BY s.member_id
       ORDER BY active_referrals DESC, total_referrals DESC
     `);
@@ -438,7 +643,7 @@ export const referralService = {
           s.name AS sponsor_name, u.membership_status, u.created_at
         FROM mg_members u
         LEFT JOIN mg_members s ON UPPER(u.sponsor_id) = UPPER(s.member_id)
-        WHERE u.role = 'USER' AND u.sponsor_id IS NOT NULL AND u.sponsor_id != ''
+        WHERE u.member_id != 'MG00000' AND u.sponsor_id IS NOT NULL AND u.sponsor_id != ''
           AND ${status === 'ACTIVE' ? "u.membership_status = 'ACTIVE'" : "u.membership_status != 'ACTIVE'"}
         ORDER BY u.id DESC
         LIMIT 50
