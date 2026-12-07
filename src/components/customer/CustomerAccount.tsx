@@ -1005,41 +1005,7 @@ export const CustomerAccount: React.FC<CustomerAccountProps> = ({
         )}
       </div>
 
-      {/* Canonical Common Referral Link Card (100% Identical to MG Membership Referral Link) */}
-      {canonicalMemberId && (
-        <div className="bg-white rounded-3xl border border-amber-300 p-4 sm:p-5 shadow-2xs space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Share2 className="w-4 h-4 text-amber-600" />
-              <h3 className="text-xs sm:text-sm font-black text-darkbrown-900">Your Canonical Referral Link</h3>
-            </div>
-            <span className="font-mono text-[11px] font-black bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
-              Code: {canonicalMemberId}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 bg-cream-50 border border-cream-300 rounded-xl p-2">
-            <input
-              type="text"
-              readOnly
-              value={canonicalReferralLink}
-              className="flex-1 bg-transparent text-xs font-mono font-bold text-darkbrown-900 outline-none truncate"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(canonicalReferralLink);
-                setCopiedRefLink(true);
-                setTimeout(() => setCopiedRefLink(false), 2000);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-darkbrown-900 hover:bg-black text-amber-300 text-xs font-black shrink-0"
-            >
-              {copiedRefLink ? 'Copied!' : 'Copy Link'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Quick Navigation Cards */}
+      {/* Quick Navigation Cards (Primary Canonical Referral Link is centralized in Section D above) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div
           onClick={onNavigateOrders}

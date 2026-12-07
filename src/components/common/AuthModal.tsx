@@ -51,57 +51,82 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [sponsorCode, setSponsorCode] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return sessionStorage.getItem('magizh_pending_sponsor') || sessionStorage.getItem('pending_sponsor_code') || '';
+  const readLockedReferralCode = () => {
+    if (typeof window === 'undefined') return '';
+    const urlRef = new URLSearchParams(window.location.search).get('ref');
+    const joinMatch = window.location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)/i);
+    const direct = (urlRef || (joinMatch && joinMatch[1]) || '').trim().toUpperCase();
+    if (direct) {
+      try {
+        sessionStorage.setItem('magizh_pending_sponsor', direct);
+        localStorage.setItem('magizh_locked_sponsor', direct);
+      } catch (_) {}
+      return direct;
     }
-    return '';
-  });
+    return (
+      sessionStorage.getItem('magizh_pending_sponsor') ||
+      sessionStorage.getItem('pending_sponsor_code') ||
+      localStorage.getItem('magizh_locked_sponsor') ||
+      ''
+    ).trim().toUpperCase();
+  };
+
+  const [sponsorCode, setSponsorCode] = useState(() => readLockedReferralCode());
   const [sponsorInfo, setSponsorInfo] = useState<{ name: string; memberId: string } | null>(null);
-  const [isSponsorLocked, setIsSponsorLocked] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return Boolean(sessionStorage.getItem('magizh_pending_sponsor') || sessionStorage.getItem('pending_sponsor_code'));
-    }
-    return false;
-  });
+  const [sponsorError, setSponsorError] = useState<string>('');
+  const [referralLockToken, setReferralLockToken] = useState<string>('');
+  const [isSponsorLocked, setIsSponsorLocked] = useState(() => Boolean(readLockedReferralCode()));
   const [validatingSponsor, setValidatingSponsor] = useState(false);
 
-  // Check pending sponsor referral from URL on open
+  // Check pending sponsor referral from URL (?ref=MGxxxxx or /join/MGxxxxx) or persisted storage on open
   useEffect(() => {
     if (isOpen && typeof window !== 'undefined') {
-      const code = sessionStorage.getItem('magizh_pending_sponsor') || sessionStorage.getItem('pending_sponsor_code');
+      const code = readLockedReferralCode();
+      const isRegisterPath = window.location.pathname.toLowerCase().startsWith('/register');
       if (code) {
         setSponsorCode(code);
         setIsSponsorLocked(true);
+        setView('register');
+      } else if (isRegisterPath) {
         setView('register');
       }
     }
   }, [isOpen]);
 
-  // Validate Sponsor ID in real-time
+  // Validate Sponsor ID in real-time on backend & retrieve tamper-proof lockToken
   useEffect(() => {
     if (!sponsorCode.trim()) {
       setSponsorInfo(null);
+      setSponsorError('');
+      setReferralLockToken('');
       return;
     }
     const timer = setTimeout(async () => {
       try {
         setValidatingSponsor(true);
+        setSponsorError('');
         const res = await fetch(`/api/referral/validate/${encodeURIComponent(sponsorCode.trim())}`);
         const data = await res.json();
-        if (data.valid && data.sponsor) {
+        if (res.ok && data.valid && data.sponsor) {
           setSponsorInfo(data.sponsor);
+          setSponsorError('');
+          if (isSponsorLocked && data.lockToken) {
+            setReferralLockToken(data.lockToken);
+          }
         } else {
           setSponsorInfo(null);
+          setReferralLockToken('');
+          setSponsorError(data.error || `Invalid Referral Member ID "${sponsorCode.trim().toUpperCase()}". Please verify the referral link.`);
         }
       } catch {
         setSponsorInfo(null);
+        setSponsorError('Unable to validate referral code right now.');
       } finally {
         setValidatingSponsor(false);
       }
-    }, 300);
+    }, 200);
     return () => clearTimeout(timer);
-  }, [sponsorCode]);
+  }, [sponsorCode, isSponsorLocked]);
 
   // Password visibility
   const [showPassword, setShowPassword] = useState(false);
@@ -223,6 +248,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
+    if (isSponsorLocked && sponsorError) {
+      setError(sponsorError);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -236,6 +266,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           password,
           confirmPassword,
           referredBy: sponsorCode.trim() || undefined,
+          referralLockToken: isSponsorLocked && referralLockToken ? referralLockToken : undefined,
         }),
       });
 
@@ -247,6 +278,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           sessionStorage.setItem('magizh_intro_shown', 'true');
           sessionStorage.removeItem('pending_sponsor_code');
           sessionStorage.removeItem('magizh_pending_sponsor');
+          localStorage.removeItem('magizh_locked_sponsor');
         } catch {}
         StorageService.saveUser(data.user);
         StorageService.setCurrentUser(data.user);
@@ -567,21 +599,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     onChange={(e) => {
                       if (!isSponsorLocked) setSponsorCode(e.target.value.toUpperCase());
                     }}
+                    readOnly={isSponsorLocked}
                     disabled={isSponsorLocked}
+                    data-testid="register-referral-input"
                     placeholder="e.g. MG41477"
                     className={`w-full pl-9 pr-3 py-2 bg-cream-50 border border-cream-300 rounded-xl text-xs sm:text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-magizh-700 text-darkbrown-900 ${
-                      isSponsorLocked ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 cursor-not-allowed' : ''
+                      isSponsorLocked ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950 cursor-not-allowed select-none' : ''
                     }`}
                   />
                 </div>
                 {validatingSponsor && (
-                  <p className="text-[11px] text-gray-500 mt-1">Verifying sponsor code...</p>
+                  <p className="text-[11px] text-gray-500 mt-1">Verifying referral Member ID on server...</p>
+                )}
+                {sponsorError && (
+                  <div className="mt-1.5 p-2 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-800 flex items-center gap-1.5 font-bold">
+                    <ShieldAlert className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    <span>{sponsorError}</span>
+                  </div>
                 )}
                 {sponsorInfo && (
                   <div className="mt-1.5 p-2 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900 flex items-center gap-1.5 font-medium">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>
                       Direct Sponsor: <strong>{sponsorInfo.name}</strong> ({sponsorInfo.memberId})
+                      {isSponsorLocked ? ' — Locked (Read-Only)' : ''}
                     </span>
                   </div>
                 )}

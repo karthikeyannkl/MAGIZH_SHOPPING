@@ -1,0 +1,1142 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Crown,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  RefreshCw,
+  Layers,
+  Users,
+  TrendingUp,
+  Percent,
+  Banknote,
+  FileBarChart2,
+  Save,
+  Eye,
+  X,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
+import { StorageService } from '../../services/storage';
+
+export function getAdminAuthHeaders(): Record<string, string> {
+  const token = StorageService.getAdminToken?.() || localStorage.getItem('magizh_admin_token') || '';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) {
+    headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export function useActiveAdminPlans() {
+  const [plans, setPlans] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const reload = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/mg/plans');
+      const data = await res.json();
+      if (data.success && Array.isArray(data.plans)) {
+        setPlans(data.plans);
+      }
+    } catch (_) {
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    reload();
+  }, []);
+
+  return { plans, loading, reload };
+}
+
+// =============================================================================
+// REUSABLE CONSISTENT 4-PLAN SELECTOR BAR (PART 8.1)
+// =============================================================================
+interface AdminPlanSelectorBarProps {
+  plans: any[];
+  selectedPlanId: string;
+  onChange: (planId: string) => void;
+  includeAll?: boolean;
+  label?: string;
+}
+
+export const AdminPlanSelectorBar: React.FC<AdminPlanSelectorBarProps> = ({
+  plans,
+  selectedPlanId,
+  onChange,
+  includeAll = true,
+  label = 'Select Membership Plan',
+}) => {
+  return (
+    <div
+      className="bg-white rounded-2xl border border-cream-200 p-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+      data-testid="admin-plan-selector-bar"
+    >
+      <span className="text-xs font-black text-darkbrown-900 flex items-center gap-1.5 shrink-0">
+        <Crown className="w-4 h-4 text-amber-600" />
+        <span>{label}:</span>
+      </span>
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {includeAll && (
+          <button
+            type="button"
+            onClick={() => onChange('ALL')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap border transition-all ${
+              selectedPlanId === 'ALL'
+                ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900 shadow-xs'
+                : 'bg-cream-50 text-darkbrown-800 border-cream-200 hover:bg-cream-100'
+            }`}
+          >
+            All Plans
+          </button>
+        )}
+        {plans.map((p) => (
+          <button
+            key={p.plan_id}
+            type="button"
+            onClick={() => onChange(p.plan_id)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap border transition-all ${
+              selectedPlanId === p.plan_id
+                ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
+                : 'bg-cream-50 text-darkbrown-800 border-cream-200 hover:bg-cream-100'
+            }`}
+          >
+            {p.plan_name} (₹{Number(p.joining_amount || 0).toLocaleString('en-IN')})
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// =============================================================================
+// 1. UNIFIED 4-PLAN PAYMENT APPROVALS (PART 5 & 8.2)
+// =============================================================================
+export const MgAdminUnifiedApprovals: React.FC = () => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
+  const [enrollments, setEnrollments] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reviewItem, setReviewItem] = useState<any | null>(null);
+  const [notes, setNotes] = useState('');
+  const [processing, setProcessing] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadApprovals = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/mg/admin/unified-approvals?planId=${encodeURIComponent(selectedPlanId)}&status=${encodeURIComponent(statusFilter)}&_t=${Date.now()}`,
+        { headers: getAdminAuthHeaders() }
+      );
+      const data = await res.json();
+      if (data.success) setEnrollments(data.enrollments || []);
+    } catch (_) {
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadApprovals();
+  }, [selectedPlanId, statusFilter]);
+
+  const handleApprove = async () => {
+    if (!reviewItem) return;
+    setProcessing(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/mg/admin/plan-enrollments/${encodeURIComponent(reviewItem.enrollment_id)}/approve`, {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({ notes: notes || `Verified ${reviewItem.plan_name} payment proof` }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Approval failed');
+      setNotice({
+        type: 'success',
+        text: `Approved ${reviewItem.plan_name} ONLY for Member ${reviewItem.member_id}!`,
+      });
+      setReviewItem(null);
+      setNotes('');
+      loadApprovals();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!reviewItem) return;
+    setProcessing(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/mg/admin/plan-enrollments/${encodeURIComponent(reviewItem.enrollment_id)}/reject`, {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({ reason: notes || 'Payment proof verification failed' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Rejection failed');
+      setNotice({ type: 'success', text: `Rejected ${reviewItem.plan_name} payment for ${reviewItem.member_id}.` });
+      setReviewItem(null);
+      setNotes('');
+      loadApprovals();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4" data-testid="admin-unified-approvals">
+      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Approvals Plan Filter" />
+
+      {notice && (
+        <div className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${notice.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'}`}>
+          {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+          <div>
+            <h3 className="text-base font-black text-darkbrown-900">Plan-Wise Membership Payment Approvals</h3>
+            <p className="text-[11px] text-gray-500">
+              Review selected plan, UTR, and uploaded screenshot before confirming. Approving activates ONLY that selected plan.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${
+                  statusFilter === st ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900' : 'bg-cream-50 text-darkbrown-800 border-cream-200'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+            <button type="button" onClick={loadApprovals} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border border-cream-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-cream-100 text-darkbrown-900 font-black">
+              <tr>
+                <th className="p-2.5">Plan Name</th>
+                <th className="p-2.5">Member</th>
+                <th className="p-2.5">Amount</th>
+                <th className="p-2.5">UTR / Ref</th>
+                <th className="p-2.5">Status</th>
+                <th className="p-2.5">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-cream-100">
+              {loading ? (
+                <tr><td colSpan={6} className="p-6 text-center text-gray-400">Loading enrollments...</td></tr>
+              ) : enrollments.length === 0 ? (
+                <tr><td colSpan={6} className="p-6 text-center text-gray-400">No enrollments match this plan &amp; status filter.</td></tr>
+              ) : (
+                enrollments.map((enr) => (
+                  <tr key={enr.enrollment_id} className="hover:bg-cream-50">
+                    <td className="p-2.5">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black text-[10px]">
+                        {enr.plan_name || enr.plan_code}
+                      </span>
+                    </td>
+                    <td className="p-2.5">
+                      <span className="font-mono font-black text-darkbrown-900 block">{enr.member_id}</span>
+                      <span className="text-[11px] text-gray-600">{enr.member_name}</span>
+                    </td>
+                    <td className="p-2.5 font-mono font-black">₹{Number(enr.joining_amount || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 font-mono text-[11px]">{enr.payment_utr || '—'}</td>
+                    <td className="p-2.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        enr.enrollment_status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : enr.enrollment_status === 'REJECTED' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'
+                      }`}>
+                        {enr.enrollment_status}
+                      </span>
+                    </td>
+                    <td className="p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => { setReviewItem(enr); setNotes(''); }}
+                        className="px-3 py-1.5 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-[11px] inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Review</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Explicit Confirmation Review Modal */}
+      {reviewItem && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-cream-300 max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+              <div>
+                <h4 className="text-base font-black text-darkbrown-900">Review {reviewItem.plan_name} Payment Proof</h4>
+                <p className="text-[11px] text-gray-500">Enrollment ID: {reviewItem.enrollment_id}</p>
+              </div>
+              <button type="button" onClick={() => setReviewItem(null)} className="p-1.5 rounded-full hover:bg-cream-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-2xl bg-cream-50 border border-cream-200">
+              <div><span className="text-[10px] text-gray-500 block">Selected Plan</span><strong className="text-amber-900">{reviewItem.plan_name}</strong></div>
+              <div><span className="text-[10px] text-gray-500 block">Amount Paid</span><strong className="font-mono">₹{Number(reviewItem.joining_amount || 0).toLocaleString('en-IN')}</strong></div>
+              <div><span className="text-[10px] text-gray-500 block">Member</span><strong>{reviewItem.member_name} ({reviewItem.member_id})</strong></div>
+              <div><span className="text-[10px] text-gray-500 block">UTR / Reference</span><strong className="font-mono">{reviewItem.payment_utr || '—'}</strong></div>
+            </div>
+
+            {reviewItem.payment_screenshot_url && (
+              <div className="space-y-1">
+                <span className="font-bold text-darkbrown-800 block">Uploaded Payment Screenshot:</span>
+                <img src={reviewItem.payment_screenshot_url} alt="Uploaded proof" className="max-h-60 rounded-2xl border border-cream-300 mx-auto object-contain" />
+              </div>
+            )}
+
+            <div>
+              <label className="block font-bold text-darkbrown-800 mb-1">Admin Verification Notes</label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Verified UTR in bank statement / rejection reason"
+                className="w-full px-3 py-2 rounded-xl border border-cream-300"
+              />
+            </div>
+
+            {reviewItem.enrollment_status !== 'ACTIVE' ? (
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-cream-200">
+                <button type="button" disabled={processing} onClick={handleReject} className="px-4 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-black">
+                  Reject Payment
+                </button>
+                <button type="button" disabled={processing} onClick={handleApprove} className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>{processing ? 'Processing...' : `Confirm & Activate ${reviewItem.plan_name} Only`}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-center">
+                Already Approved &amp; Active (Duplicate credit protected).
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// =============================================================================
+// 2. UNIFIED 4-PLAN MEMBER DIRECTORY (PART 8.2)
+// =============================================================================
+export const MgAdminUnifiedMembers: React.FC<{ onViewMemberDetails?: (memberId: string) => void }> = ({
+  onViewMemberDetails,
+}) => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
+  const [search, setSearch] = useState('');
+  const [members, setMembers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadMembers = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/mg/admin/unified-members?planId=${encodeURIComponent(selectedPlanId)}&search=${encodeURIComponent(search)}&_t=${Date.now()}`,
+        { headers: getAdminAuthHeaders() }
+      );
+      const data = await res.json();
+      if (data.success) setMembers(data.members || []);
+    } catch (_) {
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadMembers();
+  }, [selectedPlanId]);
+
+  return (
+    <div className="space-y-4" data-testid="admin-unified-members">
+      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Members Plan Filter" />
+
+      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+              <Users className="w-5 h-5 text-amber-600" />
+              <span>Plan-Wise Member Management ({members.length})</span>
+            </h3>
+            <p className="text-[11px] text-gray-500">
+              {selectedPlanId === 'ALL'
+                ? 'Showing all members with their enrolled plans summary.'
+                : 'Showing strictly members enrolled in the selected plan.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-gray-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && loadMembers()}
+                placeholder="Search Member ID, Name, Email..."
+                className="pl-8 pr-3 py-2 rounded-xl border border-cream-300 text-xs"
+              />
+            </div>
+            <button type="button" onClick={loadMembers} className="px-3 py-2 rounded-xl bg-darkbrown-900 text-amber-300 font-black">
+              Search
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border border-cream-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-cream-100 text-darkbrown-900 font-black">
+              <tr>
+                <th className="p-2.5">Member ID</th>
+                <th className="p-2.5">Name / Contact</th>
+                <th className="p-2.5">Plan(s)</th>
+                <th className="p-2.5">Status / Level</th>
+                <th className="p-2.5">3 Wallets (Cash / Coin / Ref)</th>
+                {onViewMemberDetails && <th className="p-2.5 text-right">Details</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-cream-100">
+              {loading ? (
+                <tr><td colSpan={onViewMemberDetails ? 6 : 5} className="p-6 text-center text-gray-400">Loading members...</td></tr>
+              ) : members.length === 0 ? (
+                <tr><td colSpan={onViewMemberDetails ? 6 : 5} className="p-6 text-center text-gray-400">No members found for this plan.</td></tr>
+              ) : (
+                members.map((m, idx) => (
+                  <tr key={`${m.member_id}-${m.enrollment_id || idx}`} className="hover:bg-cream-50">
+                    <td className="p-2.5 font-mono font-black text-amber-800">{m.member_id}</td>
+                    <td className="p-2.5">
+                      <span className="font-bold text-darkbrown-900 block">{m.name}</span>
+                      <span className="text-[10px] text-gray-500">{m.email} • {m.phone}</span>
+                    </td>
+                    <td className="p-2.5">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-bold text-[10px]">
+                        {selectedPlanId === 'ALL' ? (m.enrolled_plans_summary || 'Registered') : m.plan_name}
+                      </span>
+                    </td>
+                    <td className="p-2.5">
+                      <span className="font-black text-emerald-800 block">{m.plan_status}</span>
+                      <span className="text-[10px] text-gray-500">Level {m.current_level || 1}</span>
+                    </td>
+                    <td className="p-2.5 font-mono text-[11px]">
+                      ₹{Number(m.shopping_cash_balance || 0)} / {Number(m.mg_coin_balance || 0)} MG / ₹{Number(m.withdrawal_cash_balance || 0)}
+                    </td>
+                    {onViewMemberDetails && (
+                      <td className="p-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onViewMemberDetails(m.member_id)}
+                          className="px-2.5 py-1 rounded-lg bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-[11px] inline-flex items-center gap-1"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Details</span>
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================================
+// 3. UNIFIED 4-PLAN LEVEL MANAGEMENT & SENIORITY QUEUE MANAGEMENT (PART 8.2 & 8.3)
+// =============================================================================
+export const MgAdminUnifiedLevelsAndSeniority: React.FC<{ mode: 'LEVELS' | 'SENIORITY' }> = ({ mode }) => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+  const [selectedLevel, setSelectedLevel] = useState<number>(1);
+  const [levels, setLevels] = useState<any[]>([]);
+  const [queue, setQueue] = useState<any[]>([]);
+  const [slots, setSlots] = useState<any[]>([]);
+  const [planInfo, setPlanInfo] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!selectedPlanId && plans.length > 0) {
+      setSelectedPlanId(plans[0].plan_id);
+    }
+  }, [plans]);
+
+  const loadData = async () => {
+    if (!selectedPlanId) return;
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/mg/admin/unified-seniority?planId=${encodeURIComponent(selectedPlanId)}&level=${selectedLevel}&_t=${Date.now()}`,
+        { headers: getAdminAuthHeaders() }
+      );
+      const data = await res.json();
+      if (data.success) {
+        setPlanInfo(data.plan);
+        setLevels(data.levels || []);
+        setQueue(data.queue || []);
+        setSlots(data.slots || []);
+      }
+    } catch (_) {
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [selectedPlanId, selectedLevel]);
+
+  const handleSaveLevel = async (lvl: any) => {
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/mg/admin/plans/${encodeURIComponent(selectedPlanId)}/levels/${lvl.level_number}`, {
+        method: 'PUT',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({
+          name: lvl.name,
+          upgrade_amount: Number(lvl.upgrade_amount),
+          required_qualifying_count: Number(lvl.required_qualifying_count),
+          max_slots_per_member: Number(lvl.max_slots_per_member),
+          incentive_amount_per_slot: Number(lvl.incentive_amount_per_slot),
+          referral_qualification_required: Number(lvl.referral_qualification_required),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Level update failed');
+      setNotice({ type: 'success', text: `Saved ${planInfo?.plan_name} Level ${lvl.level_number} rules (other plans untouched).` });
+      loadData();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    }
+  };
+
+  return (
+    <div className="space-y-4" data-testid={mode === 'LEVELS' ? 'admin-unified-levels' : 'admin-unified-seniority'}>
+      <AdminPlanSelectorBar
+        plans={plans}
+        selectedPlanId={selectedPlanId}
+        onChange={(pid) => { setSelectedPlanId(pid); setSelectedLevel(1); }}
+        includeAll={false}
+        label={mode === 'LEVELS' ? 'Level Rules Plan' : 'Seniority Queue Plan'}
+      />
+
+      {notice && (
+        <div className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${notice.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'}`}>
+          {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      {mode === 'LEVELS' ? (
+        <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+          <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+            <div>
+              <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+                <Layers className="w-5 h-5 text-amber-600" />
+                <span>{planInfo?.plan_name || 'Selected Plan'} — Level 1 to Level 7 Configuration</span>
+              </h3>
+              <p className="text-[11px] text-gray-500">Isolated per plan. Editing here modifies ONLY {planInfo?.plan_name}.</p>
+            </div>
+            <button type="button" onClick={loadData} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
+              <RefreshCw className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-cream-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-cream-100 text-darkbrown-900 font-black">
+                <tr>
+                  <th className="p-2.5">Level</th>
+                  <th className="p-2.5">Upgrade Fee (₹)</th>
+                  <th className="p-2.5">Req Count / Slot</th>
+                  <th className="p-2.5">Max Slots</th>
+                  <th className="p-2.5">Slot Incentive (₹)</th>
+                  <th className="p-2.5">Req Referrals</th>
+                  <th className="p-2.5">Save</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cream-100">
+                {levels.map((lvl, idx) => (
+                  <tr key={lvl.level_number}>
+                    <td className="p-2 font-black text-darkbrown-900">{lvl.name || `L${lvl.level_number}`}</td>
+                    <td className="p-2">
+                      <input type="number" value={lvl.upgrade_amount} onChange={(e) => {
+                        const copy = [...levels]; copy[idx] = { ...lvl, upgrade_amount: Number(e.target.value) }; setLevels(copy);
+                      }} className="w-24 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                    </td>
+                    <td className="p-2">
+                      <input type="number" value={lvl.required_qualifying_count} onChange={(e) => {
+                        const copy = [...levels]; copy[idx] = { ...lvl, required_qualifying_count: Number(e.target.value) }; setLevels(copy);
+                      }} className="w-16 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                    </td>
+                    <td className="p-2">
+                      <input type="number" value={lvl.max_slots_per_member} onChange={(e) => {
+                        const copy = [...levels]; copy[idx] = { ...lvl, max_slots_per_member: Number(e.target.value) }; setLevels(copy);
+                      }} className="w-16 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                    </td>
+                    <td className="p-2">
+                      <input type="number" value={lvl.incentive_amount_per_slot} onChange={(e) => {
+                        const copy = [...levels]; copy[idx] = { ...lvl, incentive_amount_per_slot: Number(e.target.value) }; setLevels(copy);
+                      }} className="w-24 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                    </td>
+                    <td className="p-2">
+                      <input type="number" value={lvl.referral_qualification_required} onChange={(e) => {
+                        const copy = [...levels]; copy[idx] = { ...lvl, referral_qualification_required: Number(e.target.value) }; setLevels(copy);
+                      }} className="w-16 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                    </td>
+                    <td className="p-2">
+                      <button type="button" onClick={() => handleSaveLevel(lvl)} className="px-3 py-1.5 rounded-lg bg-magizh-800 hover:bg-magizh-900 text-white font-black">
+                        Save
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+            <div>
+              <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-amber-600" />
+                <span>{planInfo?.plan_name || 'Selected Plan'} — Admin Seniority Queue &amp; Slot Tracking</span>
+              </h3>
+              <p className="text-[11px] text-gray-500">
+                Admin-only authoritative seniority order for {planInfo?.plan_name} (strictly hidden from customer pages).
+              </p>
+            </div>
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {[1, 2, 3, 4, 5, 6, 7].map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  onClick={() => setSelectedLevel(l)}
+                  className={`px-2.5 py-1.5 rounded-xl font-black border ${selectedLevel === l ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900' : 'bg-cream-50 text-darkbrown-800 border-cream-200'}`}
+                >
+                  L{l}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-cream-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-cream-100 text-darkbrown-900 font-black">
+                <tr>
+                  <th className="p-2.5">Admin Seniority #</th>
+                  <th className="p-2.5">Member</th>
+                  <th className="p-2.5">Plan</th>
+                  <th className="p-2.5">Slots Earned</th>
+                  <th className="p-2.5">Activation Counter</th>
+                  <th className="p-2.5">Queue Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cream-100">
+                {loading ? (
+                  <tr><td colSpan={6} className="p-6 text-center text-gray-400">Loading seniority queue...</td></tr>
+                ) : queue.length === 0 ? (
+                  <tr><td colSpan={6} className="p-6 text-center text-gray-400">No members in {planInfo?.plan_name} Level {selectedLevel} queue yet.</td></tr>
+                ) : (
+                  queue.map((q) => (
+                    <tr key={q.queue_id} className="hover:bg-cream-50">
+                      <td className="p-2.5 font-mono font-black text-amber-800">
+                        #{q.seniority_number} {q.is_active_head === 1 ? '⭐ Head' : ''}
+                      </td>
+                      <td className="p-2.5">
+                        <span className="font-mono font-bold text-darkbrown-900 block">{q.member_id}</span>
+                        <span className="text-[10px] text-gray-500">{q.member_name}</span>
+                      </td>
+                      <td className="p-2.5 font-bold">{planInfo?.plan_name}</td>
+                      <td className="p-2.5 font-black">{q.active_slots_earned}</td>
+                      <td className="p-2.5 font-mono">{q.current_slot_progress}</td>
+                      <td className="p-2.5">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">{q.queue_status}</span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {slots.length > 0 && (
+            <div className="pt-2 border-t border-cream-200 space-y-2">
+              <h4 className="font-black text-darkbrown-900">{planInfo?.plan_name} Level {selectedLevel} Opened Slots ({slots.length})</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {slots.slice(0, 9).map((s) => (
+                  <div key={s.slot_id} className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex justify-between">
+                    <div>
+                      <span className="font-mono font-bold block">{s.member_id} • Slot #{s.slot_number}</span>
+                      <span className="text-[10px] text-gray-500">{s.admin_review_status} / {s.payment_status}</span>
+                    </div>
+                    <span className="font-mono font-black text-emerald-700">₹{Number(s.incentive_amount || 0).toLocaleString('en-IN')}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// =============================================================================
+// 4. ORGANIZED PLAN-WISE 5-LEVEL INCENTIVE & COMMISSION MANAGEMENT (PART 7 & 8.4)
+// =============================================================================
+export const MgAdminUnifiedIncentivesAndFiveLevel: React.FC = () => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+  const [cfg, setCfg] = useState<any | null>(null);
+  const [txns, setTxns] = useState<any[]>([]);
+  const [audits, setAudits] = useState<any[]>([]);
+  const [globalConfigs, setGlobalConfigs] = useState<any[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!selectedPlanId && plans.length > 0) setSelectedPlanId(plans[0].plan_id);
+  }, [plans]);
+
+  const loadPlanIncentive = async () => {
+    if (!selectedPlanId) return;
+    try {
+      const [pRes, gRes] = await Promise.all([
+        fetch(`/api/mg/admin/plans/${encodeURIComponent(selectedPlanId)}/incentive-config?_t=${Date.now()}`, { headers: getAdminAuthHeaders() }),
+        fetch('/api/mg/admin/commissions/config', { headers: getAdminAuthHeaders() }),
+      ]);
+      const pData = await pRes.json();
+      const gData = await gRes.json();
+      if (pData.success) {
+        setCfg(pData.config);
+        setTxns(pData.transactions || []);
+        setAudits(pData.auditLogs || []);
+      }
+      if (gData.success && Array.isArray(gData.configs)) {
+        setGlobalConfigs(gData.configs);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    loadPlanIncentive();
+  }, [selectedPlanId]);
+
+  const handleSavePlanConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfg || !selectedPlanId) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/mg/admin/plans/${encodeURIComponent(selectedPlanId)}/incentive-config`, {
+        method: 'PUT',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify(cfg),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Save failed');
+      setCfg(data.config);
+      setNotice({ type: 'success', text: data.message });
+      loadPlanIncentive();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveGlobalCommission = async (c: any) => {
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/mg/admin/commissions/config/${encodeURIComponent(c.config_type)}`, {
+        method: 'PUT',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify(c),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Commission update failed');
+      setNotice({ type: 'success', text: `Saved 5-Level ${c.config_type} commission rates.` });
+      loadPlanIncentive();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    }
+  };
+
+  return (
+    <div className="space-y-5" data-testid="admin-unified-incentives">
+      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} includeAll={false} label="Incentive Config Plan" />
+
+      {notice && (
+        <div className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${notice.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'}`}>
+          {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      {cfg && (
+        <form onSubmit={handleSavePlanConfig} className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+            <div>
+              <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+                <Percent className="w-5 h-5 text-emerald-700" />
+                <span>{cfg.plan_name} — Plan-Specific 5-Level Referral &amp; Incentive Configuration (L1–L5)</span>
+              </h3>
+              <p className="text-[11px] text-gray-500">
+                Changes affect ONLY {cfg.plan_name}. Level 5 remains 0% / ₹0 and disabled by default until legal/compliance approval.
+              </p>
+            </div>
+            <label className="flex items-center gap-2 font-black text-darkbrown-900 cursor-pointer">
+              <input type="checkbox" checked={Boolean(cfg.payout_enabled)} onChange={(e) => setCfg({ ...cfg, payout_enabled: e.target.checked })} />
+              <span>Plan Payouts Enabled</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+            {[1, 2, 3, 4, 5].map((lvl) => (
+              <div key={lvl} className={`p-3 rounded-2xl border space-y-2 ${lvl === 5 ? 'bg-gray-50 border-gray-300' : 'bg-cream-50 border-cream-200'}`}>
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-darkbrown-900">Level {lvl}</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(cfg[`l${lvl}_enabled`])}
+                      onChange={(e) => setCfg({ ...cfg, [`l${lvl}_enabled`]: e.target.checked })}
+                    />
+                    <span className="text-[10px] font-bold">{cfg[`l${lvl}_enabled`] ? 'ON' : 'OFF'}</span>
+                  </label>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-500">Flat Amount (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={Number(cfg[`l${lvl}_amount`] ?? 0)}
+                    onChange={(e) => setCfg({ ...cfg, [`l${lvl}_amount`]: Number(e.target.value) || 0 })}
+                    className="w-full px-2 py-1.5 rounded-lg border border-cream-300 bg-white font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-500">Rate (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    max={50}
+                    value={Number(cfg[`l${lvl}_percent`] ?? 0)}
+                    onChange={(e) => setCfg({ ...cfg, [`l${lvl}_percent`]: Number(e.target.value) || 0 })}
+                    className="w-full px-2 py-1.5 rounded-lg border border-cream-300 bg-white font-mono font-bold"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-cream-200">
+            <span className="text-[11px] font-bold text-gray-600">
+              Active Total: {cfg.active_total_percent}% / Max Cap: {cfg.max_total_percent}%
+            </span>
+            <button type="submit" disabled={saving} className="px-5 py-2.5 rounded-xl bg-magizh-800 hover:bg-magizh-900 text-white font-black flex items-center gap-1.5">
+              <Save className="w-4 h-4" />
+              <span>{saving ? 'Saving...' : `Save ${cfg.plan_name} 5-Level Config`}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Global 5-Level Product Purchase & Level Upgrade Commissions (L1-L5) */}
+      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+        <h3 className="text-sm font-black text-darkbrown-900">Global 5-Level Commission Policies (Product Purchase &amp; Level Upgrade)</h3>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {globalConfigs.map((gc, idx) => (
+            <div key={gc.config_type} className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <strong className="text-darkbrown-900">{gc.config_type.replace(/_/g, ' ')}</strong>
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">5-Level</span>
+              </div>
+              <div className="grid grid-cols-5 gap-2">
+                {[1, 2, 3, 4, 5].map((l) => (
+                  <div key={l} className="space-y-1">
+                    <label className="text-[10px] font-bold block">L{l} (%)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={50}
+                      value={Number(gc[`l${l}_percent`] ?? 0)}
+                      onChange={(e) => {
+                        const copy = [...globalConfigs];
+                        copy[idx] = { ...gc, [`l${l}_percent`]: Number(e.target.value) || 0 };
+                        setGlobalConfigs(copy);
+                      }}
+                      className="w-full px-2 py-1 rounded-lg border border-cream-300 bg-white font-mono font-bold"
+                    />
+                    <label className="flex items-center gap-1 text-[10px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(gc[`l${l}_enabled`])}
+                        onChange={(e) => {
+                          const copy = [...globalConfigs];
+                          copy[idx] = { ...gc, [`l${l}_enabled`]: e.target.checked };
+                          setGlobalConfigs(copy);
+                        }}
+                      />
+                      <span>{gc[`l${l}_enabled`] ? 'ON' : 'OFF'}</span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+              <button type="button" onClick={() => handleSaveGlobalCommission(gc)} className="px-4 py-1.5 rounded-xl bg-darkbrown-900 text-amber-300 font-black">
+                Save {gc.config_type === 'PRODUCT_PURCHASE_MG_COIN' ? 'Purchase' : 'Upgrade'} 5-Level Rates
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Plan-Specific Transaction & Audit History */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="bg-white rounded-3xl border border-cream-200 p-4 space-y-2">
+          <h4 className="font-black text-darkbrown-900">{cfg?.plan_name} 5-Level Incentive Transactions ({txns.length})</h4>
+          <div className="max-h-48 overflow-y-auto space-y-1.5">
+            {txns.length === 0 ? <p className="text-gray-400 text-center py-4">No transactions for this plan yet.</p> : txns.slice(0, 20).map((t) => (
+              <div key={t.ledger_id} className="p-2 rounded-xl bg-cream-50 border border-cream-200 flex justify-between">
+                <span>L{t.referral_level} • {t.source_member_id} &rarr; <strong>{t.beneficiary_member_id}</strong></span>
+                <span className="font-mono font-bold text-emerald-700">₹{Number(t.commission_amount || 0)} ({t.commission_status})</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="bg-white rounded-3xl border border-cream-200 p-4 space-y-2">
+          <h4 className="font-black text-darkbrown-900">{cfg?.plan_name} Configuration Audit History ({audits.length})</h4>
+          <div className="max-h-48 overflow-y-auto space-y-1.5">
+            {audits.length === 0 ? <p className="text-gray-400 text-center py-4">No configuration edits recorded yet.</p> : audits.map((a) => (
+              <div key={a.audit_id} className="p-2 rounded-xl bg-cream-50 border border-cream-200">
+                <span className="font-bold text-darkbrown-900 block">{a.reason}</span>
+                <span className="text-[10px] text-gray-500">By {a.admin_id} • {new Date(a.created_at).toLocaleString('en-IN')}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================================
+// 5. UNIFIED 4-PLAN WITHDRAWALS & PLAN-WISE REPORTS (PART 8.2)
+// =============================================================================
+export const MgAdminUnifiedWithdrawals: React.FC<{
+  onReviewPayout?: (req: any) => void;
+  onViewMemberDetails?: (memberId: string) => void;
+}> = ({ onReviewPayout, onViewMemberDetails }) => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
+  const [planRequests, setPlanRequests] = useState<any[]>([]);
+  const [legacyRequests, setLegacyRequests] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadWithdrawals = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/mg/admin/unified-withdrawals?planId=${encodeURIComponent(selectedPlanId)}&_t=${Date.now()}`, {
+        headers: getAdminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setPlanRequests(data.planRequests || []);
+        setLegacyRequests(data.legacyRequests || []);
+      }
+    } catch (_) {
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadWithdrawals();
+  }, [selectedPlanId]);
+
+  const combined = [...planRequests, ...legacyRequests];
+
+  return (
+    <div className="space-y-4" data-testid="admin-unified-withdrawals">
+      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Withdrawals Plan Filter" />
+
+      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+        <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+          <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+            <Banknote className="w-5 h-5 text-emerald-700" />
+            <span>Plan-Wise Withdrawal &amp; Upgrade Payout Requests ({combined.length})</span>
+          </h3>
+          <button type="button" onClick={loadWithdrawals} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="overflow-x-auto rounded-2xl border border-cream-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-cream-100 text-darkbrown-900 font-black">
+              <tr>
+                <th className="p-2.5">Plan Name</th>
+                <th className="p-2.5">Request Code</th>
+                <th className="p-2.5">Member</th>
+                <th className="p-2.5">Level / Option</th>
+                <th className="p-2.5">Amount</th>
+                <th className="p-2.5">Status</th>
+                {(onReviewPayout || onViewMemberDetails) && <th className="p-2.5 text-right">Action</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-cream-100">
+              {loading ? (
+                <tr><td colSpan={onReviewPayout || onViewMemberDetails ? 7 : 6} className="p-6 text-center text-gray-400">Loading withdrawal requests...</td></tr>
+              ) : combined.length === 0 ? (
+                <tr><td colSpan={onReviewPayout || onViewMemberDetails ? 7 : 6} className="p-6 text-center text-gray-400">No withdrawal requests for this plan filter.</td></tr>
+              ) : (
+                combined.map((r) => (
+                  <tr key={`${r.request_source}-${r.request_code}`} className="hover:bg-cream-50">
+                    <td className="p-2.5">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black text-[10px]">
+                        {r.plan_name || 'Starter'}
+                      </span>
+                    </td>
+                    <td className="p-2.5 font-mono font-bold">{r.request_code}</td>
+                    <td className="p-2.5 font-mono">{r.member_id} ({r.member_name || 'Member'})</td>
+                    <td className="p-2.5">L{r.current_level} • {r.chosen_option}</td>
+                    <td className="p-2.5 font-mono font-black text-emerald-700">₹{Number(r.requested_cash_withdrawal || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 font-black">{r.cash_paid_status}</td>
+                    {(onReviewPayout || onViewMemberDetails) && (
+                      <td className="p-2.5 text-right">
+                        {r.cash_paid_status !== 'PAID' && onReviewPayout ? (
+                          <button
+                            type="button"
+                            onClick={() => onReviewPayout(r)}
+                            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px]"
+                          >
+                            Review &amp; Pay
+                          </button>
+                        ) : onViewMemberDetails ? (
+                          <button
+                            type="button"
+                            onClick={() => onViewMemberDetails(r.member_id)}
+                            className="px-2.5 py-1 rounded-lg bg-cream-100 hover:bg-cream-200 text-darkbrown-900 font-bold text-[11px]"
+                          >
+                            View Bank
+                          </button>
+                        ) : null}
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const MgAdminUnifiedPlanReports: React.FC = () => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
+  const [report, setReport] = useState<any | null>(null);
+  const [allStats, setAllStats] = useState<any | null>(null);
+
+  useEffect(() => {
+    const load = async () => {
+      if (selectedPlanId === 'ALL') {
+        const res = await fetch('/api/mg/admin/dashboard-stats', { headers: getAdminAuthHeaders() });
+        const d = await res.json();
+        if (d.success) { setAllStats(d.stats); setReport(null); }
+      } else {
+        const res = await fetch(`/api/mg/admin/plans/${encodeURIComponent(selectedPlanId)}/report`, { headers: getAdminAuthHeaders() });
+        const d = await res.json();
+        if (d.success) { setReport(d.report); setAllStats(null); }
+      }
+    };
+    load();
+  }, [selectedPlanId]);
+
+  return (
+    <div className="space-y-4" data-testid="admin-unified-reports">
+      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Plan-Wise Report Scope" />
+      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
+        <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+          <FileBarChart2 className="w-5 h-5 text-amber-600" />
+          <span>{selectedPlanId === 'ALL' ? 'Consolidated All-Plans Financial & Enrollment Report' : `${report?.plan?.plan_name || 'Plan'} Isolated Report`}</span>
+        </h3>
+        {selectedPlanId === 'ALL' && allStats?.multiPlan?.planWiseBreakdown ? (
+          <div className="overflow-x-auto rounded-2xl border border-cream-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-cream-100 font-black">
+                <tr>
+                  <th className="p-2.5">Plan Name</th>
+                  <th className="p-2.5">Active</th>
+                  <th className="p-2.5">Pending</th>
+                  <th className="p-2.5">Fees Collected</th>
+                  <th className="p-2.5">Slots Opened</th>
+                  <th className="p-2.5">Plan Referrals</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cream-100">
+                {allStats.multiPlan.planWiseBreakdown.map((row: any) => (
+                  <tr key={row.planId}>
+                    <td className="p-2.5 font-black text-darkbrown-900">{row.planName}</td>
+                    <td className="p-2.5 font-bold text-emerald-700">{row.activeMembers}</td>
+                    <td className="p-2.5 font-bold text-amber-700">{row.pendingApprovals}</td>
+                    <td className="p-2.5 font-mono font-black">₹{Number(row.feesCollected || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 font-mono">{row.slotsOpened}</td>
+                    <td className="p-2.5 font-mono text-purple-800">₹{Number(row.referralCommissionCredited || 0).toLocaleString('en-IN')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : report?.summary ? (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200"><span className="text-[10px] font-bold text-emerald-700 block">Active Members</span><strong className="text-xl">{report.summary.activeCount}</strong></div>
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200"><span className="text-[10px] font-bold text-amber-700 block">Pending Approvals</span><strong className="text-xl">{report.summary.pendingCount}</strong></div>
+            <div className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200"><span className="text-[10px] font-bold text-gray-500 block">Fees Collected</span><strong className="text-xl font-mono">₹{Number(report.summary.totalFeesCollected || 0).toLocaleString('en-IN')}</strong></div>
+            <div className="p-3.5 rounded-2xl bg-purple-50 border border-purple-200"><span className="text-[10px] font-bold text-purple-700 block">Slots Opened</span><strong className="text-xl">{report.summary.totalSlotsOpened}</strong></div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+};

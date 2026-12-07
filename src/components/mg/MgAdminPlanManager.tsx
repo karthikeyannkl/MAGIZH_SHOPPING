@@ -54,6 +54,7 @@ interface MembershipPlan {
   referral_tier2_amount: number;
   referral_tier3_amount: number;
   referral_tier4_amount: number;
+  referral_tier5_amount?: number;
   current_version: number;
   stats?: {
     activeMembers: number;
@@ -108,6 +109,7 @@ export const MgAdminPlanManager: React.FC = () => {
     referral_tier2_amount: 30,
     referral_tier3_amount: 50,
     referral_tier4_amount: 100,
+    referral_tier5_amount: 0,
     reason: '',
   });
   const [savingPlan, setSavingPlan] = useState(false);
@@ -221,6 +223,7 @@ export const MgAdminPlanManager: React.FC = () => {
       referral_tier2_amount: 30,
       referral_tier3_amount: 50,
       referral_tier4_amount: 100,
+      referral_tier5_amount: 0,
       reason: 'Created new MG Membership Plan',
     });
     setShowPlanModal(true);
@@ -245,6 +248,7 @@ export const MgAdminPlanManager: React.FC = () => {
       referral_tier2_amount: plan.referral_tier2_amount ?? 30,
       referral_tier3_amount: plan.referral_tier3_amount ?? 50,
       referral_tier4_amount: plan.referral_tier4_amount ?? 100,
+      referral_tier5_amount: plan.referral_tier5_amount ?? 0,
       reason: '',
     });
     setShowPlanModal(true);
@@ -275,6 +279,7 @@ export const MgAdminPlanManager: React.FC = () => {
         referral_tier2_amount: Number(planForm.referral_tier2_amount),
         referral_tier3_amount: Number(planForm.referral_tier3_amount),
         referral_tier4_amount: Number(planForm.referral_tier4_amount),
+        referral_tier5_amount: Number(planForm.referral_tier5_amount || 0),
         reason: planForm.reason.trim() || (editingPlan ? 'Updated plan configuration' : 'Created plan'),
       };
 
@@ -599,10 +604,10 @@ export const MgAdminPlanManager: React.FC = () => {
                     </p>
                   </div>
                   <div className="p-2 rounded-xl bg-indigo-50/70 border border-indigo-200/70">
-                    <p className="text-[10px] text-indigo-800 font-bold">Referral Payouts</p>
+                    <p className="text-[10px] text-indigo-800 font-bold">5-Level Referral Payouts (L1–L5)</p>
                     <p className="font-black text-darkbrown-900">
                       {plan.referral_payout_enabled
-                        ? `ON (₹${plan.referral_tier1_amount}/${plan.referral_tier2_amount}/${plan.referral_tier3_amount}/${plan.referral_tier4_amount})`
+                        ? `ON (₹${plan.referral_tier1_amount}/${plan.referral_tier2_amount}/${plan.referral_tier3_amount}/${plan.referral_tier4_amount}/₹${plan.referral_tier5_amount ?? 0})`
                         : 'OFF (Tracking Only)'}
                     </p>
                   </div>
@@ -1164,22 +1169,23 @@ export const MgAdminPlanManager: React.FC = () => {
                     onChange={(e) => setPlanForm({ ...planForm, referral_payout_enabled: e.target.checked })}
                     className="rounded text-amber-600"
                   />
-                  Enable 4-Tier Referral Cash Payouts on this Plan (Zero multiplication guaranteed)
+                  Enable 5-Level Referral Payouts on this Plan (Level 5 defaults to ₹0 / Disabled)
                 </label>
                 {planForm.referral_payout_enabled && (
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-5 gap-2">
                     {[
-                      { k: 'referral_tier1_amount', label: 'Tier 1 (₹)' },
-                      { k: 'referral_tier2_amount', label: 'Tier 2 (₹)' },
-                      { k: 'referral_tier3_amount', label: 'Tier 3 (₹)' },
-                      { k: 'referral_tier4_amount', label: 'Tier 4 (₹)' },
+                      { k: 'referral_tier1_amount', label: 'Level 1 (₹)' },
+                      { k: 'referral_tier2_amount', label: 'Level 2 (₹)' },
+                      { k: 'referral_tier3_amount', label: 'Level 3 (₹)' },
+                      { k: 'referral_tier4_amount', label: 'Level 4 (₹)' },
+                      { k: 'referral_tier5_amount', label: 'Level 5 (₹)' },
                     ].map((t) => (
                       <div key={t.k}>
                         <label className="block text-[10px] font-bold mb-0.5">{t.label}</label>
                         <input
                           type="number"
                           min={0}
-                          value={(planForm as any)[t.k]}
+                          value={(planForm as any)[t.k] ?? 0}
                           onChange={(e) => setPlanForm({ ...planForm, [t.k]: Number(e.target.value) })}
                           className="w-full px-2 py-1 rounded-lg border border-cream-300 font-mono bg-white"
                         />

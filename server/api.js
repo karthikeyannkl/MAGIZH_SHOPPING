@@ -1,5 +1,6 @@
 // Express REST API Router with Full Domain Validation & Error Handling
 import express from 'express';
+import crypto from 'crypto';
 import { dbService, getDb, persistDatabase } from './db.js';
 import {
   hashPassword,
@@ -49,7 +50,7 @@ function enrichWithCanonicalMgIdentity(userObj, req) {
     memberId: mgMember.member_id,
     customerCode: mgMember.member_id, // Canonical Common Member ID (MG + 5 digits)
     referralCode: mgMember.member_id,
-    referralLink: origin ? `${origin}/join/${mgMember.member_id}` : `/join/${mgMember.member_id}`,
+    referralLink: origin ? `${origin}/register?ref=${mgMember.member_id}` : `/register?ref=${mgMember.member_id}`,
     sponsorId: mgMember.sponsor_id || null,
     sponsorName: mgMember.sponsor_name || null,
     membershipStatus: mgMember.membership_status,
@@ -225,10 +226,37 @@ apiRouter.get('/pincode/:pincode', async (req, res) => {
 // A. Customer Registration & Authentication Endpoints
 // -------------------------------------------------------------
 
+// Tamper-Proof Referral Lock Token Helpers (Prevents browser manipulation of locked referral link sponsor)
+const REFERRAL_LOCK_SECRET = process.env.REFERRAL_LOCK_SECRET || 'MAGIZH_REF_LOCK_HMAC_2026';
+function signReferralLock(memberId) {
+  const clean = String(memberId || '').trim().toUpperCase();
+  const sig = crypto.createHmac('sha256', REFERRAL_LOCK_SECRET).update(clean).digest('hex').slice(0, 24);
+  return `${clean}.${sig}`;
+}
+function verifyReferralLock(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [code, sig] = token.trim().split('.');
+  if (!code || !sig) return null;
+  const expected = crypto.createHmac('sha256', REFERRAL_LOCK_SECRET).update(code.toUpperCase()).digest('hex').slice(0, 24);
+  return sig === expected ? code.toUpperCase() : null;
+}
+
 apiRouter.post('/auth/register', (req, res) => {
   try {
-    const { name, mobile, email, password, confirmPassword, dob } = req.body;
-    const sponsorInput = req.body.referredBy || req.body.sponsorCode || req.body.sponsorId || req.query.ref;
+    const { name, mobile, email, password, confirmPassword, dob, referralLockToken } = req.body;
+    let sponsorInput = req.body.referredBy || req.body.sponsorCode || req.body.sponsorId || req.query.ref;
+
+    // Enforce tamper-proof locked referral sponsor if visitor arrived via referral link
+    if (referralLockToken) {
+      const lockedSponsor = verifyReferralLock(referralLockToken);
+      if (!lockedSponsor) {
+        return res.status(400).json({ error: 'Invalid or tampered referral link token. Please reopen the original referral link.' });
+      }
+      if (sponsorInput && String(sponsorInput).trim().toUpperCase() !== lockedSponsor) {
+        return res.status(400).json({ error: `Referral Member ID is locked to ${lockedSponsor} and cannot be modified.` });
+      }
+      sponsorInput = lockedSponsor;
+    }
 
     if (!name || name.trim().length < 2) {
       return res.status(400).json({ error: 'Please enter your full name.' });
@@ -972,6 +1000,7 @@ apiRouter.get('/referral/validate/:code', (req, res) => {
         valid: true,
         name: mgSponsorCheck.sponsor.name,
         memberId: mgSponsorCheck.sponsor.member_id,
+        lockToken: signReferralLock(mgSponsorCheck.sponsor.member_id),
         sponsor: {
           id: mgSponsorCheck.sponsor.shopping_user_id || mgSponsorCheck.sponsor.id,
           name: mgSponsorCheck.sponsor.name,

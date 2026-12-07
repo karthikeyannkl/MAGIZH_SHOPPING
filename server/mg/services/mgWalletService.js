@@ -34,13 +34,27 @@ export const mgWalletService = {
     };
   },
 
-  // 2. Get Transaction History
-  getTransactions(memberId, limit = 50) {
+  // 2. Get Transaction History (with source Plan Name & optional planId filter)
+  getTransactions(memberId, limit = 50, planId = null) {
     const db = getDb();
     if (!db) return [];
 
     const cleanMemberId = memberId.trim().toUpperCase();
-    const res = db.exec('SELECT * FROM mg_unified_wallet_transactions WHERE UPPER(member_id) = ? ORDER BY tx_id DESC LIMIT ?', [cleanMemberId, limit]);
+    let sql = `
+      SELECT t.*, p.plan_name, p.plan_code
+      FROM mg_unified_wallet_transactions t
+      LEFT JOIN mg_membership_plans p ON p.plan_id = t.plan_id
+      WHERE UPPER(t.member_id) = ?
+    `;
+    const params = [cleanMemberId];
+    if (planId && planId !== 'ALL') {
+      sql += ' AND t.plan_id = ?';
+      params.push(String(planId).trim());
+    }
+    sql += ' ORDER BY t.tx_id DESC LIMIT ?';
+    params.push(Number(limit) || 50);
+
+    const res = db.exec(sql, params);
     if (!res[0]) return [];
 
     const cols = res[0].columns;

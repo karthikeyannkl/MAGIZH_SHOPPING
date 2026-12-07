@@ -14,6 +14,10 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const [incomeSummary, setIncomeSummary] = useState<IncomeDisplaySummary | null>(null);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [activeWalletFilter, setActiveWalletFilter] = useState<'ALL' | 'SHOPPING_CASH' | 'MG_COIN' | 'WITHDRAWAL_CASH'>(initialFilter);
+  const [selectedPlanFilter, setSelectedPlanFilter] = useState<string>('ALL');
+  const [availablePlans, setAvailablePlans] = useState<any[]>([]);
+  const [planWiseIncome, setPlanWiseIncome] = useState<any[]>([]);
+  const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
 
   useEffect(() => {
     if (initialFilter) {
@@ -33,18 +37,29 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const [isSubmittingWd, setIsSubmittingWd] = useState(false);
   const [wdStatus, setWdStatus] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  const fetchWalletData = async () => {
+  const fetchWalletData = async (planIdParam = selectedPlanFilter) => {
     setIsLoading(true);
     try {
       const cleanMemberId = user.member_id || (user as any).memberId;
-      const res = await fetch(`/api/mg/wallets/${cleanMemberId}`);
+      const [res, planRes] = await Promise.all([
+        fetch(`/api/mg/wallets/${cleanMemberId}`),
+        fetch(`/api/mg/wallets-plan-aware/${encodeURIComponent(cleanMemberId)}?planId=${encodeURIComponent(planIdParam)}&_t=${Date.now()}`, { cache: 'no-store' })
+      ]);
       const data = await res.json();
+      const planData = await planRes.json();
       if (data.success) {
         setWallet(data.wallets);
-        setTransactions(data.transactions || []);
         if (data.incomeSummary) {
           setIncomeSummary(data.incomeSummary);
         }
+      }
+      if (planData.success) {
+        setTransactions(planData.transactions || []);
+        setAvailablePlans(planData.plans || []);
+        setPlanWiseIncome(planData.planWiseIncome || []);
+        setWithdrawalHistory(planData.withdrawalHistory || []);
+      } else if (data.success) {
+        setTransactions(data.transactions || []);
       }
     } catch (err) {
       console.error('Failed to load wallet data:', err);
@@ -54,8 +69,8 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   };
 
   useEffect(() => {
-    fetchWalletData();
-  }, [user.member_id, (user as any).memberId]);
+    fetchWalletData(selectedPlanFilter);
+  }, [user.member_id, (user as any).memberId, selectedPlanFilter]);
 
   const handleWithdrawalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -311,6 +326,87 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
           </div>
         );
       })()}
+
+      {/* PLAN-WISE INCOME & SOURCE PLAN FILTER (PRESERVES SINGLE AUTHORITATIVE 3-WALLET LEDGER) */}
+      {availablePlans.length > 0 && (
+        <div className="bg-white rounded-3xl border border-cream-200 shadow-2xs p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-darkbrown-900">Plan-Wise Income &amp; Source Plan Filter</h3>
+              <p className="text-[11px] text-gray-500">
+                Single authoritative 3-wallet balance with clear source-plan attribution per transaction.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedPlanFilter('ALL')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap border ${
+                  selectedPlanFilter === 'ALL'
+                    ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900'
+                    : 'bg-cream-50 text-darkbrown-800 border-cream-200'
+                }`}
+              >
+                All Plans
+              </button>
+              {availablePlans.map((p: any) => (
+                <button
+                  key={p.plan_id}
+                  type="button"
+                  onClick={() => setSelectedPlanFilter(p.plan_id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap border ${
+                    selectedPlanFilter === p.plan_id
+                      ? 'bg-amber-600 text-white border-amber-700'
+                      : 'bg-cream-50 text-darkbrown-800 border-cream-200'
+                  }`}
+                >
+                  {p.plan_name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {planWiseIncome.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              {planWiseIncome
+                .filter((row: any) => selectedPlanFilter === 'ALL' || row.planId === selectedPlanFilter)
+                .map((row: any) => (
+                  <div key={row.planId} className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                    <span className="font-black text-darkbrown-900 block truncate">{row.planName}</span>
+                    <span className="text-[10px] text-gray-500 block">Ref: ₹{Number(row.referralIncome || 0).toLocaleString('en-IN')} • Lvl: ₹{Number(row.levelIncentiveApproved || 0).toLocaleString('en-IN')}</span>
+                    <span className="font-mono font-black text-emerald-700 block mt-0.5">
+                      Total: ₹{Number(row.totalPlanIncome || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {withdrawalHistory.length > 0 && (
+            <div className="pt-2 border-t border-cream-200 space-y-1.5 text-xs">
+              <span className="text-[11px] font-black text-darkbrown-800 block">
+                Withdrawal Requests ({selectedPlanFilter === 'ALL' ? 'All Plans' : 'Selected Plan'}: {withdrawalHistory.length})
+              </span>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {withdrawalHistory.slice(0, 8).map((w: any) => (
+                  <div key={w.request_code} className="p-2 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-bold text-darkbrown-900">{w.request_code}</span>
+                      <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                        {w.plan_name || 'Starter'}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-mono font-black text-emerald-800 mr-2">₹{Number(w.requested_cash_withdrawal || 0).toLocaleString('en-IN')}</span>
+                      <span className="text-[10px] font-black text-gray-600">{w.cash_paid_status}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* TRANSACTION HISTORY TABLE */}
       <div className="bg-white rounded-3xl border border-cream-200 shadow-sm overflow-hidden p-6 space-y-4">

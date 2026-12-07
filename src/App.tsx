@@ -27,8 +27,9 @@ import { Store, Shield, TrendingUp, Sparkles, Heart, ExternalLink } from 'lucide
 // Path-to-Route Mapper
 export const getRouteFromPath = (pathname: string): string => {
   const p = (pathname || '/').toLowerCase().trim();
+  if (p === '/register' || p.startsWith('/register/')) return 'home';
   if (p === '/membership' || p.startsWith('/membership/') || p === '/user' || p.startsWith('/user/')) return 'membership';
-  if (p === '/join' || p.startsWith('/join/')) return 'membership';
+  if (p === '/join' || p.startsWith('/join/')) return 'home';
   if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
   if (p === '/partner' || p.startsWith('/partner/')) return 'partner';
   if (p === '/referral' || p.startsWith('/referral/') || p === '/sales' || p.startsWith('/sales/')) return 'membership';
@@ -91,20 +92,40 @@ export default function App() {
 
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [checkoutCoupon, setCheckoutCoupon] = useState<Coupon | undefined>(undefined);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const p = (window.location.pathname || '').toLowerCase();
+      const refParam = new URLSearchParams(window.location.search).get('ref');
+      const joinMatch = window.location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)/i);
+      if (p === '/register' || p.startsWith('/register/') || Boolean(refParam) || Boolean(joinMatch)) {
+        return true;
+      }
+    }
+    return false;
+  });
   const [returnToCheckoutAfterLogin, setReturnToCheckoutAfterLogin] = useState(false);
   const [pendingSponsorCode, setPendingSponsorCode] = useState<string>(() => {
     if (typeof window !== 'undefined') {
+      const urlRef = new URLSearchParams(window.location.search).get('ref');
       const m = window.location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)/i);
-      if (m && m[1]) {
-        const code = m[1].toUpperCase();
+      const rawCode = (urlRef || (m && m[1]) || '').trim().toUpperCase();
+      if (rawCode) {
         try {
-          sessionStorage.setItem('magizh_pending_sponsor', code);
-          sessionStorage.setItem('pending_sponsor_code', code);
+          sessionStorage.setItem('magizh_pending_sponsor', rawCode);
+          sessionStorage.setItem('pending_sponsor_code', rawCode);
+          localStorage.setItem('magizh_locked_sponsor', rawCode);
+          sessionStorage.setItem('magizh_intro_shown', 'true');
         } catch (_) {}
-        return code;
+        return rawCode;
       }
-      try { return sessionStorage.getItem('magizh_pending_sponsor') || sessionStorage.getItem('pending_sponsor_code') || ''; } catch (_) {}
+      try {
+        return (
+          sessionStorage.getItem('magizh_pending_sponsor') ||
+          sessionStorage.getItem('pending_sponsor_code') ||
+          localStorage.getItem('magizh_locked_sponsor') ||
+          ''
+        );
+      } catch (_) {}
     }
     return '';
   });

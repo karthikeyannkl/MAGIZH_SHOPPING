@@ -40,6 +40,12 @@ export function initMgMembershipSchema() {
     db.run(sql5);
   }
 
+  const migration006Path = path.join(__dirname, '..', '..', 'migrations', '006_plan_wise_v4_1_integrity.sql');
+  if (fs.existsSync(migration006Path)) {
+    const sql6 = fs.readFileSync(migration006Path, 'utf8');
+    db.run(sql6);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -49,9 +55,10 @@ export function initMgMembershipSchema() {
   seedOriginalStarterPlanAndBackfill(db);
   seedDefaultAdditionalThreePlansIfMissing(db);
   seedDefaultEmailAndFiveLevelConfig(db);
+  seedPlanFiveLevelConfigsAndBackfillPlanIds(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–005 Unified V4 + Multi-Plan + 5-Level + Email) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–006 Unified V4.1 Plan-Wise + 5-Level + Email) initialized & verified on magizh.sqlite.');
 }
 
 function seedDefaultMgLevels(db) {
@@ -486,6 +493,14 @@ function applyV4AdditiveColumnsAndMultiMobileSupport(db) {
   addColsIfMissing('mg_membership_plans', [
     ['referral_tier5_amount', 'REAL NOT NULL DEFAULT 0.0'],
   ]);
+
+  addColsIfMissing('mg_unified_wallet_transactions', [
+    ['plan_id', 'TEXT DEFAULT NULL'],
+  ]);
+
+  addColsIfMissing('mg_incentive_withdrawal_requests', [
+    ['plan_id', "TEXT DEFAULT 'PLAN_STARTER_1100'"],
+  ]);
 }
 
 function seedDefaultAdditionalThreePlansIfMissing(db) {
@@ -668,4 +683,50 @@ function seedDefaultEmailAndFiveLevelConfig(db) {
       'System', ?
     )
   `, [nowIso]);
+}
+
+function seedPlanFiveLevelConfigsAndBackfillPlanIds(db) {
+  const nowIso = new Date().toISOString();
+  try {
+    const plansRes = db.exec(`
+      SELECT plan_id, referral_payout_enabled,
+             referral_tier1_amount, referral_tier2_amount, referral_tier3_amount, referral_tier4_amount,
+             COALESCE(referral_tier5_amount, 0.0)
+      FROM mg_membership_plans
+    `);
+    if (plansRes[0]) {
+      for (const row of plansRes[0].values) {
+        const [planId, payoutEn, t1, t2, t3, t4, t5] = row;
+        db.run(`
+          INSERT OR IGNORE INTO mg_plan_five_level_config (
+            plan_id,
+            l1_enabled, l2_enabled, l3_enabled, l4_enabled, l5_enabled,
+            l1_amount, l2_amount, l3_amount, l4_amount, l5_amount,
+            l1_percent, l2_percent, l3_percent, l4_percent, l5_percent,
+            max_total_percent, payout_enabled, updated_by, updated_at
+          ) VALUES (?, 1, 1, 1, 1, 0, ?, ?, ?, ?, ?, 2.0, 3.0, 5.0, 10.0, 0.0, 30.0, ?, 'System', ?)
+        `, [planId, Number(t1 ?? 20), Number(t2 ?? 30), Number(t3 ?? 50), Number(t4 ?? 100), Number(t5 ?? 0), payoutEn ? 1 : 0, nowIso]);
+      }
+    }
+
+    // Idempotent backfill of plan_id on wallet transactions where reference_id matches an enrollment_id
+    db.run(`
+      UPDATE mg_unified_wallet_transactions
+      SET plan_id = (
+        SELECT e.plan_id FROM mg_member_plan_enrollments e
+        WHERE e.enrollment_id = mg_unified_wallet_transactions.reference_id
+        LIMIT 1
+      )
+      WHERE plan_id IS NULL AND reference_id LIKE 'ENR-%'
+    `);
+    // Legacy Starter activation bonuses / referrals without ENR- prefix belong strictly to PLAN_STARTER_1100
+    db.run(`
+      UPDATE mg_unified_wallet_transactions
+      SET plan_id = 'PLAN_STARTER_1100'
+      WHERE plan_id IS NULL
+        AND (category IN ('MEMBERSHIP_ACTIVATION_BONUS', 'REFERRAL_INCENTIVE') OR reference_id LIKE 'APP-%')
+    `);
+  } catch (err) {
+    console.warn('[Migration 006] plan_id backfill note:', err.message);
+  }
 }

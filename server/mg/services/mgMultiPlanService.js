@@ -203,6 +203,7 @@ export const mgMultiPlanService = {
     const t2 = Math.max(0, Number(payload.referral_tier2_amount ?? 30));
     const t3 = Math.max(0, Number(payload.referral_tier3_amount ?? 50));
     const t4 = Math.max(0, Number(payload.referral_tier4_amount ?? 100));
+    const t5 = Math.max(0, Number(payload.referral_tier5_amount ?? 0));
     const status = payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
     const nowIso = new Date().toISOString();
 
@@ -214,17 +215,27 @@ export const mgMultiPlanService = {
           duration_type, duration_days, grace_period_days,
           description, benefits_json,
           activation_shopping_cash, activation_mg_coins,
-          referral_payout_enabled, referral_tier1_amount, referral_tier2_amount, referral_tier3_amount, referral_tier4_amount,
+          referral_payout_enabled, referral_tier1_amount, referral_tier2_amount, referral_tier3_amount, referral_tier4_amount, referral_tier5_amount,
           is_original_plan, status, current_version, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?)
       `, [
         planId, rawCode, planName, joiningAmount,
         durationType, durationDays, graceDays,
         description, JSON.stringify(benefitsArr),
         actCash, actCoins,
-        refEnabled, t1, t2, t3, t4,
+        refEnabled, t1, t2, t3, t4, t5,
         status, adminId, nowIso, nowIso
       ]);
+
+      // Seed isolated 5-level referral config for the new plan (L5 defaults to 0% / OFF)
+      db.run(`
+        INSERT OR IGNORE INTO mg_plan_five_level_config (
+          plan_id, l1_enabled, l2_enabled, l3_enabled, l4_enabled, l5_enabled,
+          l1_amount, l2_amount, l3_amount, l4_amount, l5_amount,
+          l1_percent, l2_percent, l3_percent, l4_percent, l5_percent,
+          max_total_percent, payout_enabled, updated_by, updated_at
+        ) VALUES (?, 1, 1, 1, 1, 0, ?, ?, ?, ?, ?, 2.0, 3.0, 5.0, 10.0, 0.0, 30.0, ?, ?, ?)
+      `, [planId, t1, t2, t3, t4, t5, refEnabled, adminId, nowIso]);
 
       const snapshot = {
         plan_id: planId,
@@ -240,7 +251,8 @@ export const mgMultiPlanService = {
         referral_tier1_amount: t1,
         referral_tier2_amount: t2,
         referral_tier3_amount: t3,
-        referral_tier4_amount: t4
+        referral_tier4_amount: t4,
+        referral_tier5_amount: t5
       };
 
       db.run(`
@@ -343,6 +355,7 @@ export const mgMultiPlanService = {
     const t2 = updates.referral_tier2_amount !== undefined ? Math.max(0, Number(updates.referral_tier2_amount)) : existing.referral_tier2_amount;
     const t3 = updates.referral_tier3_amount !== undefined ? Math.max(0, Number(updates.referral_tier3_amount)) : existing.referral_tier3_amount;
     const t4 = updates.referral_tier4_amount !== undefined ? Math.max(0, Number(updates.referral_tier4_amount)) : existing.referral_tier4_amount;
+    const t5 = updates.referral_tier5_amount !== undefined ? Math.max(0, Number(updates.referral_tier5_amount)) : Number(existing.referral_tier5_amount ?? 0);
     const status = updates.status === 'INACTIVE' ? 'INACTIVE' : updates.status === 'ACTIVE' ? 'ACTIVE' : existing.status;
 
     const nextVersion = Number(existing.current_version || 1) + 1;
@@ -363,6 +376,7 @@ export const mgMultiPlanService = {
       referral_tier2_amount: t2,
       referral_tier3_amount: t3,
       referral_tier4_amount: t4,
+      referral_tier5_amount: t5,
       status
     };
 
@@ -375,7 +389,7 @@ export const mgMultiPlanService = {
           description = ?, benefits_json = ?,
           activation_shopping_cash = ?, activation_mg_coins = ?,
           referral_payout_enabled = ?,
-          referral_tier1_amount = ?, referral_tier2_amount = ?, referral_tier3_amount = ?, referral_tier4_amount = ?,
+          referral_tier1_amount = ?, referral_tier2_amount = ?, referral_tier3_amount = ?, referral_tier4_amount = ?, referral_tier5_amount = ?,
           status = ?, current_version = ?, updated_at = ?
         WHERE plan_id = ?
       `, [
@@ -383,9 +397,16 @@ export const mgMultiPlanService = {
         durationType, durationDays, graceDays,
         description, JSON.stringify(benefitsArr),
         actCash, actCoins,
-        refEnabled, t1, t2, t3, t4,
+        refEnabled, t1, t2, t3, t4, t5,
         status, nextVersion, nowIso, existing.plan_id
       ]);
+
+      db.run(`
+        UPDATE mg_plan_five_level_config
+        SET l1_amount = ?, l2_amount = ?, l3_amount = ?, l4_amount = ?, l5_amount = ?,
+            payout_enabled = ?, updated_by = ?, updated_at = ?
+        WHERE plan_id = ?
+      `, [t1, t2, t3, t4, t5, refEnabled, adminId, nowIso, existing.plan_id]);
 
       db.run(`
         INSERT INTO mg_membership_plan_versions (
@@ -856,11 +877,12 @@ export const mgMultiPlanService = {
           db.run(`
             INSERT INTO mg_unified_wallet_transactions (
               member_id, wallet_type, type, category, amount, balance_after,
-              reference_id, description, created_at
-            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'PLAN_ACTIVATION_BONUS', ?, ?, ?, ?, ?)
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'PLAN_ACTIVATION_BONUS', ?, ?, ?, ?, ?, ?)
           `, [
             cleanMemberId, actCash, newCashBal, enr.enrollment_id,
             `[${plan.plan_name}] Activation Shopping Cash Credit (Enrollment ${enr.enrollment_id})`,
+            plan.plan_id,
             nowIso
           ]);
           walletsCredited.shoppingCash = actCash;
@@ -870,11 +892,12 @@ export const mgMultiPlanService = {
           db.run(`
             INSERT INTO mg_unified_wallet_transactions (
               member_id, wallet_type, type, category, amount, balance_after,
-              reference_id, description, created_at
-            ) VALUES (?, 'MG_COIN', 'CREDIT', 'PLAN_ACTIVATION_BONUS', ?, ?, ?, ?, ?)
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'MG_COIN', 'CREDIT', 'PLAN_ACTIVATION_BONUS', ?, ?, ?, ?, ?, ?)
           `, [
             cleanMemberId, actCoins, newCoinBal, enr.enrollment_id,
             `[${plan.plan_name}] Activation MG Coin Credit (Enrollment ${enr.enrollment_id})`,
+            plan.plan_id,
             nowIso
           ]);
           walletsCredited.mgCoins = actCoins;
@@ -1280,11 +1303,12 @@ export const mgMultiPlanService = {
             db.run(`
               INSERT INTO mg_unified_wallet_transactions (
                 member_id, wallet_type, type, category, amount, balance_after,
-                reference_id, description, created_at
-              ) VALUES (?, 'WITHDRAWAL_CASH', 'CREDIT', 'PLAN_REFERRAL_INCOME', ?, ?, ?, ?, ?)
+                reference_id, description, plan_id, created_at
+              ) VALUES (?, 'WITHDRAWAL_CASH', 'CREDIT', 'PLAN_REFERRAL_INCOME', ?, ?, ?, ?, ?, ?)
             `, [
               benMemberId, creditedAmt, balAfter, sourceEnrollmentId,
               `[${planConfig.plan_name || planId}] Tier L${rate.tier} Referral Income from ${newMemberId}`,
+              planId,
               nowIso
             ]);
           }
@@ -1747,7 +1771,7 @@ export const mgMultiPlanService = {
     return {
       memberId: cleanMemberId,
       memberName: member.name,
-      referralLinkPath: `/join/${cleanMemberId}`,
+      referralLinkPath: `/register?ref=${cleanMemberId}`,
       sponsorId: member.sponsor_id || null,
       wallets,
       plans: planCards,
@@ -1949,8 +1973,6 @@ export const mgMultiPlanService = {
         incentivePerSlot: lvl.incentive_amount_per_slot,
         totalLevelIncentive: lvl.total_level_incentive,
         referralQualificationRequired: lvl.referral_qualification_required,
-        seniorityNumber: q?.seniority_number || null,
-        isActiveHead: q ? q.is_active_head === 1 : false,
         queueStatus: q?.queue_status || 'NOT_ENTERED',
         activeSlotsEarned: q?.active_slots_earned || 0,
         currentSlotProgress: q?.current_slot_progress || 0,
@@ -1991,19 +2013,67 @@ export const mgMultiPlanService = {
       ORDER BY a.attribution_id DESC
     `, [plan.plan_id, cleanMemberId]));
 
-    // Plan-Wise Wallet Transactions strictly scoped to this plan's enrollment IDs / plan name
+    // Plan-Wise Wallet Transactions strictly scoped to this plan_id or its enrollments
     const enrollmentIds = enrollments.map((e) => e.enrollment_id);
     let planTransactions = [];
     if (enrollmentIds.length > 0) {
       const ph = enrollmentIds.map(() => '?').join(',');
       planTransactions = rowsToArray(db.exec(`
-        SELECT * FROM mg_unified_wallet_transactions
-        WHERE UPPER(member_id) = ?
-          AND (reference_id IN (${ph}) OR description LIKE ?)
-        ORDER BY tx_id DESC
+        SELECT t.*, COALESCE(p.plan_name, ?) AS plan_name
+        FROM mg_unified_wallet_transactions t
+        LEFT JOIN mg_membership_plans p ON p.plan_id = t.plan_id
+        WHERE UPPER(t.member_id) = ?
+          AND (t.plan_id = ? OR t.reference_id IN (${ph}))
+        ORDER BY t.tx_id DESC
         LIMIT 100
-      `, [cleanMemberId, ...enrollmentIds, `%${plan.plan_name}%`]));
+      `, [plan.plan_name, cleanMemberId, plan.plan_id, ...enrollmentIds]));
+    } else {
+      planTransactions = rowsToArray(db.exec(`
+        SELECT t.*, COALESCE(p.plan_name, ?) AS plan_name
+        FROM mg_unified_wallet_transactions t
+        LEFT JOIN mg_membership_plans p ON p.plan_id = t.plan_id
+        WHERE UPPER(t.member_id) = ? AND t.plan_id = ?
+        ORDER BY t.tx_id DESC
+        LIMIT 100
+      `, [plan.plan_name, cleanMemberId, plan.plan_id]));
     }
+
+    // Privacy-Safe Seniority Status Summary for Customer UI (NEVER exposes numeric queue positions!)
+    const activeQ = seniorityPositions.find((p) => Number(p.level_number) === Number(activeEnr?.current_level || 1)) || seniorityPositions[0] || null;
+    let seniorityDisplayStatus = 'Not Activated';
+    if (activeEnr) {
+      if (activeEnr.enrollment_status === 'PAYMENT_SUBMITTED' || activeEnr.enrollment_status === 'PENDING_PAYMENT') {
+        seniorityDisplayStatus = 'Pending';
+      } else if (activeEnr.enrollment_status === 'EXPIRED') {
+        seniorityDisplayStatus = 'Paused (Expired)';
+      } else if (currentLevelEligibility?.isEligible) {
+        seniorityDisplayStatus = 'Eligible';
+      } else if (activeQ?.queue_status === 'COMPLETED' || activeQ?.queue_status === 'CLOSED') {
+        seniorityDisplayStatus = 'Completed';
+      } else if (activeQ) {
+        seniorityDisplayStatus = 'In Progress';
+      } else {
+        seniorityDisplayStatus = 'Pending';
+      }
+    }
+
+    // Plan-Wise Withdrawal & Income Summary
+    const planReferralIncomeCredited = referralAttributions
+      .filter((a) => a.commission_status === 'CREDITED' || a.commission_status === 'PAID')
+      .reduce((s, a) => s + Number(a.commission_amount || 0), 0);
+    const planSlotApproved = slotRecords
+      .filter((s) => s.admin_review_status === 'APPROVED' && s.payment_status !== 'CASH_PAID')
+      .reduce((s, r) => s + Number(r.incentive_amount || 0), 0);
+    const planSlotPaid = slotRecords
+      .filter((s) => s.payment_status === 'CASH_PAID')
+      .reduce((s, r) => s + Number(r.incentive_amount || 0), 0);
+    const planPendingWithdrawal = upgradeHistory
+      .filter((u) => u.cash_paid_status !== 'PAID')
+      .reduce((s, u) => s + Number(u.requested_cash_withdrawal || 0), 0);
+    const planEligibleWithdrawal = currentLevelEligibility?.isEligible ? planSlotApproved : 0;
+
+    // Plan-specific 5-level incentive config
+    const planFiveLevelConfig = this.getPlanFiveLevelConfig(plan.plan_id);
 
     const creditedMgCoins = planTransactions
       .filter((t) => t.wallet_type === 'MG_COIN' && t.type === 'CREDIT')
@@ -2053,8 +2123,25 @@ export const mgMultiPlanService = {
       currentLevelEligibility,
       // 7. Level 1 to Level 7 Tracking
       levelTracking,
-      // 8. Seniority Status
-      seniorityStatus: seniorityPositions,
+      // 8. Privacy-Safe Seniority Status (NEVER exposes numeric position to customers!)
+      seniorityDisplayStatus,
+      seniorityStatus: seniorityPositions.map((p) => ({
+        levelNumber: p.level_number,
+        levelName: p.level_name,
+        activeSlotsEarned: p.active_slots_earned,
+        currentSlotProgress: p.current_slot_progress,
+        requiredQualifyingCount: p.required_qualifying_count,
+        maxSlotsPerMember: p.max_slots_per_member,
+        queueStatus: p.queue_status,
+        displayStatus:
+          p.queue_status === 'COMPLETED' || p.queue_status === 'CLOSED'
+            ? 'Completed'
+            : p.queue_status === 'PAUSED_EXPIRED'
+            ? 'Paused (Expired)'
+            : p.is_active_head === 1 || Number(p.current_slot_progress || 0) > 0 || Number(p.active_slots_earned || 0) > 0
+            ? 'In Progress'
+            : 'Pending'
+      })),
       // 9. Slot Progress
       slotProgress: {
         totalSlotsEarned: slotRecords.length,
@@ -2082,16 +2169,176 @@ export const mgMultiPlanService = {
       expiryHistory,
       // 13. Eligible Referrals for this Plan
       eligibleReferrals,
-      // 14. Incentive History
+      // 14. Incentive History & Plan-Wise Wallet Summary
+      planFiveLevelConfig,
+      walletSummary: {
+        planReferralIncome: Math.round(planReferralIncomeCredited * 100) / 100,
+        planLevelApproved: Math.round(planSlotApproved * 100) / 100,
+        planLevelPaid: Math.round(planSlotPaid * 100) / 100,
+        totalPlanIncome: Math.round((planReferralIncomeCredited + planSlotApproved + planSlotPaid) * 100) / 100,
+        planPendingWithdrawal: Math.round(planPendingWithdrawal * 100) / 100,
+        planEligibleWithdrawal: Math.round(planEligibleWithdrawal * 100) / 100,
+      },
       incentiveHistory: {
         slotIncentives: slotRecords,
         referralAttributions,
-        totalSlotIncentiveApproved: slotRecords.filter((s) => s.admin_review_status === 'APPROVED').reduce((s, r) => s + Number(r.incentive_amount || 0), 0),
-        totalReferralIncome: referralAttributions.filter((a) => a.commission_status === 'CREDITED' || a.commission_status === 'PAID').reduce((s, a) => s + Number(a.commission_amount || 0), 0)
+        totalSlotIncentiveApproved: Math.round(planSlotApproved * 100) / 100,
+        totalSlotIncentivePaid: Math.round(planSlotPaid * 100) / 100,
+        totalReferralIncome: Math.round(planReferralIncomeCredited * 100) / 100
       },
       // 15. Plan-Wise Transaction History
       planTransactions,
       enrollment: activeEnr
     };
+  },
+
+  // =========================================================================
+  // 11. PLAN-SPECIFIC 5-LEVEL REFERRAL & INCENTIVE CONFIGURATION (ADMIN)
+  // =========================================================================
+  getPlanFiveLevelConfig(planId) {
+    const db = getDb();
+    if (!db || !planId) return null;
+    const plan = this.getPlan(planId);
+    if (!plan) return null;
+    const row = rowToObj(db.exec('SELECT * FROM mg_plan_five_level_config WHERE plan_id = ?', [plan.plan_id]), 0);
+    if (!row) {
+      return {
+        plan_id: plan.plan_id,
+        plan_name: plan.plan_name,
+        plan_code: plan.plan_code,
+        l1_enabled: true,
+        l2_enabled: true,
+        l3_enabled: true,
+        l4_enabled: true,
+        l5_enabled: false,
+        l1_amount: Number(plan.referral_tier1_amount ?? 20),
+        l2_amount: Number(plan.referral_tier2_amount ?? 30),
+        l3_amount: Number(plan.referral_tier3_amount ?? 50),
+        l4_amount: Number(plan.referral_tier4_amount ?? 100),
+        l5_amount: 0,
+        l1_percent: 2.0,
+        l2_percent: 3.0,
+        l3_percent: 5.0,
+        l4_percent: 10.0,
+        l5_percent: 0.0,
+        max_total_percent: 30.0,
+        payout_enabled: Boolean(plan.referral_payout_enabled),
+        active_total_percent: 20.0,
+        updated_by: 'System',
+        updated_at: new Date().toISOString()
+      };
+    }
+    const activeTotalPct =
+      (row.l1_enabled ? Number(row.l1_percent || 0) : 0) +
+      (row.l2_enabled ? Number(row.l2_percent || 0) : 0) +
+      (row.l3_enabled ? Number(row.l3_percent || 0) : 0) +
+      (row.l4_enabled ? Number(row.l4_percent || 0) : 0) +
+      (row.l5_enabled ? Number(row.l5_percent || 0) : 0);
+
+    return {
+      ...row,
+      plan_name: plan.plan_name,
+      plan_code: plan.plan_code,
+      l1_enabled: Boolean(row.l1_enabled),
+      l2_enabled: Boolean(row.l2_enabled),
+      l3_enabled: Boolean(row.l3_enabled),
+      l4_enabled: Boolean(row.l4_enabled),
+      l5_enabled: Boolean(row.l5_enabled),
+      payout_enabled: Boolean(row.payout_enabled),
+      active_total_percent: Math.round(activeTotalPct * 100) / 100
+    };
+  },
+
+  updatePlanFiveLevelConfig(planId, updates = {}, adminId = 'Admin', reason = 'Admin Plan-Wise 5-Level Incentive Config Update') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const existing = this.getPlanFiveLevelConfig(planId);
+    if (!existing) throw new Error(`Plan "${planId}" not found.`);
+
+    const l1En = updates.l1_enabled !== undefined ? (updates.l1_enabled ? 1 : 0) : (existing.l1_enabled ? 1 : 0);
+    const l2En = updates.l2_enabled !== undefined ? (updates.l2_enabled ? 1 : 0) : (existing.l2_enabled ? 1 : 0);
+    const l3En = updates.l3_enabled !== undefined ? (updates.l3_enabled ? 1 : 0) : (existing.l3_enabled ? 1 : 0);
+    const l4En = updates.l4_enabled !== undefined ? (updates.l4_enabled ? 1 : 0) : (existing.l4_enabled ? 1 : 0);
+    const l5En = updates.l5_enabled !== undefined ? (updates.l5_enabled ? 1 : 0) : (existing.l5_enabled ? 1 : 0);
+
+    const l1Amt = updates.l1_amount !== undefined ? Math.max(0, Number(updates.l1_amount)) : Number(existing.l1_amount);
+    const l2Amt = updates.l2_amount !== undefined ? Math.max(0, Number(updates.l2_amount)) : Number(existing.l2_amount);
+    const l3Amt = updates.l3_amount !== undefined ? Math.max(0, Number(updates.l3_amount)) : Number(existing.l3_amount);
+    const l4Amt = updates.l4_amount !== undefined ? Math.max(0, Number(updates.l4_amount)) : Number(existing.l4_amount);
+    const l5Amt = updates.l5_amount !== undefined ? Math.max(0, Number(updates.l5_amount)) : Number(existing.l5_amount);
+
+    const l1Pct = updates.l1_percent !== undefined ? Number(updates.l1_percent) : Number(existing.l1_percent);
+    const l2Pct = updates.l2_percent !== undefined ? Number(updates.l2_percent) : Number(existing.l2_percent);
+    const l3Pct = updates.l3_percent !== undefined ? Number(updates.l3_percent) : Number(existing.l3_percent);
+    const l4Pct = updates.l4_percent !== undefined ? Number(updates.l4_percent) : Number(existing.l4_percent);
+    const l5Pct = updates.l5_percent !== undefined ? Number(updates.l5_percent) : Number(existing.l5_percent);
+    const maxCap = updates.max_total_percent !== undefined ? Number(updates.max_total_percent) : Number(existing.max_total_percent || 30);
+    const payoutEn = updates.payout_enabled !== undefined ? (updates.payout_enabled ? 1 : 0) : (existing.payout_enabled ? 1 : 0);
+
+    for (const [lbl, v] of [['L1%', l1Pct], ['L2%', l2Pct], ['L3%', l3Pct], ['L4%', l4Pct], ['L5%', l5Pct]]) {
+      if (isNaN(v) || v < 0 || v > 50) throw new Error(`Invalid ${lbl}: must be 0–50%.`);
+    }
+    const activeTotal = (l1En ? l1Pct : 0) + (l2En ? l2Pct : 0) + (l3En ? l3Pct : 0) + (l4En ? l4Pct : 0) + (l5En ? l5Pct : 0);
+    if (activeTotal > maxCap) {
+      throw new Error(`Combined active L1–L5 percentage (${activeTotal.toFixed(2)}%) exceeds cap (${maxCap}%).`);
+    }
+
+    const nowIso = new Date().toISOString();
+    db.run(`
+      INSERT INTO mg_plan_five_level_config (
+        plan_id, l1_enabled, l2_enabled, l3_enabled, l4_enabled, l5_enabled,
+        l1_amount, l2_amount, l3_amount, l4_amount, l5_amount,
+        l1_percent, l2_percent, l3_percent, l4_percent, l5_percent,
+        max_total_percent, payout_enabled, updated_by, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(plan_id) DO UPDATE SET
+        l1_enabled = excluded.l1_enabled,
+        l2_enabled = excluded.l2_enabled,
+        l3_enabled = excluded.l3_enabled,
+        l4_enabled = excluded.l4_enabled,
+        l5_enabled = excluded.l5_enabled,
+        l1_amount = excluded.l1_amount,
+        l2_amount = excluded.l2_amount,
+        l3_amount = excluded.l3_amount,
+        l4_amount = excluded.l4_amount,
+        l5_amount = excluded.l5_amount,
+        l1_percent = excluded.l1_percent,
+        l2_percent = excluded.l2_percent,
+        l3_percent = excluded.l3_percent,
+        l4_percent = excluded.l4_percent,
+        l5_percent = excluded.l5_percent,
+        max_total_percent = excluded.max_total_percent,
+        payout_enabled = excluded.payout_enabled,
+        updated_by = excluded.updated_by,
+        updated_at = excluded.updated_at
+    `, [
+      existing.plan_id, l1En, l2En, l3En, l4En, l5En,
+      l1Amt, l2Amt, l3Amt, l4Amt, l5Amt,
+      l1Pct, l2Pct, l3Pct, l4Pct, l5Pct,
+      maxCap, payoutEn, adminId, nowIso
+    ]);
+
+    // Sync ONLY this plan's row on mg_membership_plans (NEVER touches any other plan!)
+    db.run(`
+      UPDATE mg_membership_plans SET
+        referral_payout_enabled = ?,
+        referral_tier1_amount = ?,
+        referral_tier2_amount = ?,
+        referral_tier3_amount = ?,
+        referral_tier4_amount = ?,
+        referral_tier5_amount = ?,
+        updated_at = ?
+      WHERE plan_id = ?
+    `, [payoutEn, l1Amt, l2Amt, l3Amt, l4Amt, l5Amt, nowIso, existing.plan_id]);
+
+    const updated = this.getPlanFiveLevelConfig(existing.plan_id);
+    db.run(`
+      INSERT INTO mg_admin_configuration_audit (
+        entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+      ) VALUES ('PLAN_INCENTIVE_CONFIG', ?, 'UPDATE', ?, ?, ?, ?, ?)
+    `, [existing.plan_id, JSON.stringify(existing), JSON.stringify(updated), adminId, reason, nowIso]);
+
+    persistDatabase();
+    return updated;
   }
 };

@@ -545,7 +545,7 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
           }`}
         >
           <Crown className="w-4 h-4 text-amber-400" />
-          <span>2. Starter &amp; Referrals</span>
+          <span>2. Referrals</span>
         </button>
 
         <button
@@ -558,7 +558,7 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
           }`}
         >
           <Wallet className="w-4 h-4 text-amber-400" />
-          <span>3. Wallets &amp; Withdrawal</span>
+          <span>3. Wallet Withdrawal</span>
         </button>
 
         <button
@@ -571,7 +571,7 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
           }`}
         >
           <TrendingUp className="w-4 h-4 text-amber-400" />
-          <span>4. Starter Level Tracking</span>
+          <span>4. Level Tracking</span>
         </button>
       </div>
 
@@ -585,18 +585,17 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         />
       )}
 
-      {/* SUB-TAB 2: STARTER MEMBERSHIP ACTIVATION + REFERRAL HUB */}
+      {/* SUB-TAB 2: PLAN-WISE & 5-LEVEL REFERRAL HUB (NO HARDCODED STARTER ACTIVATION BANNER) */}
       {activeTab === 'membership' && (
         <div className="space-y-6">
-          <MembershipActivation user={mgMember} onActivated={loadBridgeStatus} />
           <ReferralHub user={mgMember} />
         </div>
       )}
 
-      {/* SUB-TAB 2: SEPARATE 3-WALLET LEDGERS + TOTAL INCOME DISPLAY + WITHDRAWAL */}
+      {/* SUB-TAB 3: SEPARATE 3-WALLET LEDGERS + PLAN-WISE INCOME & WITHDRAWAL */}
       {activeTab === 'wallets' && <WalletsRewards user={mgMember} initialFilter={initialWalletFilter} />}
 
-      {/* SUB-TAB 3: MG LEVEL TRACKING (L1-L7, OPTION A / OPTION B) */}
+      {/* SUB-TAB 4: PLAN-WISE LEVEL TRACKING (L1-L7, ZERO SENIORITY NUMBERS) */}
       {activeTab === 'leveltracking' && <MgLevelTracking user={mgMember} />}
     </div>
   );

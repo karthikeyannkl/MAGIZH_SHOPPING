@@ -229,7 +229,9 @@ export const UnifiedMyProfileSections: React.FC<UnifiedMyProfileSectionsProps> =
   const ac = profile.accountSettings || {};
   const comp = profile.profileCompletion || { percent: 0, completedCount: 0, totalCount: 7, checks: [] };
 
-  const referralLink = rf.referralLink || (rf.referralCode ? `${window.location.origin}/join/${rf.referralCode}` : '');
+  const referralLink = rf.referralCode
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/register?ref=${rf.referralCode}`
+    : (rf.referralLink || '');
 
   const handleWhatsAppShare = () => {
     if (!referralLink) return;

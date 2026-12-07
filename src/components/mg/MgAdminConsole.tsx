@@ -36,6 +36,14 @@ import { StorageService } from '../../services/storage';
 import { MgAdminPlanManager } from './MgAdminPlanManager';
 import { MgAdminEmailManager, MgAdminFiveLevelReferralPanel } from './MgAdminEmailAndFiveLevelManager';
 import {
+  MgAdminUnifiedApprovals,
+  MgAdminUnifiedMembers,
+  MgAdminUnifiedLevelsAndSeniority,
+  MgAdminUnifiedIncentivesAndFiveLevel,
+  MgAdminUnifiedWithdrawals,
+  MgAdminUnifiedPlanReports,
+} from './MgAdminFourPlanHub';
+import {
   MembershipApplication,
   WithdrawalRequest,
   MembershipLevel,
@@ -794,7 +802,7 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
               <div className="bg-white p-5 rounded-2xl border border-cream-200 shadow-2xs">
                 <span className="text-[10px] font-bold text-gray-500 uppercase">Pending Approvals</span>
                 <span className="text-2xl font-black text-amber-700 mt-1 block">{stats?.pendingApplications || 0}</span>
-                <span className="text-[10px] text-gray-400 block mt-1">₹1,100 Payments</span>
+                <span className="text-[10px] text-gray-400 block mt-1">All 4 Membership Plans</span>
               </div>
 
               <div className="bg-white p-5 rounded-2xl border border-cream-200 shadow-2xs">
@@ -811,433 +819,35 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
                 <span className="text-[10px] text-emerald-600 font-bold block mt-1">40% Net Retail Profit</span>
               </div>
             </div>
+
+            <MgAdminUnifiedPlanReports />
           </div>
         )}
 
-        {/* TAB 2: MEMBERSHIP APPROVALS */}
-        {activeTab === 'approvals' && (
-          <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
-              <div>
-                <h3 className="text-base font-black text-darkbrown-900">Membership Activation Approvals</h3>
-                <p className="text-xs text-gray-500">Verify member ₹1,100 payment proof, assign sequential Seniority # and trigger 4-tier commissions.</p>
-              </div>
-              <div className="flex items-center gap-1 bg-cream-100 p-1 rounded-2xl self-start">
-                {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map(f => (
-                  <button
-                    key={f}
-                    onClick={() => setAppFilter(f)}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold ${
-                      appFilter === f ? 'bg-white text-darkbrown-900 shadow-2xs' : 'text-gray-500'
-                    }`}
-                  >
-                    {f}
-                  </button>
-                ))}
-              </div>
-            </div>
+        {/* TAB 2: MEMBERSHIP APPROVALS (UNIFIED 4-PLAN) */}
+        {activeTab === 'approvals' && <MgAdminUnifiedApprovals />}
 
-            {applications.length === 0 ? (
-              <div className="p-8 text-center text-gray-400">
-                <Crown className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-                <p className="text-xs font-bold">No applications matching filter.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-cream-100 text-darkbrown-900 font-black border-b border-cream-200">
-                    <tr>
-                      <th className="p-3">App Code</th>
-                      <th className="p-3">Member ID / Name</th>
-                      <th className="p-3">Sponsor ID</th>
-                      <th className="p-3">Bank UTR</th>
-                      <th className="p-3">Screenshot</th>
-                      <th className="p-3">Status</th>
-                      <th className="p-3">Submitted</th>
-                      <th className="p-3">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-cream-100">
-                    {applications.map(app => (
-                      <tr key={app.id} className="hover:bg-cream-50">
-                        <td className="p-3 font-mono font-bold text-amber-800">{app.application_code}</td>
-                        <td className="p-3">
-                          <div className="font-bold font-mono text-darkbrown-900">{app.member_id}</div>
-                          <div className="text-[10px] text-gray-500">{app.member_name} ({app.member_phone})</div>
-                        </td>
-                        <td className="p-3 font-mono text-gray-600">{app.sponsor_id || 'None (Direct)'}</td>
-                        <td className="p-3 font-mono font-black text-darkbrown-900">{app.payment_utr}</td>
-                        <td className="p-3">
-                          {app.payment_screenshot_url ? (
-                            <button
-                              type="button"
-                              onClick={() => setApprovalModalApp(app)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[10px]"
-                            >
-                              <Eye className="w-3 h-3" />
-                              <span>View Proof</span>
-                            </button>
-                          ) : (
-                            <span className="text-[10px] text-gray-400">No Image</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                            app.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' :
-                            app.status === 'REJECTED' ? 'bg-red-100 text-red-800' :
-                            'bg-amber-100 text-amber-800'
-                          }`}>
-                            {app.status}
-                          </span>
-                        </td>
-                        <td className="p-3 text-gray-500 text-[11px]">{new Date(app.created_at).toLocaleDateString()}</td>
-                        <td className="p-3">
-                          {app.status === 'PENDING' ? (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                onClick={() => setApprovalModalApp(app)}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] shadow-2xs flex items-center gap-1"
-                              >
-                                <Check className="w-3 h-3" />
-                                <span>Approve ₹1,100</span>
-                              </button>
-                              <button
-                                onClick={() => handleRejectApp(app.id)}
-                                className="px-2.5 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-700 font-bold text-[11px]"
-                              >
-                                Reject
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-gray-400">Processed</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
+        {/* TAB 3: MEMBER MANAGEMENT (UNIFIED 4-PLAN) */}
+        {activeTab === 'members' && <MgAdminUnifiedMembers onViewMemberDetails={handleOpenMemberDetails} />}
 
-        {/* TAB 3: MEMBER MANAGEMENT */}
-        {activeTab === 'members' && (
-          <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
-              <div>
-                <h3 className="text-base font-black text-darkbrown-900">MG Member Management Directory</h3>
-                <p className="text-xs text-gray-500">List of all registered and activated members with unique MG Member IDs.</p>
-              </div>
-              <input
-                type="text"
-                placeholder="Search member ID or name..."
-                value={memberSearch}
-                onChange={(e) => setMemberSearch(e.target.value)}
-                className="px-3.5 py-2 rounded-xl border border-cream-300 text-xs w-64"
-              />
-            </div>
+        {/* TAB 4: MG LEVEL TRACKING & SENIORITY (UNIFIED 4-PLAN, ADMIN-ONLY SENIORITY ORDER) */}
+        {activeTab === 'leveltracking' && <MgAdminUnifiedLevelsAndSeniority mode="SENIORITY" />}
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-cream-100 text-darkbrown-900 font-black border-b border-cream-200">
-                  <tr>
-                    <th className="p-3">MG Member ID</th>
-                    <th className="p-3">Name</th>
-                    <th className="p-3">Phone</th>
-                    <th className="p-3">Email</th>
-                    <th className="p-3">Sponsor ID</th>
-                    <th className="p-3">Level</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Joined Date</th>
-                    <th className="p-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-cream-100">
-                  {members.filter(m => m.name.toLowerCase().includes(memberSearch.toLowerCase()) || m.member_id.toLowerCase().includes(memberSearch.toLowerCase())).map(m => (
-                    <tr key={m.id} className="hover:bg-cream-50">
-                      <td className="p-3 font-mono font-black text-amber-800">{m.member_id}</td>
-                      <td className="p-3 font-bold text-darkbrown-900">{m.name}</td>
-                      <td className="p-3 font-mono text-gray-600">{m.phone}</td>
-                      <td className="p-3 text-gray-600">{m.email}</td>
-                      <td className="p-3 font-mono text-gray-500">{m.sponsor_id || '—'}</td>
-                      <td className="p-3 font-bold">Level {m.mg_level}</td>
-                      <td className="p-3">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          m.membership_status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                        }`}>
-                          {m.membership_status}
-                        </span>
-                      </td>
-                      <td className="p-3 text-gray-500 text-[11px]">{new Date(m.created_at).toLocaleDateString()}</td>
-                      <td className="p-3">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenMemberDetails(m.member_id)}
-                          className="px-3 py-1.5 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-[11px] shadow-2xs inline-flex items-center gap-1.5 transition-all"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>View Details</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: MG LEVEL TRACKING & SENIORITY */}
-        {activeTab === 'leveltracking' && (
-          <div className="space-y-6">
-            <div className="flex items-center gap-2 overflow-x-auto pb-2">
-              {levels.map((lvl) => (
-                <button
-                  key={lvl.level_number}
-                  onClick={() => setSelectedLevel(lvl.level_number)}
-                  className={`px-4 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all ${
-                    selectedLevel === lvl.level_number
-                      ? 'bg-darkbrown-900 text-amber-400 shadow-md ring-2 ring-amber-500'
-                      : 'bg-white text-darkbrown-800 hover:bg-cream-100 border border-cream-200'
-                  }`}
-                >
-                  <span>Level {lvl.level_number}</span>
-                  <span className="text-[10px] text-amber-600 ml-1">({lvl.required_qualifying_count}/slot)</span>
-                </button>
-              ))}
-            </div>
-
-            <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-4">
-              <h3 className="text-base font-black text-darkbrown-900">
-                Level {selectedLevel} Seniority Queue & Active Head ({queueMembers.length} Members)
-              </h3>
-
-              {queueMembers.length === 0 ? (
-                <div className="p-8 text-center text-gray-400">
-                  <Users className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-                  <p className="text-xs font-bold">No members in Level {selectedLevel} queue yet.</p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-cream-100 text-darkbrown-900 font-black border-b border-cream-200">
-                      <tr>
-                        <th className="p-3">Rank / Head</th>
-                        <th className="p-3">Seniority #</th>
-                        <th className="p-3">Member ID</th>
-                        <th className="p-3">Member Name</th>
-                        <th className="p-3">Slots Earned</th>
-                        <th className="p-3">Queue Status</th>
-                        <th className="p-3">Assigned Timestamp</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-cream-100">
-                      {queueMembers.map((qm, idx) => (
-                        <tr key={qm.queue_id} className={qm.is_active_head === 1 ? 'bg-amber-50 font-bold' : 'hover:bg-cream-50'}>
-                          <td className="p-3">
-                            {qm.is_active_head === 1 ? (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white font-black text-[10px]">
-                                👑 Queue Head
-                              </span>
-                            ) : (
-                              <span className="text-gray-400">#{idx + 1}</span>
-                            )}
-                          </td>
-                          <td className="p-3 font-mono font-black text-amber-900">#{qm.seniority_number}</td>
-                          <td className="p-3 font-mono font-bold">{qm.member_id}</td>
-                          <td className="p-3">{qm.member_name || '—'}</td>
-                          <td className="p-3 font-bold text-emerald-700">
-                            <div>
-                              {qm.active_slots_earned} / {levels.find(l => l.level_number === selectedLevel)?.max_slots_per_member || 5}
-                            </div>
-                            {qm.is_active_head === 1 && qm.queue_status === 'ACTIVE' && (
-                              <div className="text-[10px] text-amber-800 font-semibold">
-                                Next Slot Progress: {qm.current_slot_progress || 0} / {levels.find(l => l.level_number === selectedLevel)?.required_qualifying_count || 5}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              qm.queue_status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-700'
-                            }`}>
-                              {qm.queue_status}
-                            </span>
-                          </td>
-                          <td className="p-3 text-gray-500 text-[11px]">{new Date(qm.approval_timestamp).toLocaleString()}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 5: INCENTIVE PAYOUTS & UTR */}
+        {/* TAB 5: INCENTIVE PAYOUTS & WITHDRAWALS (UNIFIED 4-PLAN) */}
         {activeTab === 'payouts' && (
-          <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
-              <div>
-                <h3 className="text-base font-black text-darkbrown-900">Incentive Withdrawal Payout Console</h3>
-                <p className="text-xs text-gray-500">Record Bank UTR reference for Option A (Upgrade) and Option B (Close) cashout requests.</p>
-              </div>
-              <span className="px-3 py-1 rounded-full text-xs font-black bg-red-100 text-red-800">
-                {pendingPayoutsCount} Pending Processing
-              </span>
-            </div>
-
-            <div className="space-y-3">
-              {withdrawals.map(w => (
-                <div key={w.request_code} className="p-4 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-black text-darkbrown-900">{w.request_code}</span>
-                      <span className="font-mono font-bold text-amber-800">Member: {w.member_id}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-darkbrown-900 text-white">
-                        Level {w.current_level}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        w.chosen_option === 'OPTION_A_UPGRADE' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'
-                      }`}>
-                        {w.chosen_option === 'OPTION_A_UPGRADE' ? 'Option A: Upgrade' : 'Option B: Close'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-gray-500 mt-1">
-                      Bank: {w.bank_name} • A/C: {w.bank_account_number} • IFSC: {w.bank_ifsc} • UPI: {w.upi_id || '—'}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <span className="text-base font-black text-emerald-700 block">
-                        ₹{w.requested_cash_withdrawal.toLocaleString()}
-                      </span>
-                      {w.next_level_upgrade_amount > 0 && (
-                        <span className="text-[10px] text-purple-700 font-bold block">
-                          Upgrade: -₹{w.next_level_upgrade_amount.toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-
-                    {w.cash_paid_status === 'PAID' ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenMemberDetails(w.member_id)}
-                          className="px-3 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-darkbrown-900 font-bold text-[11px]"
-                        >
-                          View Bank
-                        </button>
-                        <span className="px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800">
-                          PAID (UTR: {w.payment_reference_utr})
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenPayoutReviewModal(w)}
-                          className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-xs shadow-md"
-                        >
-                          Review Bank &amp; Pay
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <MgAdminUnifiedWithdrawals
+            onReviewPayout={handleOpenPayoutReviewModal}
+            onViewMemberDetails={handleOpenMemberDetails}
+          />
         )}
 
-        {/* TAB 6: LEVEL RULES & CONFIG */}
-        {activeTab === 'levels' && (
-          <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
-              <div>
-                <h3 className="text-base font-black text-darkbrown-900">Membership Levels & Dynamic Rules Configurator</h3>
-                <p className="text-xs text-gray-500">Edit Level Slot Counts, Qualifying Activations, and add Dynamic Levels (Level 8+).</p>
-              </div>
-              <button
-                onClick={() => {
-                  setLevelFormData({
-                    level_number: levels.length + 1,
-                    name: `Level ${levels.length + 1}`,
-                    upgrade_amount: 100000,
-                    required_qualifying_count: 5,
-                    max_slots_per_member: 5,
-                    incentive_amount_per_slot: 40000,
-                    referral_qualification_required: 3,
-                    reason: 'Dynamic level creation'
-                  });
-                  setIsAddingLevel(true);
-                  setEditingLevel(null);
-                }}
-                className="px-4 py-2 rounded-xl bg-darkbrown-900 text-white font-black text-xs flex items-center gap-1.5 shadow-sm"
-              >
-                <Plus className="w-4 h-4 text-amber-400" />
-                <span>Add Dynamic Level</span>
-              </button>
-            </div>
+        {/* TAB 6: LEVEL RULES & CONFIG (UNIFIED 4-PLAN) */}
+        {activeTab === 'levels' && <MgAdminUnifiedLevelsAndSeniority mode="LEVELS" />}
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-cream-100 text-darkbrown-900 font-black border-b border-cream-200">
-                  <tr>
-                    <th className="p-3">Level #</th>
-                    <th className="p-3">Name</th>
-                    <th className="p-3">Upgrade Fee</th>
-                    <th className="p-3">Count/Slot</th>
-                    <th className="p-3">Max Slots</th>
-                    <th className="p-3">Incentive/Slot</th>
-                    <th className="p-3">Total Incentive</th>
-                    <th className="p-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-cream-100">
-                  {levels.map(lvl => (
-                    <tr key={lvl.level_number} className="hover:bg-cream-50">
-                      <td className="p-3 font-mono font-black text-amber-800">Level {lvl.level_number}</td>
-                      <td className="p-3 font-bold">{lvl.name}</td>
-                      <td className="p-3 font-mono">₹{lvl.upgrade_amount.toLocaleString()}</td>
-                      <td className="p-3 font-bold">{lvl.required_qualifying_count}</td>
-                      <td className="p-3 font-bold">{lvl.max_slots_per_member}</td>
-                      <td className="p-3 font-mono text-emerald-700 font-black">₹{lvl.incentive_amount_per_slot.toLocaleString()}</td>
-                      <td className="p-3 font-mono text-amber-700 font-black">₹{lvl.total_level_incentive.toLocaleString()}</td>
-                      <td className="p-3">
-                        <button
-                          onClick={() => {
-                            setEditingLevel(lvl);
-                            setIsAddingLevel(false);
-                            setLevelFormData({
-                              level_number: lvl.level_number,
-                              name: lvl.name,
-                              upgrade_amount: lvl.upgrade_amount,
-                              required_qualifying_count: lvl.required_qualifying_count,
-                              max_slots_per_member: lvl.max_slots_per_member,
-                              incentive_amount_per_slot: lvl.incentive_amount_per_slot,
-                              referral_qualification_required: lvl.referral_qualification_required,
-                              reason: ''
-                            });
-                          }}
-                          className="p-1.5 rounded-lg bg-cream-100 hover:bg-amber-100 text-darkbrown-900"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 7: RETAIL SOLVENCY ACCOUNTING */}
+        {/* TAB 7: PLAN-WISE REPORTS & RETAIL SOLVENCY ACCOUNTING */}
         {activeTab === 'solvency' && (
           <div className="space-y-6">
+            <MgAdminUnifiedPlanReports />
             <div className="bg-emerald-950 p-6 rounded-3xl text-white border border-emerald-500/30 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
                 <h3 className="text-lg font-black text-white flex items-center gap-2">
@@ -1299,7 +909,7 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
                   </h2>
                 </div>
                 <p className="text-xs md:text-sm text-purple-200 mt-1">
-                  Complete 7-Report Suite: Direct Referrals, Sponsor Genealogy, 4-Tier Commissions & Network Search
+                  Complete 7-Report Suite: Direct Referrals, Sponsor Genealogy, 5-Level Commissions (L1–L5) &amp; Network Search
                 </p>
               </div>
 
@@ -1498,8 +1108,8 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
               <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-base font-black text-darkbrown-900">4-Tier Referral Commission Ledger</h3>
-                    <p className="text-xs text-gray-500">L1: ₹20 • L2: ₹30 • L3: ₹50 • L4: ₹100</p>
+                    <h3 className="text-base font-black text-darkbrown-900">5-Level Referral Commission Ledger</h3>
+                    <p className="text-xs text-gray-500">L1: ₹20 • L2: ₹30 • L3: ₹50 • L4: ₹100 • L5: ₹0 (Disabled by Default)</p>
                   </div>
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-900">
                     {refIncomeLedger.length} Ledger Entries
@@ -1668,7 +1278,7 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
               <div className="bg-white rounded-3xl border border-cream-200 shadow-sm p-6 space-y-6">
                 <div>
                   <h3 className="text-base font-black text-darkbrown-900">Member Referral Genealogy Search</h3>
-                  <p className="text-xs text-gray-500">Search any Member ID or email to view their direct sponsor and full 4-tier referral team breakdown.</p>
+                  <p className="text-xs text-gray-500">Search any Member ID or email to view their direct sponsor and full 5-level referral team breakdown (L1–L5).</p>
                 </div>
 
                 <form onSubmit={handleSearchTree} className="flex gap-2 max-w-lg">
@@ -1698,11 +1308,11 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
                       <div><span className="text-[10px] font-bold text-gray-500 uppercase block">Total Earned</span><span className="font-mono font-black text-emerald-800">₹{refTreeResult.summary.totalReferralEarnings}</span></div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                      {[1, 2, 3, 4].map((tier) => (
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+                      {[1, 2, 3, 4, 5].map((tier) => (
                         <div key={tier} className="p-4 rounded-2xl bg-cream-50 border border-cream-200 text-xs">
                           <span className="text-[10px] font-black uppercase tracking-wider block text-purple-800">
-                            Tier {tier} Network
+                            Level {tier} Network
                           </span>
                           <span className="text-xl font-black mt-1 block">
                             {refTreeResult.summary.network[tier]?.length || 0} Members
@@ -2373,246 +1983,8 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
           </div>
         )}
 
-        {/* TAB 12: INCENTIVE MANAGEMENT – CONFIGURABLE COMMISSION SETTINGS (SECTION A & B) */}
-        {activeTab === 'incentives' && (
-          <div className="space-y-6">
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-black text-sm text-amber-900">
-                  Admin Commission Configuration (Zero Hardcoded Rates)
-                </h3>
-                <p className="text-amber-900/90 mt-0.5">
-                  All L1–L4 percentages, enable/disable switches, and calculation bases are read dynamically from the database. Changes apply only to future transactions and never alter historical records.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="text"
-                  value={commissionReason}
-                  onChange={(e) => setCommissionReason(e.target.value)}
-                  placeholder="Optional audit reason for change..."
-                  className="px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs w-56"
-                />
-                <button
-                  type="button"
-                  onClick={fetchCommissionData}
-                  className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Refresh</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {commissionConfigs.map((cfg) => {
-                const isPurchase = cfg.config_type === 'PRODUCT_PURCHASE_MG_COIN';
-                const totalPct =
-                  (cfg.l1_enabled ? Number(cfg.l1_percent) || 0 : 0) +
-                  (cfg.l2_enabled ? Number(cfg.l2_percent) || 0 : 0) +
-                  (cfg.l3_enabled ? Number(cfg.l3_percent) || 0 : 0) +
-                  (cfg.l4_enabled ? Number(cfg.l4_percent) || 0 : 0);
-
-                const updateLocal = (patch: Record<string, any>) => {
-                  setCommissionConfigs((prev) =>
-                    prev.map((item) => (item.config_type === cfg.config_type ? { ...item, ...patch } : item))
-                  );
-                };
-
-                return (
-                  <div
-                    key={cfg.config_type}
-                    className="bg-white rounded-3xl border border-cream-300 p-5 shadow-xs space-y-4"
-                  >
-                    <div className="flex items-start justify-between gap-2 border-b border-cream-200 pb-3">
-                      <div>
-                        <span
-                          className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
-                            isPurchase ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'
-                          }`}
-                        >
-                          {isPurchase ? 'Section A • Credits MG Coin Wallet' : 'Section B • Credits Shopping Cash Wallet'}
-                        </span>
-                        <h4 className="text-base font-black text-darkbrown-900 mt-1.5">
-                          {isPurchase
-                            ? 'Product Purchase Commission – MG Coin'
-                            : 'Level Upgrade Commission – Shopping Cash'}
-                        </h4>
-                      </div>
-                      <label className="flex items-center gap-1.5 text-[11px] font-bold bg-cream-50 px-2.5 py-1.5 rounded-xl border border-cream-200 cursor-pointer shrink-0">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(cfg.policy_approved)}
-                          onChange={(e) => updateLocal({ policy_approved: e.target.checked })}
-                          className="accent-emerald-600"
-                        />
-                        <span className={cfg.policy_approved ? 'text-emerald-700' : 'text-amber-800'}>
-                          {cfg.policy_approved ? 'Policy Active' : 'Pending Approval'}
-                        </span>
-                      </label>
-                    </div>
-
-                    {/* Transparent Calculation Base Documentation */}
-                    <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 text-xs space-y-1">
-                      <div className="font-black text-darkbrown-900 text-[11px] uppercase">
-                        Calculation Base Policy: <span className="font-mono text-amber-800">{cfg.calculation_base_policy}</span>
-                      </div>
-                      <p className="text-gray-600 text-[11px] leading-relaxed">
-                        {cfg.calculation_base_description}
-                      </p>
-                    </div>
-
-                    {/* Level 1 to Level 4 Configurable Inputs */}
-                    <div className="grid grid-cols-2 gap-3 text-xs">
-                      {[1, 2, 3, 4].map((lvl) => {
-                        const pctKey = `l${lvl}_percent`;
-                        const enKey = `l${lvl}_enabled`;
-                        return (
-                          <div
-                            key={lvl}
-                            className="p-3 rounded-2xl border border-cream-200 bg-white space-y-2"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-black text-darkbrown-900">Level {lvl} (L{lvl})</span>
-                              <label className="flex items-center gap-1 text-[10px] font-bold cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(cfg[enKey])}
-                                  onChange={(e) => updateLocal({ [enKey]: e.target.checked })}
-                                  className="accent-amber-600"
-                                />
-                                <span>{cfg[enKey] ? 'Enabled' : 'Disabled'}</span>
-                              </label>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={0}
-                                max={50}
-                                step="0.5"
-                                value={cfg[pctKey]}
-                                onChange={(e) => updateLocal({ [pctKey]: Number(e.target.value) })}
-                                className="w-full px-2.5 py-1.5 rounded-xl border border-cream-300 font-mono font-bold text-sm"
-                              />
-                              <span className="font-black text-gray-500">%</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-cream-200 text-xs">
-                      <div>
-                        <span className="text-gray-500">Combined Active Rate:</span>{' '}
-                        <strong className={`font-mono ${totalPct > 100 ? 'text-red-600' : 'text-darkbrown-900'}`}>
-                          {totalPct}%
-                        </strong>
-                        <span className="block text-[10px] text-gray-400">
-                          Last updated by {cfg.updated_by || 'System'} • {cfg.updated_at ? new Date(cfg.updated_at).toLocaleString() : ''}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isSavingCommission === cfg.config_type}
-                        onClick={() => handleSaveCommissionConfig(cfg)}
-                        className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-darkbrown-800 text-amber-400 font-black shadow-sm disabled:opacity-50"
-                      >
-                        {isSavingCommission === cfg.config_type ? 'Saving...' : 'Save Settings'}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Commission Distribution Ledger */}
-            <div className="bg-white rounded-3xl border border-cream-300 p-5 shadow-xs space-y-3">
-              <h4 className="text-sm font-black text-darkbrown-900">
-                Upline Commission Ledger (Product Purchase MG Coin &amp; Level Upgrade Shopping Cash)
-              </h4>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-cream-50 text-[11px] uppercase text-gray-500">
-                    <tr>
-                      <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Source ID</th>
-                      <th className="py-2.5 px-3">Buyer</th>
-                      <th className="py-2.5 px-3">Beneficiary</th>
-                      <th className="py-2.5 px-3">Level / %</th>
-                      <th className="py-2.5 px-3">Base</th>
-                      <th className="py-2.5 px-3">Credited</th>
-                      <th className="py-2.5 px-3">Wallet</th>
-                      <th className="py-2.5 px-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-cream-200">
-                    {commissionLedger.length === 0 ? (
-                      <tr>
-                        <td colSpan={9} className="py-6 text-center text-gray-500">
-                          No product purchase or level upgrade upline commissions recorded yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      commissionLedger.map((row) => (
-                        <tr key={row.commission_id} className="hover:bg-cream-50/70">
-                          <td className="py-2 px-3 font-bold text-[11px]">
-                            {row.commission_type === 'PRODUCT_PURCHASE_MG_COIN' ? 'Purchase' : 'Upgrade'}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-[11px]">{row.source_id}</td>
-                          <td className="py-2 px-3 font-mono">{row.buyer_member_id}</td>
-                          <td className="py-2 px-3 font-mono font-bold text-amber-900">{row.beneficiary_member_id}</td>
-                          <td className="py-2 px-3 font-mono">L{row.upline_level} ({row.commission_percent}%)</td>
-                          <td className="py-2 px-3 font-mono">₹{Number(row.calculation_base_amount || 0).toLocaleString()}</td>
-                          <td className="py-2 px-3 font-mono font-black text-emerald-700">
-                            {row.destination_wallet === 'MG_COIN'
-                              ? `${row.credited_amount} Coins`
-                              : `₹${Number(row.credited_amount || 0).toLocaleString()}`}
-                          </td>
-                          <td className="py-2 px-3 text-[11px] font-bold">{row.destination_wallet}</td>
-                          <td className="py-2 px-3">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                row.status === 'CREDITED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-red-100 text-red-700'
-                              }`}
-                            >
-                              {row.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Commission Config Audit Trail */}
-            <div className="bg-white rounded-3xl border border-cream-300 p-5 shadow-xs space-y-3">
-              <h4 className="text-sm font-black text-darkbrown-900">
-                Commission Configuration Audit Trail
-              </h4>
-              {commissionAuditLogs.length === 0 ? (
-                <p className="text-xs text-gray-500">No commission configuration modifications recorded yet.</p>
-              ) : (
-                <div className="space-y-2 text-xs">
-                  {commissionAuditLogs.map((a) => (
-                    <div key={a.audit_id} className="p-3 rounded-xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                      <div>
-                        <span className="font-black text-darkbrown-900">{a.config_type}</span>{' '}
-                        <span className="text-gray-600">— {a.reason}</span>
-                      </div>
-                      <div className="text-[11px] text-gray-500 font-mono">
-                        By {a.changed_by} • {new Date(a.created_at).toLocaleString()}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+        {/* TAB 12: INCENTIVE & 5-LEVEL COMMISSION MANAGEMENT (ORGANIZED BY PLAN + L1–L5) */}
+        {activeTab === 'incentives' && <MgAdminUnifiedIncentivesAndFiveLevel />}
       </div>
 
       {/* MODAL: MEMBERSHIP APPROVAL VERIFICATION & YES / NO CONFIRMATION */}

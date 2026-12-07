@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react';
 import { StorageService } from '../../services/storage';
+import { AdminPlanSelectorBar, useActiveAdminPlans } from './MgAdminFourPlanHub';
 
 function getAdminHeaders(): Record<string, string> {
   const token = StorageService.getAdminToken?.() || localStorage.getItem('magizh_admin_token') || '';
@@ -26,6 +27,9 @@ function getAdminHeaders(): Record<string, string> {
 // 1. ADMIN 5-LEVEL REFERRAL MANAGEMENT & LEDGER PANEL
 // =============================================================================
 export const MgAdminFiveLevelReferralPanel: React.FC = () => {
+  const { plans } = useActiveAdminPlans();
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
+  const [planReferralSummary, setPlanReferralSummary] = useState<any | null>(null);
   const [config, setConfig] = useState<any | null>(null);
   const [ledger, setLedger] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,13 +56,17 @@ export const MgAdminFiveLevelReferralPanel: React.FC = () => {
   const [complianceReviewed, setComplianceReviewed] = useState(false);
   const [complianceNotes, setComplianceNotes] = useState('');
 
-  const loadData = async () => {
+  const loadData = async (planFilter = selectedPlanId) => {
     setLoading(true);
     try {
-      const res = await fetch('/api/mg/admin/referrals/five-level-ledger?limit=100', {
-        headers: getAdminHeaders(),
-      });
-      const data = await res.json();
+      const [cfgRes, planRes] = await Promise.all([
+        fetch('/api/mg/admin/referrals/five-level-ledger?limit=100', { headers: getAdminHeaders() }),
+        fetch(`/api/mg/admin/unified-referrals?planId=${encodeURIComponent(planFilter)}&_t=${Date.now()}`, {
+          headers: getAdminHeaders(),
+        }),
+      ]);
+      const data = await cfgRes.json();
+      const planData = await planRes.json();
       if (data.success) {
         if (data.config) {
           const c = data.config;
@@ -82,7 +90,12 @@ export const MgAdminFiveLevelReferralPanel: React.FC = () => {
           setComplianceReviewed(Boolean(c.compliance_reviewed));
           setComplianceNotes(c.compliance_notes || '');
         }
-        setLedger(Array.isArray(data.ledger) ? data.ledger : []);
+        if (planData.success) {
+          setPlanReferralSummary(planData);
+          setLedger(Array.isArray(planData.fiveLevelLedger) ? planData.fiveLevelLedger : []);
+        } else {
+          setLedger(Array.isArray(data.ledger) ? data.ledger : []);
+        }
       }
     } catch (_) {
     } finally {
@@ -91,8 +104,8 @@ export const MgAdminFiveLevelReferralPanel: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    loadData(selectedPlanId);
+  }, [selectedPlanId]);
 
   const activeTotalPct =
     (l1En ? l1Rate : 0) +
@@ -307,15 +320,47 @@ export const MgAdminFiveLevelReferralPanel: React.FC = () => {
         </form>
       )}
 
-      {/* Traceable 5-Level Referral Ledger */}
-      <div className="pt-4 border-t border-cream-200 space-y-2">
+      {/* Traceable 5-Level Referral Ledger with 4-Plan Selector */}
+      <div className="pt-4 border-t border-cream-200 space-y-3">
+        <AdminPlanSelectorBar
+          plans={plans}
+          selectedPlanId={selectedPlanId}
+          onChange={setSelectedPlanId}
+          label="Referral & 5-Level Ledger Plan Filter"
+        />
+
+        {planReferralSummary && selectedPlanId !== 'ALL' && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="p-2.5 rounded-xl bg-purple-50 border border-purple-200">
+              <span className="text-[10px] font-bold text-purple-700 block">Plan Referred Enrollments</span>
+              <strong className="text-base text-purple-950">{planReferralSummary.planEnrollments?.length || 0}</strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+              <span className="text-[10px] font-bold text-emerald-700 block">Active Plan Referrals</span>
+              <strong className="text-base text-emerald-950">
+                {(planReferralSummary.planEnrollments || []).filter((e: any) => e.enrollment_status === 'ACTIVE').length}
+              </strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+              <span className="text-[10px] font-bold text-amber-700 block">5-Level Ledger Rows</span>
+              <strong className="text-base text-amber-950">{ledger.length}</strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-cream-50 border border-cream-200">
+              <span className="text-[10px] font-bold text-gray-500 block">Plan Total Commission</span>
+              <strong className="text-base font-mono text-darkbrown-900">
+                ₹{ledger.reduce((s, r) => s + Number(r.commission_amount || 0), 0).toLocaleString('en-IN')}
+              </strong>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between">
           <h4 className="text-xs sm:text-sm font-black text-darkbrown-900">
             5-Level Traceable Referral Ledger ({ledger.length} entries)
           </h4>
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => loadData(selectedPlanId)}
             className="text-[11px] font-bold text-purple-700 hover:underline flex items-center gap-1"
           >
             <RefreshCw className="w-3 h-3" />
@@ -326,6 +371,7 @@ export const MgAdminFiveLevelReferralPanel: React.FC = () => {
           <table className="w-full text-left text-[11px]">
             <thead className="bg-cream-100 text-darkbrown-900 font-black">
               <tr>
+                <th className="p-2">Plan</th>
                 <th className="p-2">Event</th>
                 <th className="p-2">Source Member</th>
                 <th className="p-2">Beneficiary</th>
@@ -337,13 +383,18 @@ export const MgAdminFiveLevelReferralPanel: React.FC = () => {
             <tbody className="divide-y divide-cream-100">
               {ledger.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-4 text-center text-gray-400">
-                    No 5-level ledger entries yet. Activations and purchases automatically trace here.
+                  <td colSpan={7} className="p-4 text-center text-gray-400">
+                    No 5-level ledger entries for the selected plan filter yet.
                   </td>
                 </tr>
               ) : (
                 ledger.slice(0, 30).map((row) => (
                   <tr key={row.ledger_id} className="hover:bg-cream-50">
+                    <td className="p-2">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-900">
+                        {row.plan_name || row.plan_id || 'All'}
+                      </span>
+                    </td>
                     <td className="p-2 font-mono">{row.source_event_type}</td>
                     <td className="p-2 font-mono font-bold">{row.source_member_id}</td>
                     <td className="p-2 font-mono font-bold text-purple-800">{row.beneficiary_member_id}</td>

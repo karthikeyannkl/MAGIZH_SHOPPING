@@ -1291,8 +1291,8 @@ mgApiRouter.get('/profile/:identifier', (req, res) => {
       },
       referralDetails: {
         referralCode: canonicalMemberId,
-        referralLink: canonicalMemberId ? `${origin}/join/${canonicalMemberId}` : '',
-        referralLinkPath: canonicalMemberId ? `/join/${canonicalMemberId}` : '',
+        referralLink: canonicalMemberId ? `${origin}/register?ref=${canonicalMemberId}` : '',
+        referralLinkPath: canonicalMemberId ? `/register?ref=${canonicalMemberId}` : '',
         sponsorId: mgMember?.sponsor_id || shopRow?.referred_by || null,
         sponsorName: mgMember?.sponsor_name || null,
         directReferralsCount: referralSummary?.directReferralsCount || 0,
@@ -1606,6 +1606,473 @@ mgApiRouter.post('/admin/email/logs/:logId/retry', requireUnifiedAdminAuth, asyn
   try {
     const result = await mgEmailService.retryDeliveryLog(req.params.logId);
     res.json({ success: true, result });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 15. V4.1 PLAN-WISE CUSTOMER REFERRAL & WALLET ENDPOINTS (STRICT ISOLATION)
+// ===========================================================================
+mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
+  try {
+    const db = getDb();
+    const cleanMemberId = String(req.params.memberId || '').trim().toUpperCase();
+    const planId = String(req.query.planId || 'ALL').trim();
+
+    const baseSummary = referralService.getReferralSummary(cleanMemberId);
+    if (!baseSummary) return res.status(404).json({ success: false, error: 'Member not found' });
+
+    const allPlans = mgMultiPlanService.listPlans({ includeInactive: false });
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    if (!planId || planId === 'ALL') {
+      const allAttribs = rowsToArr(db.exec(`
+        SELECT a.*, p.plan_name, p.plan_code, m.name AS source_member_name
+        FROM mg_plan_referral_attributions a
+        LEFT JOIN mg_membership_plans p ON p.plan_id = a.plan_id
+        LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(a.new_member_id)
+        WHERE UPPER(a.beneficiary_member_id) = ?
+        ORDER BY a.attribution_id DESC
+        LIMIT 100
+      `, [cleanMemberId]));
+
+      return res.json({
+        success: true,
+        scope: 'ALL',
+        plans: allPlans,
+        referral: baseSummary,
+        planAttributions: allAttribs
+      });
+    }
+
+    // Strict Plan-Scoped Referral Data (NEVER leaks another plan's referral records!)
+    const plan = mgMultiPlanService.getPlan(planId);
+    if (!plan) return res.status(404).json({ success: false, error: 'Selected plan not found' });
+
+    const planEnrolledReferrals = rowsToArr(db.exec(`
+      SELECT e.enrollment_id, e.member_id, m.name, m.email, m.phone,
+             e.enrollment_status, e.payment_status, e.activation_date, e.created_at,
+             p.plan_name, p.plan_code
+      FROM mg_member_plan_enrollments e
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
+      LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
+      WHERE e.plan_id = ? AND UPPER(e.sponsor_id) = ?
+      ORDER BY e.created_at DESC
+    `, [plan.plan_id, cleanMemberId]));
+
+    const planAttributions = rowsToArr(db.exec(`
+      SELECT a.*, p.plan_name, p.plan_code, m.name AS source_member_name
+      FROM mg_plan_referral_attributions a
+      LEFT JOIN mg_membership_plans p ON p.plan_id = a.plan_id
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(a.new_member_id)
+      WHERE a.plan_id = ? AND UPPER(a.beneficiary_member_id) = ?
+      ORDER BY a.attribution_id DESC
+    `, [plan.plan_id, cleanMemberId]));
+
+    const planFiveLevelLedger = rowsToArr(db.exec(`
+      SELECT l.*, m.name AS source_member_name
+      FROM mg_five_level_referral_ledger l
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(l.source_member_id)
+      WHERE l.plan_id = ? AND UPPER(l.beneficiary_member_id) = ?
+      ORDER BY l.ledger_id DESC
+    `, [plan.plan_id, cleanMemberId]));
+
+    const planFiveLevelConfig = mgMultiPlanService.getPlanFiveLevelConfig(plan.plan_id);
+    const activePlanDirectCount = planEnrolledReferrals.filter((r) => r.enrollment_status === 'ACTIVE' || r.enrollment_status === 'GRACE_PERIOD').length;
+    const planCommissionEarned = planAttributions
+      .filter((a) => a.commission_status === 'CREDITED' || a.commission_status === 'PAID')
+      .reduce((s, a) => s + Number(a.commission_amount || 0), 0);
+
+    res.json({
+      success: true,
+      scope: 'PLAN',
+      plan: { plan_id: plan.plan_id, plan_code: plan.plan_code, plan_name: plan.plan_name, joining_amount: plan.joining_amount },
+      plans: allPlans,
+      planReferralSummary: {
+        planId: plan.plan_id,
+        planName: plan.plan_name,
+        totalPlanReferrals: planEnrolledReferrals.length,
+        activePlanReferrals: activePlanDirectCount,
+        planCommissionEarned: Math.round(planCommissionEarned * 100) / 100,
+        referralPayoutEnabled: Boolean(planFiveLevelConfig?.payout_enabled),
+        fiveLevelConfig: planFiveLevelConfig,
+        referredMembers: planEnrolledReferrals,
+        attributions: planAttributions,
+        fiveLevelLedger: planFiveLevelLedger,
+        eligibility: {
+          required: 3,
+          completed: activePlanDirectCount,
+          status: activePlanDirectCount >= 3 ? 'QUALIFIED' : 'IN_PROGRESS'
+        }
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/wallets-plan-aware/:memberId', (req, res) => {
+  try {
+    const db = getDb();
+    const cleanMemberId = String(req.params.memberId || '').trim().toUpperCase();
+    const planId = String(req.query.planId || 'ALL').trim();
+
+    const wallets = mgWalletService.getWallets(cleanMemberId);
+    const transactions = mgWalletService.getTransactions(cleanMemberId, 100, planId === 'ALL' ? null : planId);
+    const dash = mgMultiPlanService.getMemberMultiPlanDashboard(cleanMemberId);
+
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    // Withdrawal history scoped by plan when selected
+    let planUpgradeWithdrawals = [];
+    if (planId && planId !== 'ALL') {
+      planUpgradeWithdrawals = rowsToArr(db.exec(`
+        SELECT r.*, p.plan_name FROM mg_plan_upgrade_requests r
+        LEFT JOIN mg_membership_plans p ON p.plan_id = r.plan_id
+        WHERE UPPER(r.member_id) = ? AND r.plan_id = ?
+        ORDER BY r.request_id DESC
+      `, [cleanMemberId, planId]));
+    } else {
+      planUpgradeWithdrawals = rowsToArr(db.exec(`
+        SELECT r.*, p.plan_name FROM mg_plan_upgrade_requests r
+        LEFT JOIN mg_membership_plans p ON p.plan_id = r.plan_id
+        WHERE UPPER(r.member_id) = ?
+        ORDER BY r.request_id DESC
+      `, [cleanMemberId]));
+    }
+
+    let legacyWithdrawals = [];
+    if (planId === 'ALL' || planId === 'PLAN_STARTER_1100') {
+      legacyWithdrawals = rowsToArr(db.exec(`
+        SELECT w.*, COALESCE(p.plan_name, 'Starter') AS plan_name
+        FROM mg_incentive_withdrawal_requests w
+        LEFT JOIN mg_membership_plans p ON p.plan_id = w.plan_id
+        WHERE UPPER(w.member_id) = ?
+        ORDER BY w.request_id DESC
+      `, [cleanMemberId]));
+    }
+
+    res.json({
+      success: true,
+      planId,
+      wallets,
+      transactions,
+      planWiseIncome: dash?.planWiseIncome || [],
+      consolidatedSummary: dash?.consolidatedSummary || null,
+      withdrawalHistory: [...planUpgradeWithdrawals, ...legacyWithdrawals],
+      plans: (dash?.plans || []).map((c) => ({
+        plan_id: c.plan.plan_id,
+        plan_code: c.plan.plan_code,
+        plan_name: c.plan.plan_name,
+        joining_amount: c.plan.joining_amount,
+        displayStatus: c.displayStatus
+      }))
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 16. V4.1 UNIFIED 4-PLAN ADMIN ENDPOINTS (ZERO STARTER-ONLY HARDCODING!)
+// ===========================================================================
+mgApiRouter.get('/admin/unified-approvals', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    const planId = String(req.query.planId || 'ALL').trim();
+    const status = String(req.query.status || 'ALL').trim().toUpperCase();
+
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    let sql = `
+      SELECT e.*, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
+             p.plan_name, p.plan_code, p.duration_type, p.duration_days
+      FROM mg_member_plan_enrollments e
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
+      LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
+      WHERE 1=1
+    `;
+    const params = [];
+    if (planId && planId !== 'ALL') {
+      sql += ' AND e.plan_id = ?';
+      params.push(planId);
+    }
+    if (status === 'PENDING') {
+      sql += " AND (e.approval_status = 'PENDING' OR e.enrollment_status IN ('PENDING_PAYMENT', 'PAYMENT_SUBMITTED'))";
+    } else if (status === 'APPROVED') {
+      sql += " AND e.approval_status = 'APPROVED'";
+    } else if (status === 'REJECTED') {
+      sql += " AND e.approval_status = 'REJECTED'";
+    }
+    sql += ' ORDER BY e.created_at DESC LIMIT 250';
+
+    const enrollments = rowsToArr(db.exec(sql, params));
+    res.json({ success: true, planId, status, enrollments });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/unified-members', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    const planId = String(req.query.planId || 'ALL').trim();
+    const search = String(req.query.search || '').trim().toLowerCase();
+
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    if (planId && planId !== 'ALL') {
+      let sql = `
+        SELECT m.id, m.member_id, m.name, m.email, m.phone, m.sponsor_id,
+               e.enrollment_id, e.plan_id, p.plan_name, p.plan_code,
+               e.enrollment_status AS plan_status, e.current_level, e.activation_date, e.expiry_date,
+               COALESCE(w.shopping_cash_balance, 0) AS shopping_cash_balance,
+               COALESCE(w.mg_coin_balance, 0) AS mg_coin_balance,
+               COALESCE(w.withdrawal_cash_balance, 0) AS withdrawal_cash_balance,
+               m.created_at
+        FROM mg_member_plan_enrollments e
+        JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
+        LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
+        LEFT JOIN mg_unified_wallets w ON UPPER(w.member_id) = UPPER(m.member_id)
+        WHERE e.plan_id = ?
+      `;
+      const params = [planId];
+      if (search) {
+        sql += ' AND (LOWER(m.member_id) LIKE ? OR LOWER(m.name) LIKE ? OR LOWER(m.email) LIKE ? OR m.phone LIKE ?)';
+        const q = `%${search}%`;
+        params.push(q, q, q, q);
+      }
+      sql += ' ORDER BY e.created_at DESC LIMIT 300';
+      return res.json({ success: true, planId, members: rowsToArr(db.exec(sql, params)) });
+    }
+
+    let sql = `
+      SELECT m.id, m.member_id, m.name, m.email, m.phone, m.sponsor_id,
+             m.membership_status AS plan_status, m.mg_level AS current_level, m.created_at,
+             COALESCE(w.shopping_cash_balance, 0) AS shopping_cash_balance,
+             COALESCE(w.mg_coin_balance, 0) AS mg_coin_balance,
+             COALESCE(w.withdrawal_cash_balance, 0) AS withdrawal_cash_balance,
+             COALESCE((
+               SELECT GROUP_CONCAT(p.plan_name || ' (' || e.enrollment_status || ')', ', ')
+               FROM mg_member_plan_enrollments e
+               LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
+               WHERE UPPER(e.member_id) = UPPER(m.member_id)
+             ), 'None') AS enrolled_plans_summary
+      FROM mg_members m
+      LEFT JOIN mg_unified_wallets w ON UPPER(w.member_id) = UPPER(m.member_id)
+      WHERE 1=1
+    `;
+    const params = [];
+    if (search) {
+      sql += ' AND (LOWER(m.member_id) LIKE ? OR LOWER(m.name) LIKE ? OR LOWER(m.email) LIKE ? OR m.phone LIKE ?)';
+      const q = `%${search}%`;
+      params.push(q, q, q, q);
+    }
+    sql += ' ORDER BY m.id DESC LIMIT 300';
+    res.json({ success: true, planId: 'ALL', members: rowsToArr(db.exec(sql, params)) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/unified-seniority', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const planId = String(req.query.planId || 'PLAN_STARTER_1100').trim();
+    const levelNumber = Math.max(1, Number(req.query.level) || 1);
+    const plan = mgMultiPlanService.getPlan(planId);
+    if (!plan) return res.status(404).json({ success: false, error: 'Plan not found' });
+    const data = mgMultiPlanService.getAdminPlanQueue(plan.plan_id, levelNumber);
+    const levels = mgMultiPlanService.getPlanLevels(plan.plan_id);
+    res.json({ success: true, plan: { plan_id: plan.plan_id, plan_name: plan.plan_name, plan_code: plan.plan_code }, levels, ...data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/unified-withdrawals', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    const planId = String(req.query.planId || 'ALL').trim();
+
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    let mpSql = `
+      SELECT r.*, m.name AS member_name, p.plan_name, p.plan_code, 'PLAN_UPGRADE' AS request_source
+      FROM mg_plan_upgrade_requests r
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(r.member_id)
+      LEFT JOIN mg_membership_plans p ON p.plan_id = r.plan_id
+      WHERE 1=1
+    `;
+    const mpParams = [];
+    if (planId && planId !== 'ALL') {
+      mpSql += ' AND r.plan_id = ?';
+      mpParams.push(planId);
+    }
+    mpSql += ' ORDER BY r.request_id DESC LIMIT 150';
+    const mpReqs = rowsToArr(db.exec(mpSql, mpParams));
+
+    let legacyReqs = [];
+    if (planId === 'ALL' || planId === 'PLAN_STARTER_1100') {
+      legacyReqs = rowsToArr(db.exec(`
+        SELECT w.*, m.name AS member_name, COALESCE(p.plan_name, 'Starter') AS plan_name,
+               COALESCE(p.plan_code, 'STARTER') AS plan_code, 'LEGACY_STARTER_OR_REFERRAL' AS request_source
+        FROM mg_incentive_withdrawal_requests w
+        LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(w.member_id)
+        LEFT JOIN mg_membership_plans p ON p.plan_id = w.plan_id
+        ORDER BY w.request_id DESC LIMIT 150
+      `));
+    }
+
+    res.json({ success: true, planId, planRequests: mpReqs, legacyRequests: legacyReqs });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/unified-referrals', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    const planId = String(req.query.planId || 'ALL').trim();
+
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    const filterClause = planId && planId !== 'ALL' ? 'WHERE l.plan_id = ?' : '';
+    const params = planId && planId !== 'ALL' ? [planId] : [];
+
+    const fiveLevelLedger = rowsToArr(db.exec(`
+      SELECT l.*, src.name AS source_member_name, ben.name AS beneficiary_name, p.plan_name, p.plan_code
+      FROM mg_five_level_referral_ledger l
+      LEFT JOIN mg_members src ON UPPER(src.member_id) = UPPER(l.source_member_id)
+      LEFT JOIN mg_members ben ON UPPER(ben.member_id) = UPPER(l.beneficiary_member_id)
+      LEFT JOIN mg_membership_plans p ON p.plan_id = l.plan_id
+      ${filterClause}
+      ORDER BY l.ledger_id DESC
+      LIMIT 200
+    `, params));
+
+    const attrFilter = planId && planId !== 'ALL' ? 'WHERE a.plan_id = ?' : '';
+    const attributions = rowsToArr(db.exec(`
+      SELECT a.*, src.name AS source_member_name, ben.name AS beneficiary_name, p.plan_name, p.plan_code
+      FROM mg_plan_referral_attributions a
+      LEFT JOIN mg_members src ON UPPER(src.member_id) = UPPER(a.new_member_id)
+      LEFT JOIN mg_members ben ON UPPER(ben.member_id) = UPPER(a.beneficiary_member_id)
+      LEFT JOIN mg_membership_plans p ON p.plan_id = a.plan_id
+      ${attrFilter}
+      ORDER BY a.attribution_id DESC
+      LIMIT 200
+    `, params));
+
+    res.json({
+      success: true,
+      planId,
+      fiveLevelConfig: planId && planId !== 'ALL'
+        ? mgMultiPlanService.getPlanFiveLevelConfig(planId)
+        : referralService.getFiveLevelConfig(),
+      fiveLevelLedger,
+      attributions
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/plans/:planId/incentive-config', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    const planId = String(req.params.planId || '').trim();
+    const config = mgMultiPlanService.getPlanFiveLevelConfig(planId);
+    if (!config) return res.status(404).json({ success: false, error: 'Plan not found' });
+
+    const rowsToArr = (r) => {
+      if (!r || !r[0]) return [];
+      const cols = r[0].columns;
+      return r[0].values.map((row) => {
+        const obj = {};
+        cols.forEach((c, i) => { obj[c] = row[i]; });
+        return obj;
+      });
+    };
+
+    const transactions = rowsToArr(db.exec(`
+      SELECT l.*, src.name AS source_member_name, ben.name AS beneficiary_name
+      FROM mg_five_level_referral_ledger l
+      LEFT JOIN mg_members src ON UPPER(src.member_id) = UPPER(l.source_member_id)
+      LEFT JOIN mg_members ben ON UPPER(ben.member_id) = UPPER(l.beneficiary_member_id)
+      WHERE l.plan_id = ?
+      ORDER BY l.ledger_id DESC LIMIT 100
+    `, [config.plan_id]));
+
+    const auditLogs = rowsToArr(db.exec(`
+      SELECT * FROM mg_admin_configuration_audit
+      WHERE entity_type = 'PLAN_INCENTIVE_CONFIG' AND entity_id = ?
+      ORDER BY audit_id DESC LIMIT 50
+    `, [config.plan_id]));
+
+    res.json({ success: true, config, transactions, auditLogs });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.put('/admin/plans/:planId/incentive-config', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const config = mgMultiPlanService.updatePlanFiveLevelConfig(
+      req.params.planId,
+      req.body || {},
+      adminId,
+      req.body?.reason || 'Admin Plan-Wise 5-Level Incentive Config Update'
+    );
+    res.json({ success: true, config, message: `Updated 5-level incentive configuration for ${config.plan_name} only.` });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
