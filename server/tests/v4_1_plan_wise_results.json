@@ -1,0 +1,257 @@
+{
+  "executedAt": "2026-12-07T15:18:43.355Z",
+  "baseUrl": "http://127.0.0.1:3003",
+  "passed": 15,
+  "total": 15,
+  "allPassed": true,
+  "results": [
+    {
+      "id": "V4.1-01",
+      "name": "Zero numeric seniority positions in all customer-facing React files",
+      "passed": true,
+      "details": {
+        "scannedFiles": 5,
+        "seniorityLeaks": []
+      }
+    },
+    {
+      "id": "V4.1-02",
+      "name": "No duplicate referral link in My Profile & no Starter hardcoding in Referrals/Level Tracking",
+      "passed": true,
+      "details": {
+        "hasDupRefCard": false,
+        "hasHardcodedActivationInPortal": false,
+        "hasHardcodedStarterInLevelTrack": false
+      }
+    },
+    {
+      "id": "V4.1-03",
+      "name": "Zero active B5 references across src/ and server/",
+      "passed": true,
+      "details": {
+        "b5Hits": []
+      }
+    },
+    {
+      "id": "V4.1-04",
+      "name": "Unified Admin authentication succeeds",
+      "passed": true,
+      "details": {
+        "status": 200
+      }
+    },
+    {
+      "id": "V4.1-05",
+      "name": "Referral link lock validation rejects invalid IDs and tampered locked referrals",
+      "passed": true,
+      "details": {
+        "validStatus": 200,
+        "hasLockToken": true,
+        "invalidStatus": 404,
+        "tamperStatus": 400,
+        "tamperError": "Referral Member ID is locked to MG00000 and cannot be modified."
+      }
+    },
+    {
+      "id": "V4.1-06",
+      "name": "Locked referral registration succeeds with MGxxxxx ID & canonical /register?ref= URL",
+      "passed": true,
+      "details": {
+        "parentId": "MG87727",
+        "sponsorId": "MG00000",
+        "canonicalRefUrl": "http://127.0.0.1:3003/register?ref=MG87727"
+      }
+    },
+    {
+      "id": "V4.1-07",
+      "name": "All 4 active membership plans exist (Starter, Growth, Premium, Elite)",
+      "passed": true,
+      "details": {
+        "activePlanCount": 4,
+        "planIds": [
+          "PLAN_STARTER_1100",
+          "PLAN_GROWTH_2000",
+          "PLAN_PREMIUM_3000",
+          "PLAN_ELITE_5000"
+        ]
+      }
+    },
+    {
+      "id": "V4.1-08",
+      "name": "Admin Approvals plan selector isolates Growth submission (zero Starter leakage)",
+      "passed": true,
+      "details": {
+        "growthEnrId": "ENR-GROWTH-MXDF0VJS-AUU",
+        "inGrowthApps": true,
+        "leakedToStarterApps": false
+      }
+    },
+    {
+      "id": "V4.1-09",
+      "name": "Growth approval succeeds & duplicate approval prevents duplicate credits",
+      "passed": true,
+      "details": {
+        "approve1Ok": true,
+        "duplicatePrevented": true,
+        "walletsAfter1": {
+          "memberId": "MG87727",
+          "shoppingCashBalance": 500,
+          "mgCoinBalance": 500,
+          "withdrawalCashBalance": 0,
+          "lifetimeEarnings": 0,
+          "updatedAt": "2026-12-07T15:18:42.705Z"
+        },
+        "walletsAfter2": {
+          "memberId": "MG87727",
+          "shoppingCashBalance": 500,
+          "mgCoinBalance": 500,
+          "withdrawalCashBalance": 0,
+          "lifetimeEarnings": 0,
+          "updatedAt": "2026-12-07T15:18:42.705Z"
+        }
+      }
+    },
+    {
+      "id": "V4.1-10",
+      "name": "Activating Growth activates ONLY Growth & customer dashboard API exposes ZERO seniority numbers",
+      "passed": true,
+      "details": {
+        "dashChecks": {
+          "PLAN_STARTER_1100": {
+            "enrolled": false,
+            "status": "NOT_ENROLLED",
+            "seniorityDisplayStatus": null,
+            "hasNumericSeniorityInLevelTracking": false,
+            "hasNumericSeniorityInStatus": false
+          },
+          "PLAN_GROWTH_2000": {
+            "enrolled": true,
+            "status": "ACTIVE",
+            "seniorityDisplayStatus": null,
+            "hasNumericSeniorityInLevelTracking": false,
+            "hasNumericSeniorityInStatus": false
+          },
+          "PLAN_PREMIUM_3000": {
+            "enrolled": false,
+            "status": "NOT_ENROLLED",
+            "seniorityDisplayStatus": null,
+            "hasNumericSeniorityInLevelTracking": false,
+            "hasNumericSeniorityInStatus": false
+          },
+          "PLAN_ELITE_5000": {
+            "enrolled": false,
+            "status": "NOT_ENROLLED",
+            "seniorityDisplayStatus": null,
+            "hasNumericSeniorityInLevelTracking": false,
+            "hasNumericSeniorityInStatus": false
+          }
+        },
+        "customerSeniorityNumberLeaked": false
+      }
+    },
+    {
+      "id": "V4.1-11",
+      "name": "Same member activates Premium ₹3,000 independently without affecting Starter or Elite",
+      "passed": true,
+      "details": {
+        "premEnrId": "ENR-PREMIUM-MXDF0VOY-9O1",
+        "premStatus": "ACTIVE",
+        "starterEnrolled": false
+      }
+    },
+    {
+      "id": "V4.1-12",
+      "name": "Plan-wise Customer Referrals & Wallet filter isolate Growth data from Starter",
+      "passed": true,
+      "details": {
+        "childId": "MG62320",
+        "growthRefCount": 1,
+        "starterRefCount": 0,
+        "growthTxCount": 3,
+        "starterTxCount": 0
+      }
+    },
+    {
+      "id": "V4.1-13",
+      "name": "Admin 4-Plan Members, Seniority (real Admin #), Referrals & Withdrawals strictly isolate by plan",
+      "passed": true,
+      "details": {
+        "parentInGrowthMembers": true,
+        "parentInStarterMembers": false,
+        "allGrowthMembersHaveGrowthPlan": true,
+        "adminGrowthSeniorityNumber": 21,
+        "parentInStarterSeniority": false,
+        "growthRefEnrollments": 0
+      }
+    },
+    {
+      "id": "V4.1-14",
+      "name": "All 4 plans support 5-Level config, L5 defaults strictly to 0%/Disabled, & editing Growth leaves Starter untouched",
+      "passed": true,
+      "details": {
+        "allL5Safe": true,
+        "planIncentiveChecks": {
+          "PLAN_STARTER_1100": {
+            "l1": 20,
+            "l2": 30,
+            "l3": 50,
+            "l4": 100,
+            "l5_amount": 0,
+            "l5_percent": 0,
+            "l5_enabled": false
+          },
+          "PLAN_GROWTH_2000": {
+            "l1": 20,
+            "l2": 30,
+            "l3": 50,
+            "l4": 100,
+            "l5_amount": 0,
+            "l5_percent": 0,
+            "l5_enabled": false
+          },
+          "PLAN_PREMIUM_3000": {
+            "l1": 20,
+            "l2": 30,
+            "l3": 50,
+            "l4": 100,
+            "l5_amount": 0,
+            "l5_percent": 0,
+            "l5_enabled": false
+          },
+          "PLAN_ELITE_5000": {
+            "l1": 20,
+            "l2": 30,
+            "l3": 50,
+            "l4": 100,
+            "l5_amount": 0,
+            "l5_percent": 0,
+            "l5_enabled": false
+          }
+        },
+        "editedGrowthL1": 25,
+        "starterL1Unchanged": true
+      }
+    },
+    {
+      "id": "V4.1-15",
+      "name": "Migration 006 & Rollback 006 execute cleanly with zero data loss on pre-V4.1 backup",
+      "passed": true,
+      "details": {
+        "before": {
+          "users": 206,
+          "mg_members": 138,
+          "wallets": 138,
+          "enrollments": 171
+        },
+        "after": {
+          "users": 206,
+          "mg_members": 138,
+          "wallets": 138,
+          "enrollments": 171
+        },
+        "hasTableAfterMig": true,
+        "hasTableAfterRb": true
+      }
+    }
+  ]
+}
