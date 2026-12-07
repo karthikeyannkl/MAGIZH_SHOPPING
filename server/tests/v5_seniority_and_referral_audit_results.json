@@ -1,0 +1,1357 @@
+{
+  "executedAt": "2026-12-07T16:47:24.973Z",
+  "allPassed": true,
+  "summaryChecks": [
+    {
+      "id": "V5-MATRIX-28",
+      "name": "All 4 Plans x Levels 1–7 (28/28) credit exact eligible senior ONCE with matching ledger & counter",
+      "passed": true,
+      "details": {
+        "passedMatrix": 28,
+        "total": 28,
+        "failedCells": []
+      }
+    },
+    {
+      "id": "V5-ROTATION-UPG",
+      "name": "5-Slot completion marks Senior #1 COMPLETED, promotes Senior #2 to Head, Option A reconciles ₹9,000 wallet debit & upgrades to L2 idempotently",
+      "passed": true,
+      "details": {
+        "headAfter5": {
+          "active_slots_earned": 5,
+          "queue_status": "COMPLETED",
+          "is_active_head": 0
+        },
+        "expectedNextHead": "MG10049",
+        "actualNewHead": "MG10049",
+        "sub": {
+          "success": true,
+          "requestCode": "PL-REQ-GROWTH-MXDI6Y0A",
+          "planId": "PLAN_GROWTH_2000",
+          "enrollmentId": "ENR-GROWTH-MXDI6TIP-JDW",
+          "chosenOption": "OPTION_A_UPGRADE",
+          "totalApproved": 9000,
+          "upgradeAmount": 6300,
+          "requestedCashWithdrawal": 2700
+        },
+        "balBeforePay": 115200,
+        "balAfterPay": 106200,
+        "balAfterReplay": 106200,
+        "duplicatePrevented": true
+      }
+    },
+    {
+      "id": "V5-5LVL-4PLANS",
+      "name": "5-Level percentage referral calculation works across ALL 4 Plans (Starter=₹20, Growth 1%=₹20, Premium 2%=₹60, Elite 1%=₹50 Compliance Hold, L5=0%/OFF)",
+      "passed": true,
+      "details": {
+        "starterOk": true,
+        "growthOk": true,
+        "premiumOk": true,
+        "eliteOk": true,
+        "refAuditResults": {
+          "PLAN_STARTER_1100": {
+            "u1WalletDelta": 20,
+            "u5WalletDelta": 0,
+            "levels": [
+              {
+                "referral_level": 1,
+                "beneficiary_member_id": "MG10209",
+                "base_amount": 1000,
+                "commission_rate_percent": 2,
+                "commission_amount": 20,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 2,
+                "beneficiary_member_id": "MG10208",
+                "base_amount": 1000,
+                "commission_rate_percent": 3,
+                "commission_amount": 30,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 3,
+                "beneficiary_member_id": "MG10207",
+                "base_amount": 1000,
+                "commission_rate_percent": 5,
+                "commission_amount": 50,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 4,
+                "beneficiary_member_id": "MG10206",
+                "base_amount": 1000,
+                "commission_rate_percent": 10,
+                "commission_amount": 100,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 5,
+                "beneficiary_member_id": "MG10205",
+                "base_amount": 1000,
+                "commission_rate_percent": 0,
+                "commission_amount": 0,
+                "commission_status": "SKIPPED_ZERO_RATE"
+              }
+            ],
+            "distributed": [
+              {
+                "tier": 1,
+                "beneficiary": "MG10209",
+                "name": "REF5_U1 MG10209",
+                "percent": 2,
+                "baseAmount": 1000,
+                "calculatedAmount": 20,
+                "amount": 20,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 2,
+                "beneficiary": "MG10208",
+                "name": "REF5_U2 MG10208",
+                "percent": 3,
+                "baseAmount": 1000,
+                "calculatedAmount": 30,
+                "amount": 30,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 3,
+                "beneficiary": "MG10207",
+                "name": "REF5_U3 MG10207",
+                "percent": 5,
+                "baseAmount": 1000,
+                "calculatedAmount": 50,
+                "amount": 50,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 4,
+                "beneficiary": "MG10206",
+                "name": "REF5_U4 MG10206",
+                "percent": 10,
+                "baseAmount": 1000,
+                "calculatedAmount": 100,
+                "amount": 100,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 5,
+                "beneficiary": "MG10205",
+                "name": "REF5_U5 MG10205",
+                "percent": 0,
+                "baseAmount": 1000,
+                "calculatedAmount": 0,
+                "amount": 0,
+                "status": "SKIPPED_ZERO_RATE"
+              }
+            ]
+          },
+          "PLAN_GROWTH_2000": {
+            "u1WalletDelta": 20,
+            "u5WalletDelta": 0,
+            "levels": [
+              {
+                "referral_level": 1,
+                "beneficiary_member_id": "MG10209",
+                "base_amount": 2000,
+                "commission_rate_percent": 1,
+                "commission_amount": 20,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 2,
+                "beneficiary_member_id": "MG10208",
+                "base_amount": 2000,
+                "commission_rate_percent": 2,
+                "commission_amount": 40,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 3,
+                "beneficiary_member_id": "MG10207",
+                "base_amount": 2000,
+                "commission_rate_percent": 3,
+                "commission_amount": 60,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 4,
+                "beneficiary_member_id": "MG10206",
+                "base_amount": 2000,
+                "commission_rate_percent": 4,
+                "commission_amount": 80,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 5,
+                "beneficiary_member_id": "MG10205",
+                "base_amount": 2000,
+                "commission_rate_percent": 0,
+                "commission_amount": 0,
+                "commission_status": "SKIPPED_ZERO_RATE"
+              }
+            ],
+            "distributed": [
+              {
+                "tier": 1,
+                "beneficiary": "MG10209",
+                "name": "REF5_U1 MG10209",
+                "percent": 1,
+                "baseAmount": 2000,
+                "calculatedAmount": 20,
+                "amount": 20,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 2,
+                "beneficiary": "MG10208",
+                "name": "REF5_U2 MG10208",
+                "percent": 2,
+                "baseAmount": 2000,
+                "calculatedAmount": 40,
+                "amount": 40,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 3,
+                "beneficiary": "MG10207",
+                "name": "REF5_U3 MG10207",
+                "percent": 3,
+                "baseAmount": 2000,
+                "calculatedAmount": 60,
+                "amount": 60,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 4,
+                "beneficiary": "MG10206",
+                "name": "REF5_U4 MG10206",
+                "percent": 4,
+                "baseAmount": 2000,
+                "calculatedAmount": 80,
+                "amount": 80,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 5,
+                "beneficiary": "MG10205",
+                "name": "REF5_U5 MG10205",
+                "percent": 0,
+                "baseAmount": 2000,
+                "calculatedAmount": 0,
+                "amount": 0,
+                "status": "SKIPPED_ZERO_RATE"
+              }
+            ]
+          },
+          "PLAN_PREMIUM_3000": {
+            "u1WalletDelta": 60,
+            "u5WalletDelta": 0,
+            "levels": [
+              {
+                "referral_level": 1,
+                "beneficiary_member_id": "MG10209",
+                "base_amount": 3000,
+                "commission_rate_percent": 2,
+                "commission_amount": 60,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 2,
+                "beneficiary_member_id": "MG10208",
+                "base_amount": 3000,
+                "commission_rate_percent": 3,
+                "commission_amount": 90,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 3,
+                "beneficiary_member_id": "MG10207",
+                "base_amount": 3000,
+                "commission_rate_percent": 5,
+                "commission_amount": 150,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 4,
+                "beneficiary_member_id": "MG10206",
+                "base_amount": 3000,
+                "commission_rate_percent": 10,
+                "commission_amount": 300,
+                "commission_status": "CREDITED"
+              },
+              {
+                "referral_level": 5,
+                "beneficiary_member_id": "MG10205",
+                "base_amount": 3000,
+                "commission_rate_percent": 0,
+                "commission_amount": 0,
+                "commission_status": "SKIPPED_ZERO_RATE"
+              }
+            ],
+            "distributed": [
+              {
+                "tier": 1,
+                "beneficiary": "MG10209",
+                "name": "REF5_U1 MG10209",
+                "percent": 2,
+                "baseAmount": 3000,
+                "calculatedAmount": 60,
+                "amount": 60,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 2,
+                "beneficiary": "MG10208",
+                "name": "REF5_U2 MG10208",
+                "percent": 3,
+                "baseAmount": 3000,
+                "calculatedAmount": 90,
+                "amount": 90,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 3,
+                "beneficiary": "MG10207",
+                "name": "REF5_U3 MG10207",
+                "percent": 5,
+                "baseAmount": 3000,
+                "calculatedAmount": 150,
+                "amount": 150,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 4,
+                "beneficiary": "MG10206",
+                "name": "REF5_U4 MG10206",
+                "percent": 10,
+                "baseAmount": 3000,
+                "calculatedAmount": 300,
+                "amount": 300,
+                "status": "CREDITED"
+              },
+              {
+                "tier": 5,
+                "beneficiary": "MG10205",
+                "name": "REF5_U5 MG10205",
+                "percent": 0,
+                "baseAmount": 3000,
+                "calculatedAmount": 0,
+                "amount": 0,
+                "status": "SKIPPED_ZERO_RATE"
+              }
+            ]
+          },
+          "PLAN_ELITE_5000": {
+            "u1WalletDelta": 0,
+            "u5WalletDelta": 0,
+            "levels": [
+              {
+                "referral_level": 1,
+                "beneficiary_member_id": "MG10209",
+                "base_amount": 5000,
+                "commission_rate_percent": 1,
+                "commission_amount": 50,
+                "commission_status": "TRACKED"
+              },
+              {
+                "referral_level": 2,
+                "beneficiary_member_id": "MG10208",
+                "base_amount": 5000,
+                "commission_rate_percent": 2,
+                "commission_amount": 100,
+                "commission_status": "TRACKED"
+              },
+              {
+                "referral_level": 3,
+                "beneficiary_member_id": "MG10207",
+                "base_amount": 5000,
+                "commission_rate_percent": 3,
+                "commission_amount": 150,
+                "commission_status": "TRACKED"
+              },
+              {
+                "referral_level": 4,
+                "beneficiary_member_id": "MG10206",
+                "base_amount": 5000,
+                "commission_rate_percent": 4,
+                "commission_amount": 200,
+                "commission_status": "TRACKED"
+              },
+              {
+                "referral_level": 5,
+                "beneficiary_member_id": "MG10205",
+                "base_amount": 5000,
+                "commission_rate_percent": 0,
+                "commission_amount": 0,
+                "commission_status": "SKIPPED_ZERO_RATE"
+              }
+            ],
+            "distributed": [
+              {
+                "tier": 1,
+                "beneficiary": "MG10209",
+                "name": "REF5_U1 MG10209",
+                "percent": 1,
+                "baseAmount": 5000,
+                "calculatedAmount": 50,
+                "amount": 0,
+                "status": "TRACKED"
+              },
+              {
+                "tier": 2,
+                "beneficiary": "MG10208",
+                "name": "REF5_U2 MG10208",
+                "percent": 2,
+                "baseAmount": 5000,
+                "calculatedAmount": 100,
+                "amount": 0,
+                "status": "TRACKED"
+              },
+              {
+                "tier": 3,
+                "beneficiary": "MG10207",
+                "name": "REF5_U3 MG10207",
+                "percent": 3,
+                "baseAmount": 5000,
+                "calculatedAmount": 150,
+                "amount": 0,
+                "status": "TRACKED"
+              },
+              {
+                "tier": 4,
+                "beneficiary": "MG10206",
+                "name": "REF5_U4 MG10206",
+                "percent": 4,
+                "baseAmount": 5000,
+                "calculatedAmount": 200,
+                "amount": 0,
+                "status": "TRACKED"
+              },
+              {
+                "tier": 5,
+                "beneficiary": "MG10205",
+                "name": "REF5_U5 MG10205",
+                "percent": 0,
+                "baseAmount": 5000,
+                "calculatedAmount": 0,
+                "amount": 0,
+                "status": "SKIPPED_ZERO_RATE"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "V5-MIG-007",
+      "name": "Migration 007 & Rollback 007 verified lossless on pre-V5 backup copy",
+      "passed": true,
+      "details": {
+        "latestBackup": "magizh.sqlite.pre_v5_reset_backup_2026-12-07T16-16-40.sqlite"
+      }
+    }
+  ],
+  "matrixResults": [
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 1,
+      "upgradeFee": 1100,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10006",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 1000,
+      "actualWalletDelta": 1000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 1,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 2,
+      "upgradeFee": 3500,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10016",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 1000,
+      "actualWalletDelta": 1000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 2,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 3,
+      "upgradeFee": 7000,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10026",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 2000,
+      "actualWalletDelta": 2000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 3,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 4,
+      "upgradeFee": 15000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10031",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 6000,
+      "actualWalletDelta": 6000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 4,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 5,
+      "upgradeFee": 25000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10036",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 10000,
+      "actualWalletDelta": 10000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 5,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 6,
+      "upgradeFee": 40000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10041",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 16000,
+      "actualWalletDelta": 16000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 6,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Starter",
+      "planId": "PLAN_STARTER_1100",
+      "level": 7,
+      "upgradeFee": 60000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10046",
+      "eligibleSenior": "MG10001",
+      "slotOpened": 1,
+      "expectedIncentive": 24000,
+      "actualWalletDelta": 24000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 7,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 1,
+      "upgradeFee": 2000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10052",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 1800,
+      "actualWalletDelta": 1800,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 8,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 2,
+      "upgradeFee": 6300,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10062",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 1800,
+      "actualWalletDelta": 1800,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 9,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 3,
+      "upgradeFee": 12600,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10072",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 3600,
+      "actualWalletDelta": 3600,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 10,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 4,
+      "upgradeFee": 27000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10077",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 10800,
+      "actualWalletDelta": 10800,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 11,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 5,
+      "upgradeFee": 45000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10082",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 18000,
+      "actualWalletDelta": 18000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 12,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 6,
+      "upgradeFee": 72000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10087",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 28800,
+      "actualWalletDelta": 28800,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 13,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Growth Plan",
+      "planId": "PLAN_GROWTH_2000",
+      "level": 7,
+      "upgradeFee": 108000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10092",
+      "eligibleSenior": "MG10047",
+      "slotOpened": 1,
+      "expectedIncentive": 43200,
+      "actualWalletDelta": 43200,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 14,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 1,
+      "upgradeFee": 3000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10098",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 2700,
+      "actualWalletDelta": 2700,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 15,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 2,
+      "upgradeFee": 9500,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10108",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 2700,
+      "actualWalletDelta": 2700,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 16,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 3,
+      "upgradeFee": 18900,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10118",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 5400,
+      "actualWalletDelta": 5400,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 17,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 4,
+      "upgradeFee": 40500,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10123",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 16200,
+      "actualWalletDelta": 16200,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 18,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 5,
+      "upgradeFee": 67500,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10128",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 27000,
+      "actualWalletDelta": 27000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 19,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 6,
+      "upgradeFee": 108000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10133",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 43200,
+      "actualWalletDelta": 43200,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 20,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Premium Plan",
+      "planId": "PLAN_PREMIUM_3000",
+      "level": 7,
+      "upgradeFee": 162000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10138",
+      "eligibleSenior": "MG10093",
+      "slotOpened": 1,
+      "expectedIncentive": 64800,
+      "actualWalletDelta": 64800,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 21,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 1,
+      "upgradeFee": 5000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10144",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 4500,
+      "actualWalletDelta": 4500,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 22,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 2,
+      "upgradeFee": 15800,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10154",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 4500,
+      "actualWalletDelta": 4500,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 23,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 3,
+      "upgradeFee": 31500,
+      "requiredPerSlot": 10,
+      "maxSlots": 10,
+      "upgradeMember": "MG10164",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 9000,
+      "actualWalletDelta": 9000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 24,
+      "counterAfter": "1/10 (prog 0/10)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 4,
+      "upgradeFee": 67500,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10169",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 27000,
+      "actualWalletDelta": 27000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 25,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 5,
+      "upgradeFee": 112500,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10174",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 45000,
+      "actualWalletDelta": 45000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 26,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 6,
+      "upgradeFee": 180000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10179",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 72000,
+      "actualWalletDelta": 72000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 27,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    },
+    {
+      "plan": "Elite Plan",
+      "planId": "PLAN_ELITE_5000",
+      "level": 7,
+      "upgradeFee": 270000,
+      "requiredPerSlot": 5,
+      "maxSlots": 5,
+      "upgradeMember": "MG10184",
+      "eligibleSenior": "MG10139",
+      "slotOpened": 1,
+      "expectedIncentive": 108000,
+      "actualWalletDelta": 108000,
+      "walletTxCount": 1,
+      "ledgerPayoutId": 28,
+      "counterAfter": "1/5 (prog 0/5)",
+      "expiredMemberCredited": false,
+      "passed": true
+    }
+  ],
+  "refAuditResults": {
+    "PLAN_STARTER_1100": {
+      "u1WalletDelta": 20,
+      "u5WalletDelta": 0,
+      "levels": [
+        {
+          "referral_level": 1,
+          "beneficiary_member_id": "MG10209",
+          "base_amount": 1000,
+          "commission_rate_percent": 2,
+          "commission_amount": 20,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 2,
+          "beneficiary_member_id": "MG10208",
+          "base_amount": 1000,
+          "commission_rate_percent": 3,
+          "commission_amount": 30,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 3,
+          "beneficiary_member_id": "MG10207",
+          "base_amount": 1000,
+          "commission_rate_percent": 5,
+          "commission_amount": 50,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 4,
+          "beneficiary_member_id": "MG10206",
+          "base_amount": 1000,
+          "commission_rate_percent": 10,
+          "commission_amount": 100,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 5,
+          "beneficiary_member_id": "MG10205",
+          "base_amount": 1000,
+          "commission_rate_percent": 0,
+          "commission_amount": 0,
+          "commission_status": "SKIPPED_ZERO_RATE"
+        }
+      ],
+      "distributed": [
+        {
+          "tier": 1,
+          "beneficiary": "MG10209",
+          "name": "REF5_U1 MG10209",
+          "percent": 2,
+          "baseAmount": 1000,
+          "calculatedAmount": 20,
+          "amount": 20,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 2,
+          "beneficiary": "MG10208",
+          "name": "REF5_U2 MG10208",
+          "percent": 3,
+          "baseAmount": 1000,
+          "calculatedAmount": 30,
+          "amount": 30,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 3,
+          "beneficiary": "MG10207",
+          "name": "REF5_U3 MG10207",
+          "percent": 5,
+          "baseAmount": 1000,
+          "calculatedAmount": 50,
+          "amount": 50,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 4,
+          "beneficiary": "MG10206",
+          "name": "REF5_U4 MG10206",
+          "percent": 10,
+          "baseAmount": 1000,
+          "calculatedAmount": 100,
+          "amount": 100,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 5,
+          "beneficiary": "MG10205",
+          "name": "REF5_U5 MG10205",
+          "percent": 0,
+          "baseAmount": 1000,
+          "calculatedAmount": 0,
+          "amount": 0,
+          "status": "SKIPPED_ZERO_RATE"
+        }
+      ]
+    },
+    "PLAN_GROWTH_2000": {
+      "u1WalletDelta": 20,
+      "u5WalletDelta": 0,
+      "levels": [
+        {
+          "referral_level": 1,
+          "beneficiary_member_id": "MG10209",
+          "base_amount": 2000,
+          "commission_rate_percent": 1,
+          "commission_amount": 20,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 2,
+          "beneficiary_member_id": "MG10208",
+          "base_amount": 2000,
+          "commission_rate_percent": 2,
+          "commission_amount": 40,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 3,
+          "beneficiary_member_id": "MG10207",
+          "base_amount": 2000,
+          "commission_rate_percent": 3,
+          "commission_amount": 60,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 4,
+          "beneficiary_member_id": "MG10206",
+          "base_amount": 2000,
+          "commission_rate_percent": 4,
+          "commission_amount": 80,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 5,
+          "beneficiary_member_id": "MG10205",
+          "base_amount": 2000,
+          "commission_rate_percent": 0,
+          "commission_amount": 0,
+          "commission_status": "SKIPPED_ZERO_RATE"
+        }
+      ],
+      "distributed": [
+        {
+          "tier": 1,
+          "beneficiary": "MG10209",
+          "name": "REF5_U1 MG10209",
+          "percent": 1,
+          "baseAmount": 2000,
+          "calculatedAmount": 20,
+          "amount": 20,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 2,
+          "beneficiary": "MG10208",
+          "name": "REF5_U2 MG10208",
+          "percent": 2,
+          "baseAmount": 2000,
+          "calculatedAmount": 40,
+          "amount": 40,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 3,
+          "beneficiary": "MG10207",
+          "name": "REF5_U3 MG10207",
+          "percent": 3,
+          "baseAmount": 2000,
+          "calculatedAmount": 60,
+          "amount": 60,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 4,
+          "beneficiary": "MG10206",
+          "name": "REF5_U4 MG10206",
+          "percent": 4,
+          "baseAmount": 2000,
+          "calculatedAmount": 80,
+          "amount": 80,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 5,
+          "beneficiary": "MG10205",
+          "name": "REF5_U5 MG10205",
+          "percent": 0,
+          "baseAmount": 2000,
+          "calculatedAmount": 0,
+          "amount": 0,
+          "status": "SKIPPED_ZERO_RATE"
+        }
+      ]
+    },
+    "PLAN_PREMIUM_3000": {
+      "u1WalletDelta": 60,
+      "u5WalletDelta": 0,
+      "levels": [
+        {
+          "referral_level": 1,
+          "beneficiary_member_id": "MG10209",
+          "base_amount": 3000,
+          "commission_rate_percent": 2,
+          "commission_amount": 60,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 2,
+          "beneficiary_member_id": "MG10208",
+          "base_amount": 3000,
+          "commission_rate_percent": 3,
+          "commission_amount": 90,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 3,
+          "beneficiary_member_id": "MG10207",
+          "base_amount": 3000,
+          "commission_rate_percent": 5,
+          "commission_amount": 150,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 4,
+          "beneficiary_member_id": "MG10206",
+          "base_amount": 3000,
+          "commission_rate_percent": 10,
+          "commission_amount": 300,
+          "commission_status": "CREDITED"
+        },
+        {
+          "referral_level": 5,
+          "beneficiary_member_id": "MG10205",
+          "base_amount": 3000,
+          "commission_rate_percent": 0,
+          "commission_amount": 0,
+          "commission_status": "SKIPPED_ZERO_RATE"
+        }
+      ],
+      "distributed": [
+        {
+          "tier": 1,
+          "beneficiary": "MG10209",
+          "name": "REF5_U1 MG10209",
+          "percent": 2,
+          "baseAmount": 3000,
+          "calculatedAmount": 60,
+          "amount": 60,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 2,
+          "beneficiary": "MG10208",
+          "name": "REF5_U2 MG10208",
+          "percent": 3,
+          "baseAmount": 3000,
+          "calculatedAmount": 90,
+          "amount": 90,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 3,
+          "beneficiary": "MG10207",
+          "name": "REF5_U3 MG10207",
+          "percent": 5,
+          "baseAmount": 3000,
+          "calculatedAmount": 150,
+          "amount": 150,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 4,
+          "beneficiary": "MG10206",
+          "name": "REF5_U4 MG10206",
+          "percent": 10,
+          "baseAmount": 3000,
+          "calculatedAmount": 300,
+          "amount": 300,
+          "status": "CREDITED"
+        },
+        {
+          "tier": 5,
+          "beneficiary": "MG10205",
+          "name": "REF5_U5 MG10205",
+          "percent": 0,
+          "baseAmount": 3000,
+          "calculatedAmount": 0,
+          "amount": 0,
+          "status": "SKIPPED_ZERO_RATE"
+        }
+      ]
+    },
+    "PLAN_ELITE_5000": {
+      "u1WalletDelta": 0,
+      "u5WalletDelta": 0,
+      "levels": [
+        {
+          "referral_level": 1,
+          "beneficiary_member_id": "MG10209",
+          "base_amount": 5000,
+          "commission_rate_percent": 1,
+          "commission_amount": 50,
+          "commission_status": "TRACKED"
+        },
+        {
+          "referral_level": 2,
+          "beneficiary_member_id": "MG10208",
+          "base_amount": 5000,
+          "commission_rate_percent": 2,
+          "commission_amount": 100,
+          "commission_status": "TRACKED"
+        },
+        {
+          "referral_level": 3,
+          "beneficiary_member_id": "MG10207",
+          "base_amount": 5000,
+          "commission_rate_percent": 3,
+          "commission_amount": 150,
+          "commission_status": "TRACKED"
+        },
+        {
+          "referral_level": 4,
+          "beneficiary_member_id": "MG10206",
+          "base_amount": 5000,
+          "commission_rate_percent": 4,
+          "commission_amount": 200,
+          "commission_status": "TRACKED"
+        },
+        {
+          "referral_level": 5,
+          "beneficiary_member_id": "MG10205",
+          "base_amount": 5000,
+          "commission_rate_percent": 0,
+          "commission_amount": 0,
+          "commission_status": "SKIPPED_ZERO_RATE"
+        }
+      ],
+      "distributed": [
+        {
+          "tier": 1,
+          "beneficiary": "MG10209",
+          "name": "REF5_U1 MG10209",
+          "percent": 1,
+          "baseAmount": 5000,
+          "calculatedAmount": 50,
+          "amount": 0,
+          "status": "TRACKED"
+        },
+        {
+          "tier": 2,
+          "beneficiary": "MG10208",
+          "name": "REF5_U2 MG10208",
+          "percent": 2,
+          "baseAmount": 5000,
+          "calculatedAmount": 100,
+          "amount": 0,
+          "status": "TRACKED"
+        },
+        {
+          "tier": 3,
+          "beneficiary": "MG10207",
+          "name": "REF5_U3 MG10207",
+          "percent": 3,
+          "baseAmount": 5000,
+          "calculatedAmount": 150,
+          "amount": 0,
+          "status": "TRACKED"
+        },
+        {
+          "tier": 4,
+          "beneficiary": "MG10206",
+          "name": "REF5_U4 MG10206",
+          "percent": 4,
+          "baseAmount": 5000,
+          "calculatedAmount": 200,
+          "amount": 0,
+          "status": "TRACKED"
+        },
+        {
+          "tier": 5,
+          "beneficiary": "MG10205",
+          "name": "REF5_U5 MG10205",
+          "percent": 0,
+          "baseAmount": 5000,
+          "calculatedAmount": 0,
+          "amount": 0,
+          "status": "SKIPPED_ZERO_RATE"
+        }
+      ]
+    }
+  }
+}

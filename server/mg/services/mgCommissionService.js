@@ -234,7 +234,8 @@ export const mgCommissionService = {
         if (!spRes[0] || !spRes[0].values[0]) break;
         const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
 
-        if (tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
+        const isSystemRoot = String(benMemberId || '').toUpperCase() === 'MG00000';
+        if (!isSystemRoot && tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
           const commissionAmount = Math.round(((baseAmount * tier.percent) / 100) * 100) / 100;
           if (commissionAmount > 0) {
             // Idempotency check (UNIQUE index also enforces at DB level)
@@ -418,7 +419,8 @@ export const mgCommissionService = {
         if (!spRes[0] || !spRes[0].values[0]) break;
         const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
 
-        if (tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
+        const isSystemRoot = String(benMemberId || '').toUpperCase() === 'MG00000';
+        if (!isSystemRoot && tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
           const commissionAmount = Math.round(((baseAmount * tier.percent) / 100) * 100) / 100;
           if (commissionAmount > 0) {
             const dupRes = db.exec(
@@ -453,11 +455,12 @@ export const mgCommissionService = {
               db.run(`
                 INSERT INTO mg_unified_wallet_transactions (
                   member_id, wallet_type, type, category, amount, balance_after,
-                  reference_id, description, created_at
-                ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?)
+                  reference_id, description, plan_id, created_at
+                ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?, ?)
               `, [
                 benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
                 `L${tier.level} (${tier.percent}%) Level Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
+                options.planId || null,
                 nowIso
               ]);
 

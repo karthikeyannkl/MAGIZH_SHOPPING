@@ -212,7 +212,10 @@ export default function App() {
     }
 
     setCurrentTab(tab);
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    const isMembershipMobile = tab === 'membership' && typeof window !== 'undefined' && window.innerWidth < 1024;
+    if (!isMembershipMobile) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    }
     const targetPath = getPathFromRoute(tab);
     if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
       window.history.pushState({ tab }, '', targetPath);

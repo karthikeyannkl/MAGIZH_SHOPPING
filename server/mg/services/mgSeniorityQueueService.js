@@ -295,17 +295,18 @@ export const mgSeniorityQueueService = {
     const cleanMemberId = memberId.trim().toUpperCase();
     const lvl = Number(levelNumber);
 
-    // 1. Check 5 Slots Completion in this Level
+    // 1. Check Configured Max Slots Completion in this Level (L1/4/5/6/7=5, L2/L3=10)
+    const levelCfg = this.getLevel(lvl);
     const slotsRes = db.exec(`
       SELECT COUNT(*) FROM mg_seniority_slot_ledger
       WHERE UPPER(member_id) = ? AND level_number = ? AND admin_review_status = 'APPROVED'
     `, [cleanMemberId, lvl]);
     const slotsCompleted = slotsRes[0]?.values[0]?.[0] || 0;
-    const requiredSlots = 5;
+    const requiredSlots = Math.max(1, Number(levelCfg?.max_slots_per_member || 5));
     const isSlotsCompleted = slotsCompleted >= requiredSlots;
 
-    // 2. Check Level-wise Direct Referral Requirement (L1=3, L2=6, L3=9, L4=12, L5=15, L6=18, L7=21)
-    const reqReferrals = lvl * 3;
+    // 2. Check Level-wise Direct Referral Requirement (from DB level config; defaults to lvl * 3)
+    const reqReferrals = Number(levelCfg?.referral_qualification_required ?? lvl * 3);
     const refRes = db.exec(`
       SELECT COUNT(*) FROM mg_members
       WHERE UPPER(sponsor_id) = ? AND membership_status = 'ACTIVE'

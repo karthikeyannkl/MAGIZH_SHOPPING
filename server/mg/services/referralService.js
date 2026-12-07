@@ -281,8 +281,9 @@ export const referralService = {
 
       const [beneficiaryUserId, beneficiaryMemberId, beneficiaryName, nextSponsorId, beneficiaryStatus] = userRes[0].values[0];
 
-      // Record traceable 5-level ledger entry (even when L5 is 0% / disabled, for audit transparency)
-      const shouldCredit = beneficiaryStatus === 'ACTIVE' && rate.amount > 0;
+      // Record traceable 5-level ledger entry (MG00000 System Root Sponsor never receives test commissions)
+      const isSystemRoot = String(beneficiaryMemberId || '').toUpperCase() === 'MG00000';
+      const shouldCredit = !isSystemRoot && beneficiaryStatus === 'ACTIVE' && rate.amount > 0;
       try {
         const fiveIdem = `STARTER-ACT:${sourceActivationId}:${beneficiaryMemberId}:L${rate.tier}`;
         db.run(`

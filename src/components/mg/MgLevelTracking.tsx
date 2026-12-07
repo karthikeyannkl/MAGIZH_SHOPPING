@@ -73,6 +73,21 @@ export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
     if (selectedPlanId) loadSelectedPlanTracking(selectedPlanId);
   }, [selectedPlanId]);
 
+  // On mobile (<1024px), position directly at the Plan-Wise Level Tracking / Upgrade heading
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      window.requestAnimationFrame(() =>
+        window.setTimeout(() => {
+          const el = document.getElementById('mg-level-tracking-heading');
+          if (el) {
+            const y = el.getBoundingClientRect().top + window.scrollY - 76;
+            window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+          }
+        }, 80)
+      );
+    }
+  }, []);
+
   const handleSubmitOption = async (chosenOption: 'OPTION_A_UPGRADE' | 'OPTION_B_CLOSE') => {
     if (!planDashboard?.enrollment?.enrollment_id || !selectedPlanId) return;
     setSubmitting(true);
@@ -110,7 +125,7 @@ export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
   const isActive = planDashboard?.expiryInfo?.status === 'ACTIVE' || planDashboard?.expiryInfo?.status === 'GRACE_PERIOD';
 
   return (
-    <div className="space-y-5" data-testid="plan-wise-level-tracking">
+    <div id="mg-level-tracking-heading" className="space-y-5 scroll-mt-20" data-testid="plan-wise-level-tracking">
       {/* PLAN SELECTOR HEADER */}
       <div className="bg-gradient-to-r from-darkbrown-900 via-magizh-900 to-amber-900 text-white rounded-3xl p-5 shadow-lg space-y-3 border border-amber-500/30">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

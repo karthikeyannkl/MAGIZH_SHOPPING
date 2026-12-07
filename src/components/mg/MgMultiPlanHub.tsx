@@ -120,9 +120,44 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     }
   };
 
+  const scrollToSection = (elementId: string, mobileOnly = false) => {
+    if (typeof window === 'undefined') return;
+    if (mobileOnly && window.innerWidth >= 1024) return;
+    const run = () => {
+      const el = document.getElementById(elementId);
+      if (el) {
+        const headerOffset = window.innerWidth < 1024 ? 76 : 92;
+        const targetY = el.getBoundingClientRect().top + window.scrollY - headerOffset;
+        window.scrollTo({ top: Math.max(0, targetY), behavior: 'smooth' });
+      }
+    };
+    window.requestAnimationFrame(() => window.setTimeout(run, 80));
+  };
+
   useEffect(() => {
     if (memberId) loadDashboard();
   }, [memberId]);
+
+  // On mobile (<1024px), position directly at the Membership Plans heading when the 4-plan list renders
+  useEffect(() => {
+    if (!loading && dashboard && viewMode === 'LIST') {
+      scrollToSection('mg-membership-plans-heading', true);
+    }
+  }, [loading, Boolean(dashboard), viewMode]);
+
+  // Position at the selected Plan Detail heading once loaded
+  useEffect(() => {
+    if (!loadingDetail && planDetail && viewMode === 'DETAIL') {
+      scrollToSection(detailSubTab === 'LEVELS' ? 'mg-plan-upgrade-section' : 'mg-plan-detail-heading', false);
+    }
+  }, [loadingDetail, Boolean(planDetail), viewMode, detailSubTab]);
+
+  // Position at the Payment heading when opening Buy Now / Renew
+  useEffect(() => {
+    if (viewMode === 'PAYMENT' && planDetail) {
+      scrollToSection('mg-plan-payment-heading', false);
+    }
+  }, [viewMode, Boolean(planDetail)]);
 
   const handleOpenPlanPage = (planId: string) => {
     setStatusBanner(null);
@@ -130,7 +165,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     setDetailSubTab('OVERVIEW');
     setViewMode('DETAIL');
     loadSelectedPlanDetail(planId);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToSection('mg-plan-detail-heading', false);
   };
 
   const handleOpenPaymentPage = (mode: 'BUY' | 'RENEW') => {
@@ -140,7 +175,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     setScreenshotData('');
     setScreenshotName('');
     setViewMode('PAYMENT');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToSection('mg-plan-payment-heading', false);
   };
 
   const handleBackToList = () => {
@@ -149,7 +184,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     setSelectedPlanId(null);
     setPlanDetail(null);
     loadDashboard();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToSection('mg-membership-plans-heading', false);
   };
 
   const handleScreenshotUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -276,7 +311,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     const pInfo = planDetail.planInfo;
     const coinInfo = planDetail.coinDetails || {};
     return (
-      <div className="space-y-5" data-testid="dedicated-plan-payment-page">
+      <div id="mg-plan-payment-heading" className="space-y-5 scroll-mt-20" data-testid="dedicated-plan-payment-page">
         <button
           type="button"
           onClick={() => setViewMode('DETAIL')}
@@ -546,7 +581,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     );
 
     return (
-      <div className="space-y-5" data-testid="dedicated-plan-detail-page" data-plan-id={pInfo.planId}>
+      <div id="mg-plan-detail-heading" className="space-y-5 scroll-mt-20" data-testid="dedicated-plan-detail-page" data-plan-id={pInfo.planId}>
         {/* Top Back Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
@@ -776,7 +811,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
 
         {/* SUB-TAB B: PLAN-SPECIFIC LEVEL TRACKING (L1–L7, ZERO SENIORITY NUMBERS!) */}
         {detailSubTab === 'LEVELS' && (
-          <div className="bg-white rounded-3xl border border-cream-200 p-5 space-y-4 shadow-2xs text-xs">
+          <div id="mg-plan-upgrade-section" className="bg-white rounded-3xl border border-cream-200 p-5 space-y-4 shadow-2xs text-xs scroll-mt-20">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
               <div>
                 <h3 className="text-sm font-black text-darkbrown-900 flex items-center gap-2">
@@ -1101,7 +1136,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   // VIEW 1: DEDICATED 4-PLAN SELECTION PAGE (NEVER SHOWS DETAILS BELOW CARDS!)
   // =========================================================================
   return (
-    <div className="space-y-5" data-testid="membership-plans-list-page">
+    <div id="mg-membership-plans-heading" className="space-y-5 scroll-mt-20" data-testid="membership-plans-list-page">
       <div className="bg-gradient-to-r from-darkbrown-900 via-darkbrown-800 to-amber-900 text-white rounded-3xl p-5 sm:p-6 shadow-lg border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">

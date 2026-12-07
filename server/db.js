@@ -8,10 +8,10 @@ import { hashPassword, hashOtp, verifyOtp } from './security.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'magizh.sqlite');
+const DB_FILE = process.env.MAGIZH_TEST_DB_FILE || path.join(DATA_DIR, 'magizh.sqlite');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(path.dirname(DB_FILE))) {
+  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 }
 
 let db = null;

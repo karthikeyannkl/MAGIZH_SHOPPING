@@ -615,7 +615,10 @@ mgApiRouter.get('/admin/withdrawals/:requestCode/review', requireUnifiedAdminAut
   try {
     const db = getDb();
     const reqCode = (req.params.requestCode || '').trim();
-    const reqRes = db.exec('SELECT * FROM mg_incentive_withdrawal_requests WHERE request_code = ?', [reqCode]);
+    let reqRes = db.exec('SELECT * FROM mg_incentive_withdrawal_requests WHERE request_code = ?', [reqCode]);
+    if (!reqRes[0] || !reqRes[0].values[0]) {
+      reqRes = db.exec('SELECT * FROM mg_plan_upgrade_requests WHERE request_code = ?', [reqCode]);
+    }
     if (!reqRes[0] || !reqRes[0].values[0]) {
       return res.status(404).json({ success: false, error: `Withdrawal request ${reqCode} not found.` });
     }
@@ -659,10 +662,51 @@ mgApiRouter.post('/admin/withdrawals/pay', requireUnifiedAdminAuth, (req, res) =
       return res.status(400).json({ success: false, error: 'requestCode and utr are required.' });
     }
     const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
-    const result = mgSeniorityQueueService.recordCashPayment(requestCode, utr, adminId, remarks);
+    const cleanCode = String(requestCode).trim();
+    const isPlanReq = cleanCode.startsWith('PL-REQ-');
+    const result = isPlanReq
+      ? mgMultiPlanService.recordPlanUpgradePayout(cleanCode, utr, adminId, remarks)
+      : mgSeniorityQueueService.recordCashPayment(cleanCode, utr, adminId, remarks);
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/seniority-payout-ledger', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    const planId = String(req.query.planId || 'ALL').trim();
+    const level = req.query.level ? Number(req.query.level) : null;
+    let sql = `
+      SELECT l.*, p.plan_name, rec.name AS recipient_name, trig.name AS trigger_name
+      FROM mg_seniority_payout_ledger l
+      LEFT JOIN mg_membership_plans p ON p.plan_id = l.plan_id
+      LEFT JOIN mg_members rec ON UPPER(rec.member_id) = UPPER(l.recipient_member_id)
+      LEFT JOIN mg_members trig ON UPPER(trig.member_id) = UPPER(l.trigger_member_id)
+      WHERE 1=1
+    `;
+    const params = [];
+    if (planId && planId !== 'ALL') {
+      sql += ' AND l.plan_id = ?';
+      params.push(planId);
+    }
+    if (level && !isNaN(level)) {
+      sql += ' AND l.level_number = ?';
+      params.push(level);
+    }
+    sql += ' ORDER BY l.payout_id DESC LIMIT 200';
+    const rs = db.exec(sql, params);
+    const ledger = rs[0]
+      ? rs[0].values.map((r) => {
+          const o = {};
+          rs[0].columns.forEach((c, i) => (o[c] = r[i]));
+          return o;
+        })
+      : [];
+    res.json({ success: true, ledger });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 
@@ -1867,7 +1911,7 @@ mgApiRouter.get('/admin/unified-members', requireUnifiedAdminAuth, (req, res) =>
         JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
         LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
         LEFT JOIN mg_unified_wallets w ON UPPER(w.member_id) = UPPER(m.member_id)
-        WHERE e.plan_id = ?
+        WHERE e.plan_id = ? AND UPPER(m.member_id) != 'MG00000'
       `;
       const params = [planId];
       if (search) {
@@ -1893,7 +1937,7 @@ mgApiRouter.get('/admin/unified-members', requireUnifiedAdminAuth, (req, res) =>
              ), 'None') AS enrolled_plans_summary
       FROM mg_members m
       LEFT JOIN mg_unified_wallets w ON UPPER(w.member_id) = UPPER(m.member_id)
-      WHERE 1=1
+      WHERE UPPER(m.member_id) != 'MG00000'
     `;
     const params = [];
     if (search) {

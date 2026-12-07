@@ -46,6 +46,12 @@ export function initMgMembershipSchema() {
     db.run(sql6);
   }
 
+  const migration007Path = path.join(__dirname, '..', '..', 'migrations', '007_v5_seniority_wallet_audit.sql');
+  if (fs.existsSync(migration007Path)) {
+    const sql7 = fs.readFileSync(migration007Path, 'utf8');
+    db.run(sql7);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -58,7 +64,7 @@ export function initMgMembershipSchema() {
   seedPlanFiveLevelConfigsAndBackfillPlanIds(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–006 Unified V4.1 Plan-Wise + 5-Level + Email) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–007 Unified V5 Seniority + 5-Level + Email) initialized & verified on magizh.sqlite.');
 }
 
 function seedDefaultMgLevels(db) {
@@ -107,7 +113,7 @@ function seedDefaultMgRootSponsor(db) {
     INSERT OR IGNORE INTO mg_unified_wallets (
       user_id, member_id, shopping_cash_balance, mg_coin_balance,
       withdrawal_cash_balance, lifetime_earnings, updated_at
-    ) VALUES ('mg_root_001', 'MG00000', 50000.0, 10000.0, 50000.0, 110000.0, ?)
+    ) VALUES ('mg_root_001', 'MG00000', 0.0, 0.0, 0.0, 0.0, ?)
   `, [nowIso]);
 }
 
@@ -277,6 +283,11 @@ function seedOriginalStarterPlanAndBackfill(db) {
     SELECT id, shopping_user_id, member_id, sponsor_id, membership_status,
            membership_activated_at, mg_level, created_at
     FROM mg_members
+    WHERE UPPER(member_id) != 'MG00000'
+      AND (
+        membership_status IN ('ACTIVE', 'PAYMENT_SUBMITTED')
+        OR EXISTS (SELECT 1 FROM mg_membership_applications a WHERE UPPER(a.member_id) = UPPER(mg_members.member_id))
+      )
   `);
   if (membersRes[0]) {
     const starterSnap = JSON.stringify({
@@ -501,6 +512,17 @@ function applyV4AdditiveColumnsAndMultiMobileSupport(db) {
   addColsIfMissing('mg_incentive_withdrawal_requests', [
     ['plan_id', "TEXT DEFAULT 'PLAN_STARTER_1100'"],
   ]);
+
+  addColsIfMissing('mg_plan_slot_records', [
+    ['triggering_queue_id', 'INTEGER DEFAULT NULL'],
+    ['triggering_member_id', 'TEXT DEFAULT NULL'],
+    ['wallet_credited', 'INTEGER NOT NULL DEFAULT 0'],
+    ['wallet_tx_ref', 'TEXT DEFAULT NULL'],
+  ]);
+
+  addColsIfMissing('mg_plan_five_level_config', [
+    ['compliance_payout_mode', "TEXT NOT NULL DEFAULT 'STAGING_TEST'"],
+  ]);
 }
 
 function seedDefaultAdditionalThreePlansIfMissing(db) {
@@ -588,10 +610,9 @@ function seedDefaultAdditionalThreePlansIfMissing(db) {
 
     db.run(`
       INSERT OR IGNORE INTO mg_membership_plan_versions (
-        plan_id, version_number, joining_amount, duration_type, duration_days,
-        grace_period_days, config_snapshot_json, change_reason, created_by, created_at
-      ) VALUES (?, 1, ?, ?, ?, 15, ?, 'Initial default 4-plan catalog seed', 'System', ?)
-    `, [p.plan_id, p.joining_amount, p.duration_type, p.duration_days, JSON.stringify(p), nowIso]);
+        plan_id, version_number, config_snapshot_json, changed_by, change_reason, created_at
+      ) VALUES (?, 1, ?, 'System', 'Initial default 4-plan catalog seed', ?)
+    `, [p.plan_id, JSON.stringify(p), nowIso]);
 
     const lvls = [
       { n: 1, name: 'Level 1 (Entry)', fee: p.joining_amount, req: 5, slots: 5, inc: round100(1000 * p.scale), ref: 3 },
@@ -606,9 +627,9 @@ function seedDefaultAdditionalThreePlansIfMissing(db) {
       db.run(`
         INSERT OR IGNORE INTO mg_plan_level_configurations (
           plan_id, level_number, name, upgrade_amount, required_qualifying_count,
-          max_slots_per_member, incentive_amount_per_slot, max_total_level_incentive,
-          referral_qualification_required, option_a_enabled, option_b_enabled, is_active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, ?)
+          max_slots_per_member, incentive_amount_per_slot, total_level_incentive,
+          referral_qualification_required, option_a_enabled, option_b_enabled, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'ACTIVE', ?, ?)
       `, [p.plan_id, l.n, l.name, l.fee, l.req, l.slots, l.inc, l.slots * l.inc, l.ref, nowIso, nowIso]);
     }
   }

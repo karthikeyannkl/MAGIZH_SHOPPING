@@ -1,0 +1,94 @@
+﻿{
+    "release":  "MAGIZH_SHOPPING_UNIFIED_V5",
+    "packagedAtUtc":  "2026-12-07T17:25:21.5921231Z",
+    "sourceStagingDirectory":  "C:\\Users\\SARAVANA STUDIO\\.gemini\\antigravity\\scratch\\MAGIZH_SHOPPING_MULTI_PLAN_STAGING",
+    "stagingPort":  3003,
+    "productionPort3002Untouched":  true,
+    "v5ModifiedFileCount":  14,
+    "v5Files":  [
+                    {
+                        "file":  "migrations/007_v5_seniority_wallet_audit.sql",
+                        "bytes":  1365,
+                        "sha256":  "1875967EFCE5B87EA6EBBBFFE630F56352678F090247E727C5FACD9417896E0A",
+                        "lastWriteUtc":  "2026-12-07T16:17:35.0700701Z"
+                    },
+                    {
+                        "file":  "migrations/007_v5_seniority_wallet_audit_rollback.sql",
+                        "bytes":  489,
+                        "sha256":  "70A254C7C991298E8C1C473F24977CD5CCD2F9B49D2DD70B5F85C4CEC42F365E",
+                        "lastWriteUtc":  "2026-12-07T16:17:35.3391754Z"
+                    },
+                    {
+                        "file":  "server/db.js",
+                        "bytes":  129144,
+                        "sha256":  "25E1CA8EB7775B86DB75C6D3987278E52616348BE4DFBFD96AFDA6375BDCF613",
+                        "lastWriteUtc":  "2026-12-07T16:23:47.2941464Z"
+                    },
+                    {
+                        "file":  "server/mg/mgSchema.js",
+                        "bytes":  33657,
+                        "sha256":  "482E8EBABE54703D80F86E1C07AD132E520CCAD4A8F6B86762088828AB6FB54C",
+                        "lastWriteUtc":  "2026-12-07T16:49:47.2748136Z"
+                    },
+                    {
+                        "file":  "server/mg/mgApi.js",
+                        "bytes":  86479,
+                        "sha256":  "9704540AC683856494B70B8AFF04280ABD58939BAF23868C78A2950F824E2DE9",
+                        "lastWriteUtc":  "2026-12-07T16:44:06.5324210Z"
+                    },
+                    {
+                        "file":  "server/mg/services/mgMultiPlanService.js",
+                        "bytes":  121512,
+                        "sha256":  "F85C928B524F279574ABA4C15AC78A7DFFECCB9DA2F9DA98E38E386F07B65583",
+                        "lastWriteUtc":  "2026-12-07T17:11:21.0723437Z"
+                    },
+                    {
+                        "file":  "server/mg/services/mgSeniorityQueueService.js",
+                        "bytes":  32909,
+                        "sha256":  "D70538DACA257B159E8AA87A3F8F1DDC32D78951A246FAE548A7232CA84BB2F9",
+                        "lastWriteUtc":  "2026-12-07T16:18:40.0291679Z"
+                    },
+                    {
+                        "file":  "server/mg/services/mgCommissionService.js",
+                        "bytes":  30004,
+                        "sha256":  "A927484C5AC13E362EE14BDA1E9FDD728180A5EC5EA74E842EDA91A5FF1423FE",
+                        "lastWriteUtc":  "2026-12-07T16:44:05.7889744Z"
+                    },
+                    {
+                        "file":  "server/mg/services/referralService.js",
+                        "bytes":  30098,
+                        "sha256":  "042E72118102B09A0E3B89327A8FE9AD43D3A38EFA2980E68F6E9650E2A45A0D",
+                        "lastWriteUtc":  "2026-12-07T16:44:05.4171509Z"
+                    },
+                    {
+                        "file":  "src/App.tsx",
+                        "bytes":  29344,
+                        "sha256":  "5606FDC0087DEF9ABF02F9C964107717EA850218326F5EE729D33EEC150A8910",
+                        "lastWriteUtc":  "2026-12-07T16:21:38.1788954Z"
+                    },
+                    {
+                        "file":  "src/components/mg/MgMultiPlanHub.tsx",
+                        "bytes":  64823,
+                        "sha256":  "F1BC23BB3D6CB7DE1F3FB0DF205FD37CF288D690C058C5F61F5C85F931D8D8AA",
+                        "lastWriteUtc":  "2026-12-07T16:21:40.3638705Z"
+                    },
+                    {
+                        "file":  "src/components/mg/MgLevelTracking.tsx",
+                        "bytes":  17206,
+                        "sha256":  "E5A997359BB06377373A2A5C255EB73B7E1F21E615660E57C25F2F3F9D67FD0D",
+                        "lastWriteUtc":  "2026-12-07T16:21:40.9291120Z"
+                    },
+                    {
+                        "file":  "server/tests/v5_seniority_and_referral_audit.mjs",
+                        "bytes":  22717,
+                        "sha256":  "E061CFAF44AD514E815E3575E36027F8F538A84E4236CB029802D682A09CA61C",
+                        "lastWriteUtc":  "2026-12-07T16:32:50.5887774Z"
+                    },
+                    {
+                        "file":  "server/tests/v5_seniority_and_referral_audit_results.json",
+                        "bytes":  39391,
+                        "sha256":  "6D8865F96188D68BCACDB05B01492E9C72C3F19F9CEB27E5F089E95A7EFCCD79",
+                        "lastWriteUtc":  "2026-12-07T16:47:24.9742079Z"
+                    }
+                ]
+}
