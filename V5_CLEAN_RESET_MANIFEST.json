@@ -1,0 +1,11 @@
+﻿{
+    "release":  "MAGIZH_SHOPPING_UNIFIED_V5_CLEAN_RESET",
+    "packagedAtUtc":  "2026-12-07T17:50:56.6235823Z",
+    "sourceStagingDirectory":  "C:\\Users\\SARAVANA STUDIO\\.gemini\\antigravity\\scratch\\MAGIZH_SHOPPING_MULTI_PLAN_STAGING",
+    "stagingPort":  3003,
+    "cleanResetDbIncluded":  "server/data/magizh.sqlite",
+    "cleanResetDbSha256":  "A1242AC8724DF7F93EE60684066F8C2256C0DB1AAF7C53A8B1A3FD43101C400D",
+    "singleFreshTestMember":  "MG81384",
+    "protectedSystemRootSponsor":  "MG00000",
+    "productionPort3002Untouched":  true
+}
