@@ -1,0 +1,14 @@
+# Dependencies & Local Secrets
+node_modules/
+.env
+.env.local
+
+# Temporary & Backup SQLite Artifacts (never accidentally commit old DB backups!)
+server/data/backups/
+server/data/*.pre_*
+server/data/*.tmp
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db

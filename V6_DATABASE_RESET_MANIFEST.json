@@ -1,0 +1,80 @@
+﻿{
+    "release":  "MAGIZH_SHOPPING_UNIFIED_V6_DATABASE_RESET_UPLOAD",
+    "purpose":  "Complete V6 Source + Built dist/ + Clean Reset Staging Database (server/data/magizh.sqlite with MG49646 only)",
+    "packagedAtUtc":  "2026-12-08T05:49:41.1320747Z",
+    "version":  "6.0.0",
+    "resetEpoch":  "v6-reset-2026-12-08T05-29-51",
+    "cleanResetDbPath":  "server/data/magizh.sqlite",
+    "cleanResetDbSizeBytes":  3055616,
+    "cleanResetDbSha256":  "91065A4DBE9804D1978FCC8863B23D549F8936EF8752AB4C2F8A6E69FDFA1072",
+    "singleFreshTestMember":  "MG49646",
+    "protectedSystemRootSponsor":  "MG00000",
+    "productionPort3002Untouched":  true,
+    "v6ModifiedFiles":  [
+                            {
+                                "file":  ".gitignore",
+                                "bytes":  244,
+                                "sha256":  "25E8E2D03E5924C9CFB7B6977D1D3CF763D4D98338C815F5B62D0A80C4D1C559"
+                            },
+                            {
+                                "file":  "server/server.js",
+                                "bytes":  4945,
+                                "sha256":  "3615B63C9A2CFE3B2DF33A37C11CC000FFCBF4101B9CD1D80260F07F0783C5C0"
+                            },
+                            {
+                                "file":  "server/db.js",
+                                "bytes":  129445,
+                                "sha256":  "B6C310E70B6BC0ED861D38AF3D13CA9CA1A8B05506901A6441F51C47F6C91985"
+                            },
+                            {
+                                "file":  "server/membershipService.js",
+                                "bytes":  65688,
+                                "sha256":  "EAC2D7E03BCAE54F6467AA6338CDF5B3C3393480F9E907B2280C2A411CCF311D"
+                            },
+                            {
+                                "file":  "server/mg/mgSchema.js",
+                                "bytes":  34456,
+                                "sha256":  "B41B94A184B2A3E2F54CF4CFD4814FBA3955FCDDB5A9249DFD93F8C47B4254C1"
+                            },
+                            {
+                                "file":  "server/mg/mgApi.js",
+                                "bytes":  88219,
+                                "sha256":  "19E3A3FA34A79F329C28F12402F0C00238727AFE7447AD58248AC2E5A4FEA2DE"
+                            },
+                            {
+                                "file":  "server/mg/services/mgMultiPlanService.js",
+                                "bytes":  143290,
+                                "sha256":  "231FFB2480411C8195BD2B5463F2331042CA744D01F850B060D895887EC70792"
+                            },
+                            {
+                                "file":  "server/mg/services/mgWalletService.js",
+                                "bytes":  11410,
+                                "sha256":  "36A2C869E7649240DBBEC6953EB6EF6C4BA5A46744C2E4E97C2ECF780A32149B"
+                            },
+                            {
+                                "file":  "src/services/storage.ts",
+                                "bytes":  59834,
+                                "sha256":  "12519608483D89828DB6D39981DABBA7EC612C60DA4A5176E8122A0AEC79D11C"
+                            },
+                            {
+                                "file":  "src/components/mg/MgWalletsRewards.tsx",
+                                "bytes":  49775,
+                                "sha256":  "353F04564CA176BD51A67D84977D865CB0A1525FCD9613C44DFC5A3573A439DF"
+                            },
+                            {
+                                "file":  "src/components/mg/MgMultiPlanHub.tsx",
+                                "bytes":  67220,
+                                "sha256":  "A5594E773B2082D05521AB7AB5016B3073E71DC317D43B15836F3693A135210C"
+                            },
+                            {
+                                "file":  "src/components/mg/MgReferralHub.tsx",
+                                "bytes":  26524,
+                                "sha256":  "87B5C9030891A9542D5C22717E9B8989E222F7CBB98F56B0599E98BAE3C1512C"
+                            },
+                            {
+                                "file":  "dist/index.html",
+                                "bytes":  1661,
+                                "sha256":  "E5E38BA19004C69179DD1DD085C9ECAA8BF204F0B2EF0D9AF7E5295A79178E23"
+                            }
+                        ]
+}
