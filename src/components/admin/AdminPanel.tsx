@@ -254,6 +254,16 @@ export const AdminPanel: React.FC = () => {
   const [testRestoreReport, setTestRestoreReport] = useState<any | null>(null);
   const [backupActionNotice, setBackupActionNotice] = useState<string | null>(null);
 
+  // V6.1 Super-Admin Complete Test Data Cleanup & Fresh Start State
+  const [liveDbCounts, setLiveDbCounts] = useState<any | null>(null);
+  const [isLoadingLiveCounts, setIsLoadingLiveCounts] = useState(false);
+  const [cleanResetConfirmText, setCleanResetConfirmText] = useState('');
+  const [cleanResetClearCoupons, setCleanResetClearCoupons] = useState(true);
+  const [cleanResetClearScreenshots, setCleanResetClearScreenshots] = useState(true);
+  const [isRunningCleanReset, setIsRunningCleanReset] = useState(false);
+  const [cleanResetReport, setCleanResetReport] = useState<any | null>(null);
+  const [cleanResetError, setCleanResetError] = useState<string | null>(null);
+
   // Customer Directory State (Part 4)
   const [adminCustomers, setAdminCustomers] = useState<any[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -629,8 +639,95 @@ export const AdminPanel: React.FC = () => {
       .catch(() => setIsLoadingImages(false));
   };
 
+  const loadLiveDbCounts = async () => {
+    setIsLoadingLiveCounts(true);
+    try {
+      const headers = StorageService.getAdminAuthHeaders();
+      const res = await fetch(`/api/mg/admin/database/live-counts?_t=${Date.now()}`, {
+        cache: 'no-store',
+        headers,
+      });
+      const data = await res.json();
+      if (data.success) {
+        setLiveDbCounts(data);
+      }
+    } catch (_) {
+    } finally {
+      setIsLoadingLiveCounts(false);
+    }
+  };
+
+  const handleExecuteCleanTestDataReset = async () => {
+    setCleanResetError(null);
+    if (cleanResetConfirmText.trim().toUpperCase() !== 'CLEAN ALL TEST DATA') {
+      setCleanResetError('Please type exactly CLEAN ALL TEST DATA in the confirmation box.');
+      return;
+    }
+
+    setIsRunningCleanReset(true);
+    try {
+      const headers = StorageService.getAdminAuthHeaders();
+      const res = await fetch('/api/mg/admin/database/clean-test-data-reset', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          confirmation: cleanResetConfirmText.trim(),
+          clearTestCoupons: cleanResetClearCoupons,
+          clearUploadedScreenshots: cleanResetClearScreenshots,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setCleanResetError(data.error || 'Clean test data reset failed.');
+        return;
+      }
+
+      setCleanResetReport(data);
+      setCleanResetConfirmText('');
+      if (data.liveCounts) setLiveDbCounts(data.liveCounts);
+      setBackupActionNotice(data.message);
+
+      // Purge stale browser caches immediately while preserving Admin login session
+      try {
+        if (data.resetEpoch) {
+          localStorage.setItem('magizh_db_reset_epoch', data.resetEpoch);
+        }
+        [
+          'magizh_orders',
+          'magizh_users',
+          'magizh_audit_logs',
+          'magizh_coin_ledger',
+          'magizh_manual_coin_requests',
+          'magizh_cart',
+          'magizh_coupons',
+          'magizh_partner_bills',
+        ].forEach((k) => localStorage.removeItem(k));
+      } catch (_) {}
+
+      setOrders([]);
+      setAdminCustomers([]);
+      setAdminPayments([]);
+      if (cleanResetClearCoupons) setCoupons([]);
+      setAuditLogs([]);
+
+      // Reload authoritative live data from cleaned SQLite backend
+      loadAdminOrders();
+      loadAdminCustomers();
+      loadAdminPayments();
+      loadBackupData();
+      loadCoinRequests();
+      loadAdminBills();
+      loadCoupons();
+    } catch (err: any) {
+      setCleanResetError(err?.message || 'Network error while executing clean test data reset.');
+    } finally {
+      setIsRunningCleanReset(false);
+    }
+  };
+
   const loadBackupData = () => {
     setIsLoadingBackups(true);
+    loadLiveDbCounts();
     const token = StorageService.getAdminToken();
     const headers: Record<string, string> = {
       'x-admin-secret': 'MAGIZH_ADMIN_HMAC_SECRET_2026',
@@ -794,6 +891,9 @@ export const AdminPanel: React.FC = () => {
     }
     if (activeSidebarTab === 'payments') {
       loadAdminPayments();
+    }
+    if (activeSidebarTab === 'database') {
+      loadBackupData();
     }
   }, [activeSidebarTab]);
 
@@ -5452,6 +5552,184 @@ export const AdminPanel: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* V6.1 Super-Admin Complete Test Data Cleanup & Fresh Start (Zero Test Members) */}
+          <div className="bg-rose-50/70 rounded-2xl border-2 border-rose-200 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-rose-200 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-rose-950 flex items-center gap-2">
+                  <Trash2 className="w-4 h-4 text-rose-600" />
+                  <span>Complete Test Data Cleanup &amp; Fresh Start (0 Test Members)</span>
+                </h3>
+                <p className="text-[11px] text-rose-900 mt-0.5">
+                  Automatically takes a verified pre-reset backup, then permanently removes ALL test members, test orders, wallet/referral/seniority transactions, payment proofs &amp; logs on THIS live server database while preserving Admin login, all 4 Membership Plans, L1–L7 rules, Referral %, Bank/QR, SMTP &amp; Store Catalog.
+                </p>
+              </div>
+              <button
+                onClick={loadLiveDbCounts}
+                disabled={isLoadingLiveCounts}
+                className="px-3 py-1.5 bg-white hover:bg-rose-100 text-rose-900 border border-rose-300 rounded-xl text-[11px] font-bold flex items-center gap-1.5 self-start shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingLiveCounts ? 'animate-spin' : ''}`} />
+                <span>Refresh Live SQL Counts</span>
+              </button>
+            </div>
+
+            {liveDbCounts && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white/90 px-3 py-2 rounded-xl border border-rose-200">
+                  <span className="font-mono font-bold text-darkbrown-900">
+                    Active DB: {liveDbCounts.dbRelativePath} ({(Number(liveDbCounts.dbSizeBytes || 0) / 1024).toFixed(1)} KB)
+                  </span>
+                  <span className="font-mono text-gray-600">
+                    Epoch: <strong>{liveDbCounts.dbResetEpoch}</strong>
+                  </span>
+                  <span className={`font-black px-2 py-0.5 rounded-full text-[10px] ${
+                    liveDbCounts.totalTestRecords === 0
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      : 'bg-amber-100 text-amber-900 border border-amber-300'
+                  }`}>
+                    {liveDbCounts.totalTestRecords === 0 ? '100% CLEAN STATE (0 TEST DATA)' : `${liveDbCounts.totalTestRecords} TEST RECORDS PRESENT`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-center">
+                  {[
+                    { label: 'Customers', val: liveDbCounts.testDataCounts?.customers ?? 0 },
+                    { label: 'MG Members', val: liveDbCounts.testDataCounts?.mgMembers ?? 0 },
+                    { label: 'Orders', val: liveDbCounts.testDataCounts?.orders ?? 0 },
+                    { label: 'Enrollments', val: liveDbCounts.testDataCounts?.enrollments ?? 0 },
+                    { label: 'Seniority Q', val: liveDbCounts.testDataCounts?.seniorityQueues ?? 0 },
+                    { label: 'Wallet Txns', val: liveDbCounts.testDataCounts?.walletTransactions ?? 0 },
+                    { label: 'Referral Ldg', val: liveDbCounts.testDataCounts?.fiveLevelLedger ?? 0 },
+                    { label: 'Proof Files', val: liveDbCounts.testDataCounts?.proofScreenshots ?? 0 },
+                  ].map((item) => (
+                    <div key={item.label} className="bg-white p-2 rounded-xl border border-rose-200">
+                      <div className={`text-sm font-black ${item.val === 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {item.val}
+                      </div>
+                      <div className="text-[10px] text-gray-500 font-semibold uppercase">{item.label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="text-[11px] text-emerald-900 bg-emerald-50/90 border border-emerald-200 rounded-xl px-3 py-2 flex flex-wrap gap-x-4 gap-y-1">
+                  <span className="font-bold">Preserved Configs:</span>
+                  <span>Admin Accounts: <strong>{liveDbCounts.preservedCounts?.adminUsers ?? 0}</strong></span>
+                  <span>Root Sponsor (MG00000): <strong>{liveDbCounts.preservedCounts?.systemRootSponsor ?? 0}</strong></span>
+                  <span>Plans: <strong>{liveDbCounts.preservedCounts?.plans ?? 0}</strong></span>
+                  <span>L1–L7 Rules: <strong>{liveDbCounts.preservedCounts?.levelConfigs ?? 0}</strong></span>
+                  <span>5L Referral: <strong>{liveDbCounts.preservedCounts?.fiveLevelConfigs ?? 0}</strong></span>
+                  <span>Bank/QR: <strong>{liveDbCounts.preservedCounts?.bankConfig ?? 0}</strong></span>
+                  <span>SMTP: <strong>{liveDbCounts.preservedCounts?.smtpConfig ?? 0}</strong></span>
+                  <span>Catalog Products: <strong>{liveDbCounts.preservedCounts?.products ?? 0}</strong></span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-4 text-xs text-rose-950">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={cleanResetClearCoupons}
+                  onChange={(e) => setCleanResetClearCoupons(e.target.checked)}
+                  className="rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+                />
+                <span>Also clear Test Coupons ({liveDbCounts?.testDataCounts?.coupons ?? 0})</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={cleanResetClearScreenshots}
+                  onChange={(e) => setCleanResetClearScreenshots(e.target.checked)}
+                  className="rounded border-rose-400 text-rose-600 focus:ring-rose-500"
+                />
+                <span>Also delete uploaded Payment Proof Screenshots ({liveDbCounts?.testDataCounts?.proofScreenshots ?? 0})</span>
+              </label>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <input
+                type="text"
+                value={cleanResetConfirmText}
+                onChange={(e) => setCleanResetConfirmText(e.target.value)}
+                placeholder="Type CLEAN ALL TEST DATA to confirm"
+                className="flex-1 px-3.5 py-2.5 bg-white border-2 border-rose-300 rounded-xl text-xs font-mono font-bold text-rose-950 placeholder:text-gray-400 focus:outline-none focus:border-rose-600"
+              />
+              <button
+                onClick={handleExecuteCleanTestDataReset}
+                disabled={isRunningCleanReset || cleanResetConfirmText.trim().toUpperCase() !== 'CLEAN ALL TEST DATA'}
+                className="px-4 py-2.5 bg-rose-700 hover:bg-rose-800 disabled:bg-rose-300 text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center justify-center gap-2 shrink-0"
+              >
+                {isRunningCleanReset ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-4 h-4" />
+                )}
+                <span>{isRunningCleanReset ? 'Backing Up & Cleaning...' : 'Backup & Clean All Test Data (Fresh Start)'}</span>
+              </button>
+            </div>
+
+            {cleanResetError && (
+              <div className="p-3 bg-red-100 border border-red-300 rounded-xl text-xs font-bold text-red-900">
+                {cleanResetError}
+              </div>
+            )}
+
+            {cleanResetReport && (
+              <div className="bg-white rounded-2xl border-2 border-emerald-300 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-black text-emerald-900">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>CLEAN RESET COMPLETED &amp; SQL VERIFIED</span>
+                  </div>
+                  <span className="font-mono text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
+                    PRAGMA integrity_check: {cleanResetReport.postResetDatabase?.integrityCheck} &bull; FK Violations: {cleanResetReport.postResetDatabase?.fkViolationsCount}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-emerald-50/60 p-3 rounded-xl border border-emerald-200 font-mono">
+                  <div>
+                    <div className="text-gray-500 text-[10px] uppercase font-sans font-bold">Pre-Reset Backup</div>
+                    <div className="font-bold text-darkbrown-900 break-all">{cleanResetReport.backup?.filename}</div>
+                    <div className="text-[10px] text-gray-600 break-all">SHA-256: {cleanResetReport.backup?.sha256}</div>
+                  </div>
+                  <div>
+                    <div className="text-gray-500 text-[10px] uppercase font-sans font-bold">Post-Reset Clean Database</div>
+                    <div className="font-bold text-emerald-900">
+                      Deleted: {cleanResetReport.totals?.totalDeleted} rows &bull; Retained: {cleanResetReport.totals?.totalRetained} rows &bull; Proof Files Deleted: {cleanResetReport.deletedScreenshotFilesCount}
+                    </div>
+                    <div className="text-[10px] text-gray-600 break-all">SHA-256: {cleanResetReport.postResetDatabase?.sha256}</div>
+                  </div>
+                </div>
+
+                {Array.isArray(cleanResetReport.tableSummary) && cleanResetReport.tableSummary.length > 0 && (
+                  <div className="max-h-56 overflow-y-auto rounded-xl border border-cream-300">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-cream-100 text-[10px] font-black uppercase text-gray-600 sticky top-0">
+                        <tr>
+                          <th className="p-2">SQLite Table</th>
+                          <th className="p-2 text-right">Before</th>
+                          <th className="p-2 text-right">Deleted</th>
+                          <th className="p-2 text-right">Retained</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cream-200 font-mono">
+                        {cleanResetReport.tableSummary.map((row: any) => (
+                          <tr key={row.table}>
+                            <td className="p-2 font-semibold text-darkbrown-900">{row.table}</td>
+                            <td className="p-2 text-right text-gray-700">{row.before}</td>
+                            <td className={`p-2 text-right font-bold ${row.deleted > 0 ? 'text-rose-700' : 'text-gray-400'}`}>{row.deleted}</td>
+                            <td className="p-2 text-right font-bold text-emerald-800">{row.retained}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Table of Retained Backup Snapshots */}
           <div className="space-y-3">

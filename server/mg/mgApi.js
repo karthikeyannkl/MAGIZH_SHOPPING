@@ -1,5 +1,9 @@
 import express from 'express';
-import { getDb, persistDatabase } from '../db.js';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { fileURLToPath } from 'url';
+import { getDb, persistDatabase, getDbFilePath } from '../db.js';
 import { requireUnifiedAdminAuth, maskAccountNumber } from './mgAuth.js';
 import { membershipService } from './services/membershipService.js';
 import { referralService } from './services/referralService.js';
@@ -2150,5 +2154,353 @@ mgApiRouter.put('/admin/plans/:planId/incentive-config', requireUnifiedAdminAuth
     res.json({ success: true, config, message: `Updated 5-level incentive configuration for ${config.plan_name} only.` });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 16. V6.1 SUPER-ADMIN COMPLETE TEST DATA CLEANUP & FRESH START (0 MEMBERS)
+// ===========================================================================
+const __mgApiFilename = fileURLToPath(import.meta.url);
+const __mgApiDirname = path.dirname(__mgApiFilename);
+const SERVER_ROOT_DIR = path.resolve(__mgApiDirname, '..');
+const SCREENSHOTS_UPLOAD_DIR = path.join(SERVER_ROOT_DIR, 'uploads', 'screenshots');
+
+const CLEAN_RESET_FULL_CLEAR_TABLES = [
+  'mg_plan_slot_records',
+  'mg_plan_seniority_queues',
+  'mg_seniority_payout_ledger',
+  'mg_seniority_slot_ledger',
+  'mg_member_seniority_queue',
+  'mg_plan_upgrade_requests',
+  'mg_incentive_withdrawal_requests',
+  'mg_five_level_referral_ledger',
+  'mg_four_tier_referral_ledger',
+  'mg_plan_referral_attributions',
+  'mg_upline_commission_ledger',
+  'mg_plan_financial_idempotency',
+  'mg_plan_expiry_records',
+  'mg_member_plan_enrollments',
+  'mg_membership_applications',
+  'mg_checkout_wallet_debits',
+  'mg_retail_sales_profit_ledger',
+  'mg_unified_wallet_transactions',
+  'mg_member_bank_audit_history',
+  'mg_member_bank_accounts',
+  'mg_email_verification_tokens',
+  'mg_email_delivery_logs',
+  'mg_admin_configuration_audit',
+  'mg_commission_config_audit',
+  'b5_sso_tickets',
+  'orders',
+  'coin_ledger',
+  'coin_accounts',
+  'coin_notifications',
+  'manual_coin_requests',
+  'partner_bills',
+  'partner_local_transactions',
+  'password_resets',
+  'audit_logs',
+  'admin_configuration_audit',
+  'direct_referral_eligibility',
+  'four_tier_referral_ledger',
+  'incentive_withdrawal_requests',
+  'member_seniority_queue',
+  'membership_applications',
+  'memberships',
+  'retail_sales_profit_ledger',
+  'seniority_slot_ledger',
+  'unified_wallet_transactions',
+  'withdrawal_requests',
+  'reward_coin_wallets',
+  'shopping_cash_wallets',
+  'withdrawal_cash_wallets',
+];
+
+function safeCount(db, sql, params = []) {
+  try {
+    const r = db.exec(sql, params);
+    return Number(r?.[0]?.values?.[0]?.[0] || 0);
+  } catch {
+    return 0;
+  }
+}
+
+function listNonSystemTables(db) {
+  const r = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  return (r?.[0]?.values || []).map((row) => String(row[0]));
+}
+
+function listProofScreenshotFiles() {
+  try {
+    if (!fs.existsSync(SCREENSHOTS_UPLOAD_DIR)) return [];
+    return fs.readdirSync(SCREENSHOTS_UPLOAD_DIR).filter((name) => {
+      if (!name || name === '.gitkeep' || name.startsWith('.')) return false;
+      const full = path.join(SCREENSHOTS_UPLOAD_DIR, name);
+      try {
+        return fs.statSync(full).isFile();
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+function buildLiveDatabaseCounts(db) {
+  const dbPath = getDbFilePath();
+  let dbSizeBytes = 0;
+  try {
+    if (fs.existsSync(dbPath)) dbSizeBytes = fs.statSync(dbPath).size;
+  } catch (_) {}
+
+  let dbResetEpoch = 'v6-default';
+  try {
+    const r = db.exec("SELECT value_json FROM store_settings WHERE key = 'db_reset_epoch'");
+    if (r?.[0]?.values?.[0]?.[0]) dbResetEpoch = String(r[0].values[0][0]);
+  } catch (_) {}
+
+  const proofFiles = listProofScreenshotFiles();
+
+  const testDataCounts = {
+    customers: safeCount(db, "SELECT COUNT(*) FROM users WHERE LOWER(COALESCE(role, '')) != 'admin' AND id != 'user-admin-1'"),
+    mgMembers: safeCount(db, "SELECT COUNT(*) FROM mg_members WHERE UPPER(member_id) != 'MG00000'"),
+    orders: safeCount(db, 'SELECT COUNT(*) FROM orders'),
+    enrollments: safeCount(db, 'SELECT COUNT(*) FROM mg_member_plan_enrollments'),
+    seniorityQueues: safeCount(db, 'SELECT COUNT(*) FROM mg_plan_seniority_queues'),
+    slotRecords: safeCount(db, 'SELECT COUNT(*) FROM mg_plan_slot_records'),
+    payoutLedger: safeCount(db, 'SELECT COUNT(*) FROM mg_seniority_payout_ledger'),
+    fiveLevelLedger: safeCount(db, 'SELECT COUNT(*) FROM mg_five_level_referral_ledger'),
+    walletTransactions: safeCount(db, 'SELECT COUNT(*) FROM mg_unified_wallet_transactions'),
+    withdrawalRequests: safeCount(db, 'SELECT COUNT(*) FROM mg_incentive_withdrawal_requests') + safeCount(db, 'SELECT COUNT(*) FROM mg_plan_upgrade_requests'),
+    paymentApplications: safeCount(db, 'SELECT COUNT(*) FROM mg_membership_applications'),
+    emailLogs: safeCount(db, 'SELECT COUNT(*) FROM mg_email_delivery_logs'),
+    coupons: safeCount(db, 'SELECT COUNT(*) FROM coupons'),
+    auditLogs: safeCount(db, 'SELECT COUNT(*) FROM audit_logs'),
+    partnerBills: safeCount(db, 'SELECT COUNT(*) FROM partner_bills'),
+    proofScreenshots: proofFiles.length,
+  };
+
+  const preservedCounts = {
+    adminUsers: safeCount(db, "SELECT COUNT(*) FROM users WHERE LOWER(COALESCE(role, '')) = 'admin' OR id = 'user-admin-1'"),
+    systemRootSponsor: safeCount(db, "SELECT COUNT(*) FROM mg_members WHERE UPPER(member_id) = 'MG00000'"),
+    plans: safeCount(db, 'SELECT COUNT(*) FROM mg_membership_plans'),
+    levelConfigs: safeCount(db, 'SELECT COUNT(*) FROM mg_plan_level_configurations'),
+    fiveLevelConfigs: safeCount(db, 'SELECT COUNT(*) FROM mg_plan_five_level_config'),
+    bankConfig: safeCount(db, 'SELECT COUNT(*) FROM mg_admin_payment_config'),
+    smtpConfig: safeCount(db, 'SELECT COUNT(*) FROM mg_email_settings'),
+    products: safeCount(db, 'SELECT COUNT(*) FROM products'),
+    categories: safeCount(db, 'SELECT COUNT(*) FROM categories'),
+  };
+
+  const totalTestRecords =
+    testDataCounts.customers +
+    testDataCounts.mgMembers +
+    testDataCounts.orders +
+    testDataCounts.enrollments +
+    testDataCounts.seniorityQueues +
+    testDataCounts.slotRecords +
+    testDataCounts.payoutLedger +
+    testDataCounts.fiveLevelLedger +
+    testDataCounts.walletTransactions +
+    testDataCounts.withdrawalRequests +
+    testDataCounts.paymentApplications +
+    testDataCounts.emailLogs +
+    testDataCounts.auditLogs +
+    testDataCounts.partnerBills;
+
+  return {
+    dbFile: path.basename(dbPath),
+    dbRelativePath: 'server/data/magizh.sqlite',
+    dbSizeBytes,
+    dbResetEpoch,
+    totalTestRecords,
+    testDataCounts,
+    preservedCounts,
+  };
+}
+
+mgApiRouter.get('/admin/database/live-counts', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const db = getDb();
+    res.json({
+      success: true,
+      version: '6.1.0',
+      checkedAt: new Date().toISOString(),
+      ...buildLiveDatabaseCounts(db),
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/database/clean-test-data-reset', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const confirmation = String(req.body?.confirmation || '').trim().toUpperCase();
+    if (confirmation !== 'CLEAN ALL TEST DATA') {
+      return res.status(400).json({
+        success: false,
+        error: 'Confirmation phrase mismatch. Please type exactly: CLEAN ALL TEST DATA',
+      });
+    }
+
+    const clearTestCoupons = req.body?.clearTestCoupons !== false;
+    const clearUploadedScreenshots = req.body?.clearUploadedScreenshots !== false;
+
+    const db = getDb();
+    const dbPath = getDbFilePath();
+    const backupsDir = path.join(path.dirname(dbPath), 'backups');
+    if (!fs.existsSync(backupsDir)) fs.mkdirSync(backupsDir, { recursive: true });
+
+    // 1. Flush current in-memory DB to disk and capture verified timestamped pre-reset backup
+    persistDatabase();
+    const nowIso = new Date().toISOString();
+    const stamp = nowIso.replace(/[:.]/g, '-').slice(0, 19);
+    const backupFileName = `magizh.sqlite.pre_clean_reset_${stamp}.sqlite`;
+    const backupPath = path.join(backupsDir, backupFileName);
+
+    fs.copyFileSync(dbPath, backupPath);
+    const backupBytes = fs.readFileSync(backupPath);
+    const sqliteMagic = backupBytes.subarray(0, 16).toString('utf8');
+    if (!sqliteMagic.startsWith('SQLite format 3')) {
+      throw new Error('Pre-reset backup verification failed: invalid SQLite header.');
+    }
+    const backupSha256 = crypto.createHash('sha256').update(backupBytes).digest('hex').toUpperCase();
+
+    // 2. Capture exact BEFORE row counts across all tables
+    const allTables = listNonSystemTables(db);
+    const tableSet = new Set(allTables);
+    const beforeCounts = {};
+    for (const t of allTables) {
+      beforeCounts[t] = safeCount(db, `SELECT COUNT(*) FROM "${t}"`);
+    }
+
+    // 3. Execute atomic FK-safe clean reset preserving ALL configs, Admin & protected MG00000
+    const resetEpoch = `clean-reset-${stamp}`;
+    db.run('PRAGMA foreign_keys = OFF;');
+    db.run('BEGIN TRANSACTION;');
+    try {
+      const tablesToClear = [...CLEAN_RESET_FULL_CLEAR_TABLES];
+      if (clearTestCoupons) tablesToClear.push('coupons');
+
+      for (const t of tablesToClear) {
+        if (tableSet.has(t)) {
+          db.run(`DELETE FROM "${t}"`);
+        }
+      }
+
+      // Remove ALL test members, retain ONLY protected System Root Sponsor MG00000
+      if (tableSet.has('mg_members')) {
+        db.run("DELETE FROM mg_members WHERE UPPER(member_id) != 'MG00000'");
+      }
+      if (tableSet.has('mg_unified_wallets')) {
+        db.run("DELETE FROM mg_unified_wallets WHERE UPPER(member_id) != 'MG00000'");
+        db.run(
+          "UPDATE mg_unified_wallets SET mg_coin_balance = 0, shopping_cash_balance = 0, withdrawal_cash_balance = 0, lifetime_earnings = 0, updated_at = ? WHERE UPPER(member_id) = 'MG00000'",
+          [nowIso]
+        );
+      }
+
+      // Remove ALL non-admin customer/partner/test users; retain ONLY Admin login accounts
+      if (tableSet.has('users')) {
+        db.run("DELETE FROM users WHERE LOWER(COALESCE(role, '')) != 'admin' AND id != 'user-admin-1'");
+      }
+
+      // Reset autoincrement counters on cleared tables so fresh testing starts cleanly from #1
+      try {
+        for (const t of tablesToClear) {
+          db.run('DELETE FROM sqlite_sequence WHERE name = ?', [t]);
+        }
+      } catch (_) {}
+
+      // Stamp new db_reset_epoch so every browser auto-clears stale localStorage caches
+      if (tableSet.has('store_settings')) {
+        db.run(
+          "INSERT OR REPLACE INTO store_settings (key, value_json, updated_at) VALUES ('db_reset_epoch', ?, ?)",
+          [resetEpoch, nowIso]
+        );
+      }
+
+      db.run('COMMIT;');
+    } catch (txErr) {
+      try { db.run('ROLLBACK;'); } catch (_) {}
+      throw txErr;
+    } finally {
+      db.run('PRAGMA foreign_keys = ON;');
+    }
+
+    // 4. Verify SQLite integrity & zero FK violations, then persist atomically to disk
+    const integrityRes = db.exec('PRAGMA integrity_check;');
+    const integrityCheck = String(integrityRes?.[0]?.values?.[0]?.[0] || 'unknown');
+    const fkRes = db.exec('PRAGMA foreign_key_check;');
+    const fkViolationsCount = fkRes?.[0]?.values?.length || 0;
+    if (integrityCheck.toLowerCase() !== 'ok' || fkViolationsCount > 0) {
+      throw new Error(`Post-reset SQLite check failed: integrity=${integrityCheck}, fkViolations=${fkViolationsCount}`);
+    }
+
+    persistDatabase();
+    const postDbBytes = fs.readFileSync(dbPath);
+    const postDbSha256 = crypto.createHash('sha256').update(postDbBytes).digest('hex').toUpperCase();
+
+    // 5. Clear uploaded test payment proof screenshots (never touches QR codes in uploads/qr)
+    let deletedScreenshotFilesCount = 0;
+    if (clearUploadedScreenshots) {
+      const proofFiles = listProofScreenshotFiles();
+      for (const fname of proofFiles) {
+        try {
+          fs.unlinkSync(path.join(SCREENSHOTS_UPLOAD_DIR, fname));
+          deletedScreenshotFilesCount += 1;
+        } catch (_) {}
+      }
+    }
+
+    // 6. Capture exact AFTER row counts & build audit table
+    let totalBefore = 0;
+    let totalDeleted = 0;
+    let totalRetained = 0;
+    const tableSummary = [];
+
+    for (const t of allTables) {
+      const before = beforeCounts[t] || 0;
+      const retained = safeCount(db, `SELECT COUNT(*) FROM "${t}"`);
+      const deleted = Math.max(0, before - retained);
+      totalBefore += before;
+      totalDeleted += deleted;
+      totalRetained += retained;
+      if (before > 0 || retained > 0) {
+        tableSummary.push({ table: t, before, deleted, retained });
+      }
+    }
+
+    res.json({
+      success: true,
+      executedAt: nowIso,
+      resetEpoch,
+      backup: {
+        filename: backupFileName,
+        sizeBytes: backupBytes.length,
+        sha256: backupSha256,
+        verifiedSqliteHeader: true,
+      },
+      postResetDatabase: {
+        file: 'server/data/magizh.sqlite',
+        sizeBytes: postDbBytes.length,
+        sha256: postDbSha256,
+        integrityCheck,
+        fkViolationsCount,
+      },
+      deletedScreenshotFilesCount,
+      totals: {
+        totalTables: allTables.length,
+        totalBefore,
+        totalDeleted,
+        totalRetained,
+      },
+      tableSummary,
+      liveCounts: buildLiveDatabaseCounts(db),
+      message: `Complete Test Data Cleanup finished cleanly! ${totalDeleted} test rows deleted, ${deletedScreenshotFilesCount} proof images removed, 0 test members remaining. Pre-reset backup saved as ${backupFileName}.`,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });

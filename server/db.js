@@ -20,6 +20,10 @@ export function getDb() {
   return db;
 }
 
+export function getDbFilePath() {
+  return DB_FILE;
+}
+
 /**
  * Saves current SQLite memory state to persistent disk file atomically.
  */
