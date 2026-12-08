@@ -314,100 +314,103 @@ export function initMembershipSchema() {
       }
     }
 
-    // Ensure Master Accounts (Karthik & Sathya) from Live Screenshots exist with exact profile & addresses
-    const nowIso = new Date().toISOString();
+    // Legacy Screenshot Demo Accounts (Karthik & Sathya) are strictly opt-in via env flag
+    // so clean/reset Staging or Production databases NEVER resurrect test accounts on restart!
+    if (process.env.MAGIZH_ENABLE_LEGACY_DEMO_SEED === 'true') {
+      const nowIso = new Date().toISOString();
 
-    // 1. Karthik (9790151709)
-    const karthikRes = db.exec("SELECT id, addresses_json, bank_name FROM users WHERE mobile = '9790151709'");
-    const karthikAddr = JSON.stringify([{
-      id: 'addr-karthik-1',
-      name: 'Karthik',
-      phone: '9790151709',
-      addressLine: '38, Kottai colony, PO: Namakkal H.O',
-      district: 'Namakkal',
-      pinCode: '637001',
-      state: 'Tamil Nadu',
-      landmark: '',
-      isDefault: true,
-      tag: 'Home',
-    }]);
+      // 1. Karthik (9790151709)
+      const karthikRes = db.exec("SELECT id, addresses_json, bank_name FROM users WHERE mobile = '9790151709'");
+      const karthikAddr = JSON.stringify([{
+        id: 'addr-karthik-1',
+        name: 'Karthik',
+        phone: '9790151709',
+        addressLine: '38, Kottai colony, PO: Namakkal H.O',
+        district: 'Namakkal',
+        pinCode: '637001',
+        state: 'Tamil Nadu',
+        landmark: '',
+        isDefault: true,
+        tag: 'Home',
+      }]);
 
-    if (karthikRes[0] && karthikRes[0].values[0]) {
-      const kId = karthikRes[0].values[0][0];
-      const curAddr = karthikRes[0].values[0][1];
-      const curBank = karthikRes[0].values[0][2];
-      const addrToSet = (!curAddr || curAddr === '[]') ? karthikAddr : curAddr;
-      db.run(`
-        UPDATE users SET
-          name = 'Karthik',
-          customer_code = 'MAG-CUST-63171',
-          member_id = 'MC63171',
-          referral_code = 'MAG-REF-822',
-          email = 'magizhcafee@gmail.com',
-          addresses_json = ?,
-          bank_name = COALESCE(?, 'HDFC Bank'),
-          account_holder_name = COALESCE(account_holder_name, 'Karthik'),
-          account_number = COALESCE(account_number, '50100492815678'),
-          ifsc_code = COALESCE(ifsc_code, 'HDFC0001234'),
-          upi_id = COALESCE(upi_id, '9790151709@upi')
-        WHERE id = ?
-      `, [addrToSet, curBank, kId]);
-      db.run("INSERT OR REPLACE INTO coin_accounts (customer_id, available_balance, total_earned, total_redeemed, pending_balance, reversed_balance) VALUES (?, 0, 366, 366, 0, 0)", [kId]);
-      db.run("INSERT OR REPLACE INTO reward_coin_wallets (user_id, member_id, available_coins, total_earned, total_redeemed, updated_at) VALUES (?, 'MC63171', 0, 366, 366, ?)", [kId, nowIso]);
+      if (karthikRes[0] && karthikRes[0].values[0]) {
+        const kId = karthikRes[0].values[0][0];
+        const curAddr = karthikRes[0].values[0][1];
+        const curBank = karthikRes[0].values[0][2];
+        const addrToSet = (!curAddr || curAddr === '[]') ? karthikAddr : curAddr;
+        db.run(`
+          UPDATE users SET
+            name = 'Karthik',
+            customer_code = 'MAG-CUST-63171',
+            member_id = 'MC63171',
+            referral_code = 'MAG-REF-822',
+            email = 'magizhcafee@gmail.com',
+            addresses_json = ?,
+            bank_name = COALESCE(?, 'HDFC Bank'),
+            account_holder_name = COALESCE(account_holder_name, 'Karthik'),
+            account_number = COALESCE(account_number, '50100492815678'),
+            ifsc_code = COALESCE(ifsc_code, 'HDFC0001234'),
+            upi_id = COALESCE(upi_id, '9790151709@upi')
+          WHERE id = ?
+        `, [addrToSet, curBank, kId]);
+        db.run("INSERT OR REPLACE INTO coin_accounts (customer_id, available_balance, total_earned, total_redeemed, pending_balance, reversed_balance) VALUES (?, 0, 366, 366, 0, 0)", [kId]);
+        db.run("INSERT OR REPLACE INTO reward_coin_wallets (user_id, member_id, available_coins, total_earned, total_redeemed, updated_at) VALUES (?, 'MC63171', 0, 366, 366, ?)", [kId, nowIso]);
+      }
+
+      // 2. Sathya (9600680468)
+      const sathyaRes = db.exec("SELECT id FROM users WHERE mobile = '9600680468'");
+      const sathyaAddr = JSON.stringify([{
+        id: 'addr-sathya-1',
+        name: 'Sathya',
+        phone: '9600680468',
+        addressLine: '38, Kottai colony, PO: Namakkal H.O',
+        district: 'Namakkal',
+        pinCode: '637001',
+        state: 'Tamil Nadu',
+        landmark: '',
+        isDefault: true,
+        tag: 'Home',
+      }]);
+
+      const sId = (sathyaRes[0] && sathyaRes[0].values[0]) ? sathyaRes[0].values[0][0] : 'user_sathya_15452';
+      const sHash = crypto.createHash('sha256').update('password123').digest('hex');
+
+      if (!sathyaRes[0] || !sathyaRes[0].values[0]) {
+        db.run(`
+          INSERT INTO users (
+            id, mobile, name, email, password_hash, role, customer_code, referral_code,
+            addresses_json, created_at, status, member_id, membership_status,
+            bank_name, account_holder_name, account_number, ifsc_code, upi_id
+          ) VALUES (
+            ?, '9600680468', 'Sathya', 'sweetsathya62@gmail.com', ?, 'customer', 'MAG-CUST-15452', 'MAG-REF-213',
+            ?, ?, 'active', 'MC15452', 'INACTIVE',
+            'State Bank of India', 'Sathya', '302948195678', 'SBIN0001420', '9600680468@upi'
+          )
+        `, [sId, sHash, sathyaAddr, nowIso]);
+      } else {
+        db.run(`
+          UPDATE users SET
+            name = 'Sathya',
+            customer_code = 'MAG-CUST-15452',
+            member_id = 'MC15452',
+            referral_code = 'MAG-REF-213',
+            email = 'sweetsathya62@gmail.com',
+            addresses_json = ?,
+            bank_name = 'State Bank of India',
+            account_holder_name = 'Sathya',
+            account_number = '302948195678',
+            ifsc_code = 'SBIN0001420',
+            upi_id = '9600680468@upi'
+          WHERE id = ?
+        `, [sathyaAddr, sId]);
+      }
+
+      db.run("INSERT OR REPLACE INTO coin_accounts (customer_id, available_balance, total_earned, total_redeemed, pending_balance, reversed_balance) VALUES (?, 509, 1224, 715, 0, 0)", [sId]);
+      db.run("INSERT OR REPLACE INTO shopping_cash_wallets (user_id, member_id, available_balance, total_credited, total_spent, updated_at) VALUES (?, 'MC15452', 0.0, 0.0, 0.0, ?)", [sId, nowIso]);
+      db.run("INSERT OR REPLACE INTO reward_coin_wallets (user_id, member_id, available_coins, total_earned, total_redeemed, updated_at) VALUES (?, 'MC15452', 509, 1224, 715, ?)", [sId, nowIso]);
+      db.run("INSERT OR REPLACE INTO withdrawal_cash_wallets (user_id, member_id, available_balance, total_commission_earned, total_withdrawn, pending_withdrawal, updated_at) VALUES (?, 'MC15452', 0.0, 0.0, 0.0, 0.0, ?)", [sId, nowIso]);
     }
-
-    // 2. Sathya (9600680468)
-    const sathyaRes = db.exec("SELECT id FROM users WHERE mobile = '9600680468'");
-    const sathyaAddr = JSON.stringify([{
-      id: 'addr-sathya-1',
-      name: 'Sathya',
-      phone: '9600680468',
-      addressLine: '38, Kottai colony, PO: Namakkal H.O',
-      district: 'Namakkal',
-      pinCode: '637001',
-      state: 'Tamil Nadu',
-      landmark: '',
-      isDefault: true,
-      tag: 'Home',
-    }]);
-
-    const sId = (sathyaRes[0] && sathyaRes[0].values[0]) ? sathyaRes[0].values[0][0] : 'user_sathya_15452';
-    const sHash = crypto.createHash('sha256').update('password123').digest('hex');
-
-    if (!sathyaRes[0] || !sathyaRes[0].values[0]) {
-      db.run(`
-        INSERT INTO users (
-          id, mobile, name, email, password_hash, role, customer_code, referral_code,
-          addresses_json, created_at, status, member_id, membership_status,
-          bank_name, account_holder_name, account_number, ifsc_code, upi_id
-        ) VALUES (
-          ?, '9600680468', 'Sathya', 'sweetsathya62@gmail.com', ?, 'customer', 'MAG-CUST-15452', 'MAG-REF-213',
-          ?, ?, 'active', 'MC15452', 'INACTIVE',
-          'State Bank of India', 'Sathya', '302948195678', 'SBIN0001420', '9600680468@upi'
-        )
-      `, [sId, sHash, sathyaAddr, nowIso]);
-    } else {
-      db.run(`
-        UPDATE users SET
-          name = 'Sathya',
-          customer_code = 'MAG-CUST-15452',
-          member_id = 'MC15452',
-          referral_code = 'MAG-REF-213',
-          email = 'sweetsathya62@gmail.com',
-          addresses_json = ?,
-          bank_name = 'State Bank of India',
-          account_holder_name = 'Sathya',
-          account_number = '302948195678',
-          ifsc_code = 'SBIN0001420',
-          upi_id = '9600680468@upi'
-        WHERE id = ?
-      `, [sathyaAddr, sId]);
-    }
-
-    db.run("INSERT OR REPLACE INTO coin_accounts (customer_id, available_balance, total_earned, total_redeemed, pending_balance, reversed_balance) VALUES (?, 509, 1224, 715, 0, 0)", [sId]);
-    db.run("INSERT OR REPLACE INTO shopping_cash_wallets (user_id, member_id, available_balance, total_credited, total_spent, updated_at) VALUES (?, 'MC15452', 0.0, 0.0, 0.0, ?)", [sId, nowIso]);
-    db.run("INSERT OR REPLACE INTO reward_coin_wallets (user_id, member_id, available_coins, total_earned, total_redeemed, updated_at) VALUES (?, 'MC15452', 509, 1224, 715, ?)", [sId, nowIso]);
-    db.run("INSERT OR REPLACE INTO withdrawal_cash_wallets (user_id, member_id, available_balance, total_commission_earned, total_withdrawn, pending_withdrawal, updated_at) VALUES (?, 'MC15452', 0.0, 0.0, 0.0, 0.0, ?)", [sId, nowIso]);
 
     persistDatabase();
     console.log('[Unified Membership] Schema initialized with Three-Wallet system & audit indexes.');

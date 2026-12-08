@@ -16,30 +16,30 @@ export const mgApiRouter = express.Router();
 export function buildIncomeDisplaySummary(memberId, walletsObj = null) {
   const cleanId = (memberId || '').trim().toUpperCase();
   const wallets = walletsObj || mgWalletService.getWallets(cleanId);
-  const referralIncome = Number(wallets?.withdrawalCashBalance || 0);
+  let wdDash = null;
+  try {
+    wdDash = mgMultiPlanService.buildMemberWithdrawalAndIncomeDashboard(cleanId, 'ALL');
+  } catch (_) {}
 
-  let levelIncentiveIncome = 0;
+  const referralIncome = wdDash
+    ? Number(wdDash.referralSummary.availableForWithdrawal || 0)
+    : Number(wallets?.withdrawalCashBalance || 0);
+  const levelIncentiveIncome = wdDash
+    ? Number(wdDash.levelProcessingSummary.totalEarned || 0)
+    : 0;
+  const totalIncomeDisplay = wdDash
+    ? Number(wdDash.statusBreakdown.totalEarned || 0)
+    : Math.round((levelIncentiveIncome + referralIncome) * 100) / 100;
+
   let currentLevelEligibility = null;
   let currentLevel = 1;
   try {
     const overview = mgSeniorityQueueService.getMemberIncentiveOverview(cleanId);
     if (overview) {
-      levelIncentiveIncome = Number(overview.balances?.approvedIncentive || 0);
       currentLevelEligibility = overview.currentLevelEligibility || null;
       currentLevel = overview.currentLevelEligibility?.levelNumber || 1;
     }
-    // Include approved unpaid slot incentives across all multi-plan enrollments (never double-counting backfilled Starter)
-    const db = getDb();
-    if (db) {
-      const mpSum = db.exec(
-        "SELECT COALESCE(SUM(incentive_amount), 0) FROM mg_plan_slot_records WHERE UPPER(member_id) = ? AND admin_review_status = 'APPROVED' AND payment_status != 'CASH_PAID'",
-        [cleanId]
-      )[0]?.values[0]?.[0] || 0;
-      levelIncentiveIncome = Math.max(levelIncentiveIncome, Number(mpSum || 0));
-    }
   } catch (_) {}
-
-  const totalIncomeDisplay = Math.round((levelIncentiveIncome + referralIncome) * 100) / 100;
 
   return {
     isDisplayOnly: true,
@@ -48,7 +48,10 @@ export function buildIncomeDisplaySummary(memberId, walletsObj = null) {
     totalIncomeDisplay,
     referralMinWithdrawal: 500,
     referralWithdrawalEligible: referralIncome >= 500,
-    levelWithdrawalEligible: Boolean(currentLevelEligibility?.isEligible),
+    levelWithdrawalEligible: Boolean(wdDash ? wdDash.levelProcessingSummary.availableForWithdrawal > 0 : currentLevelEligibility?.isEligible),
+    statusBreakdown: wdDash?.statusBreakdown || null,
+    referralSummary: wdDash?.referralSummary || null,
+    levelProcessingSummary: wdDash?.levelProcessingSummary || null,
     currentLevel,
     currentLevelEligibility
   };
@@ -1199,8 +1202,11 @@ mgApiRouter.post('/admin/plan-upgrades/pay', requireUnifiedAdminAuth, (req, res)
   try {
     const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
     const { requestCode, utr, remarks } = req.body || {};
-    const result = mgMultiPlanService.recordPlanUpgradePayout(requestCode, utr, adminId, remarks);
-    res.json(result);
+    const cleanCode = String(requestCode || '').trim();
+    const result = cleanCode.startsWith('PL-REQ-')
+      ? mgMultiPlanService.recordPlanUpgradePayout(cleanCode, utr, adminId, remarks)
+      : mgSeniorityQueueService.recordCashPayment(cleanCode, utr, adminId, remarks);
+    res.json({ success: true, ...result });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
@@ -1689,12 +1695,23 @@ mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
         LIMIT 100
       `, [cleanMemberId]));
 
+      const allFiveLevelLedger = rowsToArr(db.exec(`
+        SELECT l.*, COALESCE(p.plan_name, l.plan_id) AS plan_name, COALESCE(p.plan_code, '') AS plan_code, m.name AS source_member_name
+        FROM mg_five_level_referral_ledger l
+        LEFT JOIN mg_membership_plans p ON p.plan_id = l.plan_id
+        LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(l.source_member_id)
+        WHERE UPPER(l.beneficiary_member_id) = ?
+        ORDER BY l.ledger_id DESC
+        LIMIT 200
+      `, [cleanMemberId]));
+
       return res.json({
         success: true,
         scope: 'ALL',
         plans: allPlans,
         referral: baseSummary,
-        planAttributions: allAttribs
+        planAttributions: allAttribs,
+        fiveLevelLedger: allFiveLevelLedger
       });
     }
 
@@ -1723,8 +1740,9 @@ mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
     `, [plan.plan_id, cleanMemberId]));
 
     const planFiveLevelLedger = rowsToArr(db.exec(`
-      SELECT l.*, m.name AS source_member_name
+      SELECT l.*, COALESCE(p.plan_name, l.plan_id) AS plan_name, COALESCE(p.plan_code, '') AS plan_code, m.name AS source_member_name
       FROM mg_five_level_referral_ledger l
+      LEFT JOIN mg_membership_plans p ON p.plan_id = l.plan_id
       LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(l.source_member_id)
       WHERE l.plan_id = ? AND UPPER(l.beneficiary_member_id) = ?
       ORDER BY l.ledger_id DESC
@@ -1732,18 +1750,25 @@ mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
 
     const planFiveLevelConfig = mgMultiPlanService.getPlanFiveLevelConfig(plan.plan_id);
     const activePlanDirectCount = planEnrolledReferrals.filter((r) => r.enrollment_status === 'ACTIVE' || r.enrollment_status === 'GRACE_PERIOD').length;
-    const planCommissionEarned = planAttributions
+    const ledgerEarned = planFiveLevelLedger
+      .filter((l) => l.commission_status === 'CREDITED' || l.commission_status === 'PAID')
+      .reduce((s, l) => s + Number(l.commission_amount || 0), 0);
+    const attrEarned = planAttributions
       .filter((a) => a.commission_status === 'CREDITED' || a.commission_status === 'PAID')
       .reduce((s, a) => s + Number(a.commission_amount || 0), 0);
+    const planCommissionEarned = Math.max(ledgerEarned, attrEarned);
+    const eligibleCalculationBase = plan.plan_id === 'PLAN_STARTER_1100' ? 1000 : Number(plan.joining_amount || 0);
 
     res.json({
       success: true,
       scope: 'PLAN',
-      plan: { plan_id: plan.plan_id, plan_code: plan.plan_code, plan_name: plan.plan_name, joining_amount: plan.joining_amount },
+      plan: { plan_id: plan.plan_id, plan_code: plan.plan_code, plan_name: plan.plan_name, joining_amount: plan.joining_amount, eligible_base_amount: eligibleCalculationBase },
       plans: allPlans,
       planReferralSummary: {
         planId: plan.plan_id,
         planName: plan.plan_name,
+        joiningAmount: Number(plan.joining_amount || 0),
+        eligibleBaseAmount: eligibleCalculationBase,
         totalPlanReferrals: planEnrolledReferrals.length,
         activePlanReferrals: activePlanDirectCount,
         planCommissionEarned: Math.round(planCommissionEarned * 100) / 100,
@@ -1813,11 +1838,16 @@ mgApiRouter.get('/wallets-plan-aware/:memberId', (req, res) => {
       `, [cleanMemberId]));
     }
 
+    const withdrawalDashboard = mgMultiPlanService.buildMemberWithdrawalAndIncomeDashboard(cleanMemberId, planId);
+    const incomeSummary = buildIncomeDisplaySummary(cleanMemberId, wallets);
+
     res.json({
       success: true,
       planId,
       wallets,
       transactions,
+      incomeSummary,
+      withdrawalDashboard,
       planWiseIncome: dash?.planWiseIncome || [],
       consolidatedSummary: dash?.consolidatedSummary || null,
       withdrawalHistory: [...planUpgradeWithdrawals, ...legacyWithdrawals],
@@ -1826,7 +1856,8 @@ mgApiRouter.get('/wallets-plan-aware/:memberId', (req, res) => {
         plan_code: c.plan.plan_code,
         plan_name: c.plan.plan_name,
         joining_amount: c.plan.joining_amount,
-        displayStatus: c.displayStatus
+        displayStatus: c.displayStatus,
+        sequentialUnlock: c.sequentialUnlock
       }))
     });
   } catch (err) {

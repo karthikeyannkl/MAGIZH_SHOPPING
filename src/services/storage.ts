@@ -644,7 +644,7 @@ export const StorageService = {
 
   // Users & Auth
   getUsers(): User[] {
-    return getStorage<User[]>(KEYS.USERS, SEED_USERS);
+    return getStorage<User[]>(KEYS.USERS, []);
   },
 
   findUserByEmail(email: string): User | undefined {
@@ -1666,23 +1666,44 @@ export const StorageService = {
         } catch (_) {}
       }
 
-      // 5. Orders from backend database (Authoritative merge)
+      // 0. Detect backend database reset epoch and purge stale browser localStorage caches immediately!
+      const healthRes = await fetch('/api/health?_t=' + Date.now(), { cache: 'no-store' }).catch(() => null);
+      if (healthRes && healthRes.ok) {
+        const healthData = await healthRes.json().catch(() => null);
+        const serverEpoch = healthData?.dbResetEpoch;
+        if (serverEpoch) {
+          const prevEpoch = localStorage.getItem('magizh_db_reset_epoch');
+          if (prevEpoch && prevEpoch !== serverEpoch) {
+            [
+              KEYS.USERS,
+              KEYS.ORDERS,
+              KEYS.COIN_ACCOUNTS,
+              KEYS.COIN_TRANSACTIONS,
+              KEYS.MANUAL_COIN_REQUESTS,
+              KEYS.REFERRAL_RECORDS,
+              KEYS.AUDIT_LOGS,
+              KEYS.CART,
+              'magizh_unified_mg_status',
+            ].forEach((k) => localStorage.removeItem(k));
+            emit('ordersChanged', []);
+          }
+          localStorage.setItem('magizh_db_reset_epoch', serverEpoch);
+        }
+      }
+
+      // 5. Orders from backend database (Authoritative replacement — never resurrect deleted/reset orders from localStorage!)
       const orderUrl = currentUser && currentUser.id && !currentUser.isGuest
         ? `/api/orders?customerId=${encodeURIComponent(currentUser.id)}&mobile=${encodeURIComponent(currentUser.mobile || '')}`
         : '/api/orders';
-      const ordRes = await fetch(orderUrl).catch(() => null);
+      const ordRes = await fetch(orderUrl, { cache: 'no-store' }).catch(() => null);
       if (ordRes && ordRes.ok) {
         const data = await ordRes.json();
         if (data.orders && Array.isArray(data.orders)) {
-          const existingOrders = this.getOrders();
-          const orderMap = new Map();
-          existingOrders.forEach((o: Order) => orderMap.set(o.id, o));
-          data.orders.forEach((o: Order) => orderMap.set(o.id, o));
-          const merged = Array.from(orderMap.values()).sort(
+          const sorted = [...data.orders].sort(
             (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
           );
-          setStorage(KEYS.ORDERS, merged);
-          emit('ordersChanged', merged);
+          setStorage(KEYS.ORDERS, sorted);
+          emit('ordersChanged', sorted);
         }
       }
 

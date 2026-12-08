@@ -5,7 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { initDatabase, persistDatabase } from './db.js';
+import { initDatabase, persistDatabase, getDb } from './db.js';
 import { apiRouter } from './api.js';
 import { backupService } from './backupService.js';
 import { initMgMembershipSchema } from './mg/mgSchema.js';
@@ -35,14 +35,23 @@ app.use('/uploads', express.static(UPLOADS_DIR));
 
 // Unified Health Check
 app.get(['/healthz', '/health', '/api/health'], (req, res) => {
+  let dbResetEpoch = 'v6-default';
+  try {
+    const db = getDb();
+    if (db) {
+      const r = db.exec("SELECT value_json FROM store_settings WHERE key = 'db_reset_epoch'");
+      if (r[0]?.values?.[0]?.[0]) dbResetEpoch = String(r[0].values[0][0]);
+    }
+  } catch (_) {}
   res.status(200).json({
     status: 'healthy',
     service: 'MAGIZH SHOPPING + MG MEMBERSHIP Unified Backend',
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
     database: 'connected',
+    dbResetEpoch,
     modules: ['shopping', 'mg-membership'],
-    version: '2.0.0',
+    version: '6.0.0',
   });
 });
 

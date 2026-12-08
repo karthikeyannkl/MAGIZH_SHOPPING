@@ -358,6 +358,12 @@ function seedOriginalStarterPlanAndBackfill(db) {
   if (qRes[0]) {
     for (const row of qRes[0].values) {
       const [lvl, memberId, userId, senNum, appTs, slotsEarned, curProg, counted, isHead, qStatus, cat] = row;
+      // Never duplicate queue rows that already exist for this (plan, level, member)
+      const qExists = db.exec(
+        'SELECT 1 FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND UPPER(member_id) = UPPER(?) LIMIT 1',
+        [ORIGINAL_STARTER_PLAN_ID, lvl, memberId]
+      );
+      if (qExists[0] && qExists[0].values[0]) continue;
       const enrollmentId = `ENR-STARTER-${memberId}`;
       db.run(`
         INSERT OR IGNORE INTO mg_plan_seniority_queues (
@@ -382,6 +388,13 @@ function seedOriginalStarterPlanAndBackfill(db) {
   if (sRes[0]) {
     for (const row of sRes[0].values) {
       const [lvl, memberId, slotNum, reqCnt, compCnt, openAt, incAmt, eligSt, admRev, paySt, payDate, payUtr, admRem, cat] = row;
+      // Never duplicate slots that already exist in mg_plan_slot_records for this (plan, level, member, slot_number)!
+      const alreadyExists = db.exec(
+        'SELECT 1 FROM mg_plan_slot_records WHERE plan_id = ? AND level_number = ? AND UPPER(member_id) = UPPER(?) AND slot_number = ? LIMIT 1',
+        [ORIGINAL_STARTER_PLAN_ID, lvl, memberId, slotNum]
+      );
+      if (alreadyExists[0] && alreadyExists[0].values[0]) continue;
+
       const enrollmentId = `ENR-STARTER-${memberId}`;
       const qLookup = db.exec(
         'SELECT queue_id FROM mg_plan_seniority_queues WHERE plan_id = ? AND level_number = ? AND enrollment_id = ?',

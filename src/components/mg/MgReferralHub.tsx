@@ -10,6 +10,7 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
   const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
   const [plans, setPlans] = useState<any[]>([]);
   const [referralData, setReferralData] = useState<any | null>(null);
+  const [allFiveLevelLedger, setAllFiveLevelLedger] = useState<any[]>([]);
   const [planScopedData, setPlanScopedData] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -31,6 +32,7 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
         if (Array.isArray(data.plans)) setPlans(data.plans);
         if (data.scope === 'ALL') {
           setReferralData(data.referral);
+          setAllFiveLevelLedger(data.fiveLevelLedger || []);
           setPlanScopedData(null);
         } else {
           setPlanScopedData(data.planReferralSummary);
@@ -190,6 +192,86 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
             </div>
           </div>
 
+          {/* PLAN-SPECIFIC ADMIN-CONFIGURED 5-LEVEL REFERRAL PERCENTAGES & ELIGIBLE BASE */}
+          {planScopedData.fiveLevelConfig && (
+            <div className="bg-white rounded-3xl border border-cream-200 p-5 space-y-3 shadow-2xs text-xs" data-testid="plan-five-level-rates-card">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-darkbrown-900">
+                    {planScopedData.planName} — Admin-Configured 5-Level Referral Percentages
+                  </h4>
+                  <p className="text-[11px] text-gray-500">
+                    Calculated strictly on <strong>{planScopedData.planName}</strong> Eligible Base Amount: <strong className="font-mono text-darkbrown-900">₹{Number(planScopedData.eligibleBaseAmount || 0).toLocaleString('en-IN')}</strong> (Never uses another plan&apos;s rate).
+                  </p>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-black self-start sm:self-auto ${planScopedData.referralPayoutEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                  {planScopedData.referralPayoutEnabled ? 'Payout Active' : 'Compliance Tracked Hold'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {([1, 2, 3, 4, 5] as const).map((lvl) => {
+                  const cfgL = planScopedData.fiveLevelConfig;
+                  const pct = Number(cfgL[`l${lvl}_percent`] || 0);
+                  const en = Boolean(cfgL[`l${lvl}_enabled`]);
+                  const base = Number(planScopedData.eligibleBaseAmount || 0);
+                  const calcAmt = en && pct > 0 ? Math.round(((base * pct) / 100) * 100) / 100 : 0;
+                  return (
+                    <div key={lvl} className={`p-3 rounded-2xl border text-center ${en && pct > 0 ? 'bg-emerald-50/60 border-emerald-200' : 'bg-gray-50 border-gray-200'}`}>
+                      <span className="text-[10px] font-black uppercase text-gray-500 block">Level {lvl}</span>
+                      <span className="text-base font-mono font-black text-darkbrown-900 block mt-0.5">{pct}%</span>
+                      <span className="text-[10px] font-mono font-bold text-emerald-800 block">
+                        {en && pct > 0 ? `₹${calcAmt.toLocaleString('en-IN')} / join` : '0% (Disabled)'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* PLAN-SPECIFIC 5-LEVEL REFERRAL TRANSACTION HISTORY */}
+          <div className="bg-white rounded-3xl border border-cream-200 p-5 space-y-3 shadow-2xs text-xs">
+            <h4 className="text-sm font-black text-darkbrown-900">
+              {planScopedData.planName} — Five-Level Referral Income History ({(planScopedData.fiveLevelLedger || []).length})
+            </h4>
+            {(planScopedData.fiveLevelLedger || []).length === 0 ? (
+              <p className="text-center py-5 text-gray-400">
+                No 5-level referral commission transactions recorded for {planScopedData.planName} yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-cream-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-emerald-50 text-emerald-950 font-black">
+                    <tr>
+                      <th className="p-2.5">Plan Name</th>
+                      <th className="p-2.5">Level</th>
+                      <th className="p-2.5">Source Member</th>
+                      <th className="p-2.5 text-right">Eligible Amount</th>
+                      <th className="p-2.5 text-right">Percentage</th>
+                      <th className="p-2.5 text-right">Calculated Income</th>
+                      <th className="p-2.5">Status</th>
+                      <th className="p-2.5 text-right">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cream-100">
+                    {planScopedData.fiveLevelLedger.map((r: any) => (
+                      <tr key={r.ledger_id} className="hover:bg-cream-50">
+                        <td className="p-2.5 font-black text-darkbrown-900">{r.plan_name || planScopedData.planName}</td>
+                        <td className="p-2.5 font-black text-amber-800">Level {r.referral_level}</td>
+                        <td className="p-2.5 font-mono text-gray-700">{r.source_member_id}</td>
+                        <td className="p-2.5 font-mono text-right">₹{Number(r.base_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="p-2.5 font-mono text-right font-bold">{Number(r.commission_rate_percent || 0)}%</td>
+                        <td className="p-2.5 font-mono font-black text-right text-emerald-700">₹{Number(r.commission_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="p-2.5"><span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">{r.commission_status}</span></td>
+                        <td className="p-2.5 text-right text-gray-500">{r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           <div className="bg-white rounded-3xl border border-cream-200 p-5 space-y-3 shadow-2xs text-xs">
             <h4 className="text-sm font-black text-darkbrown-900">
               {planScopedData.planName} — Referred Member Enrollments (Isolated to This Plan)
@@ -293,7 +375,7 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
                           : 'bg-cream-50 text-darkbrown-800 border-cream-200 hover:bg-cream-100'
                       }`}
                     >
-                      Level {lvl} ({cnt}) {lvl === 5 && !info.enabled ? '• 0%' : `• ₹${info.flat}`}
+                      Level {lvl} ({cnt}) {lvl === 5 && !info.enabled ? '• 0% (OFF)' : `• ${info.rate}%`}
                     </button>
                   );
                 })}
@@ -332,6 +414,49 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
                         <td className="p-3 text-gray-500 text-[11px]">
                           {m.created_at ? new Date(m.created_at).toLocaleDateString('en-IN') : '—'}
                         </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* CONSOLIDATED 5-LEVEL REFERRAL TRANSACTION HISTORY ACROSS ALL 4 PLANS */}
+          <div className="bg-white rounded-3xl border border-cream-200 p-5 space-y-3 shadow-2xs text-xs">
+            <h4 className="text-sm font-black text-darkbrown-900">
+              All Plans — Five-Level Referral Income History (L1–L5 • {allFiveLevelLedger.length})
+            </h4>
+            {allFiveLevelLedger.length === 0 ? (
+              <p className="text-center py-5 text-gray-400">
+                No 5-level referral commission transactions recorded yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-cream-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-emerald-50 text-emerald-950 font-black">
+                    <tr>
+                      <th className="p-2.5">Plan Name</th>
+                      <th className="p-2.5">Level</th>
+                      <th className="p-2.5">Source Member</th>
+                      <th className="p-2.5 text-right">Eligible Amount</th>
+                      <th className="p-2.5 text-right">Percentage</th>
+                      <th className="p-2.5 text-right">Calculated Income</th>
+                      <th className="p-2.5">Status</th>
+                      <th className="p-2.5 text-right">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cream-100">
+                    {allFiveLevelLedger.map((r: any) => (
+                      <tr key={r.ledger_id} className="hover:bg-cream-50">
+                        <td className="p-2.5 font-black text-darkbrown-900">{r.plan_name}</td>
+                        <td className="p-2.5 font-black text-amber-800">Level {r.referral_level}</td>
+                        <td className="p-2.5 font-mono text-gray-700">{r.source_member_id}</td>
+                        <td className="p-2.5 font-mono text-right">₹{Number(r.base_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="p-2.5 font-mono text-right font-bold">{Number(r.commission_rate_percent || 0)}%</td>
+                        <td className="p-2.5 font-mono font-black text-right text-emerald-700">₹{Number(r.commission_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="p-2.5"><span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">{r.commission_status}</span></td>
+                        <td className="p-2.5 text-right text-gray-500">{r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : '—'}</td>
                       </tr>
                     ))}
                   </tbody>

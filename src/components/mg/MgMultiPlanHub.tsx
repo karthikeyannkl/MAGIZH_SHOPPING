@@ -45,8 +45,9 @@ const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
   PENDING_PAYMENT: { label: 'Payment Pending', cls: 'bg-blue-100 text-blue-800 border-blue-300' },
   EXPIRED: { label: 'Expired', cls: 'bg-red-100 text-red-800 border-red-300' },
   REJECTED: { label: 'Rejected', cls: 'bg-rose-100 text-rose-800 border-rose-300' },
-  AVAILABLE: { label: 'Not Activated', cls: 'bg-gray-100 text-gray-700 border-gray-300' },
+  AVAILABLE: { label: 'Unlocked', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
   NOT_ACTIVATED: { label: 'Not Activated', cls: 'bg-gray-100 text-gray-700 border-gray-300' },
+  LOCKED: { label: 'Locked (Sequential)', cls: 'bg-slate-200 text-slate-800 border-slate-300' },
 };
 
 export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
@@ -169,6 +170,13 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   };
 
   const handleOpenPaymentPage = (mode: 'BUY' | 'RENEW') => {
+    if (mode === 'BUY' && planDetail?.sequentialUnlock && !planDetail.sequentialUnlock.isUnlocked) {
+      setStatusBanner({
+        text: planDetail.sequentialUnlock.reason || 'Sequential plan progression required: complete the previous plan first.',
+        type: 'error',
+      });
+      return;
+    }
     setStatusBanner(null);
     setPaymentActionMode(mode);
     setUtr('');
@@ -568,10 +576,12 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     const coinInfo = planDetail.coinDetails || {};
     const walletSum = planDetail.walletSummary || {};
     const statusCode = expInfo.status || 'NOT_ACTIVATED';
-    const statusBadge = STATUS_LABEL[statusCode] || STATUS_LABEL.NOT_ACTIVATED;
     const isActive = statusCode === 'ACTIVE' || statusCode === 'GRACE_PERIOD';
     const isPending = statusCode === 'PAYMENT_SUBMITTED' || statusCode === 'PENDING_PAYMENT';
-    const canActivate = statusCode === 'NOT_ACTIVATED' || statusCode === 'AVAILABLE' || statusCode === 'REJECTED';
+    const seqUnlock = planDetail.sequentialUnlock || { isUnlocked: true };
+    const isSeqLocked = !seqUnlock.isUnlocked && !isActive && !isPending;
+    const statusBadge = isSeqLocked ? STATUS_LABEL.LOCKED : (STATUS_LABEL[statusCode] || STATUS_LABEL.NOT_ACTIVATED);
+    const canActivate = !isSeqLocked && (statusCode === 'NOT_ACTIVATED' || statusCode === 'AVAILABLE' || statusCode === 'REJECTED');
     const canRenew = (statusCode === 'GRACE_PERIOD' || statusCode === 'EXPIRED') && !expInfo.isLifetime;
 
     const levelList = planDetail.levelTracking || [];
@@ -646,6 +656,15 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                 </span>
               </div>
 
+              {isSeqLocked && (
+                <div className="p-3 rounded-2xl bg-red-950/60 border border-red-400/50 text-red-100 text-[11px] max-w-sm space-y-1" data-testid="sequential-lock-banner">
+                  <div className="font-black flex items-center gap-1.5 text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>Locked — Complete {seqUnlock.prerequisitePlanName} First</span>
+                  </div>
+                  <p className="text-[11px] leading-snug">{seqUnlock.reason}</p>
+                </div>
+              )}
               {canActivate && (
                 <button
                   type="button"
@@ -1162,27 +1181,34 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
         </button>
       </div>
 
-      {/* FOUR INDEPENDENT PLAN CARDS */}
+      {/* FOUR INDEPENDENT PLAN CARDS (STRICT SEQUENTIAL PROGRESSION: STARTER -> GROWTH -> PREMIUM -> ELITE) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {plansList.map((card: any) => {
+        {plansList.map((card: any, idx: number) => {
           const p = card.plan;
           const enr = card.enrollment;
-          const st = STATUS_LABEL[card.displayStatus] || STATUS_LABEL.AVAILABLE;
+          const seq = card.sequentialUnlock || { isUnlocked: idx === 0, sequenceNumber: idx + 1 };
           const isActive = card.displayStatus === 'ACTIVE' || card.displayStatus === 'GRACE_PERIOD';
+          const isLocked = !seq.isUnlocked && !isActive && card.displayStatus !== 'PAYMENT_SUBMITTED' && card.displayStatus !== 'PENDING_PAYMENT';
+          const st = isLocked ? STATUS_LABEL.LOCKED : (STATUS_LABEL[card.displayStatus] || STATUS_LABEL.AVAILABLE);
           return (
             <div
               key={p.plan_id}
               data-testid={`plan-card-${p.plan_code}`}
+              data-locked={isLocked ? 'true' : 'false'}
               onClick={() => handleOpenPlanPage(p.plan_id)}
-              className={`bg-white rounded-3xl p-5 border-2 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-4 ${
-                isActive ? 'border-emerald-400' : 'border-cream-200 hover:border-amber-400'
+              className={`rounded-3xl p-5 border-2 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-4 ${
+                isActive
+                  ? 'bg-white border-emerald-400'
+                  : isLocked
+                  ? 'bg-slate-50 border-slate-200 opacity-90'
+                  : 'bg-white border-cream-200 hover:border-amber-400'
               }`}
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
-                      {p.plan_code}
+                      STEP {seq.sequenceNumber || idx + 1} • {p.plan_code}
                     </span>
                     <h4 className="text-base font-black text-darkbrown-900">{p.plan_name}</h4>
                   </div>
@@ -1216,6 +1242,12 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                     </strong>
                   </div>
                 </div>
+
+                {isLocked && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900 leading-snug">
+                    🔒 Complete <strong>{seq.prerequisitePlanName}</strong> first to unlock {p.plan_name}.
+                  </div>
+                )}
               </div>
 
               <button
@@ -1227,10 +1259,18 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                 className={`w-full py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                   isActive
                     ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    : isLocked
+                    ? 'bg-slate-200 hover:bg-slate-300 text-slate-700'
                     : 'bg-darkbrown-900 hover:bg-black text-amber-300'
                 }`}
               >
-                <span>{isActive ? `Open ${p.plan_name} Dashboard` : `View ${p.plan_name} & Activate`}</span>
+                <span>
+                  {isActive
+                    ? `Open ${p.plan_name} Dashboard`
+                    : isLocked
+                    ? `Locked • View ${p.plan_name} Rules`
+                    : `View ${p.plan_name} & Activate`}
+                </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

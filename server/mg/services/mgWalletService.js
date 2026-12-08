@@ -166,7 +166,35 @@ export const mgWalletService = {
 
     const wallet = this.getWallets(cleanMemberId);
     if (!wallet || wallet.withdrawalCashBalance < reqAmount) {
-      throw new Error(`Insufficient Referral Income balance. Available: ₹${wallet?.withdrawalCashBalance || 0}, Requested: ₹${reqAmount}`);
+      throw new Error(`Insufficient wallet balance. Available: ₹${wallet?.withdrawalCashBalance || 0}, Requested: ₹${reqAmount}`);
+    }
+
+    // Strict V6 Eligibility Guard: Direct Referral Withdrawal can ONLY withdraw eligible credited Referral Income,
+    // NEVER bypassing Level Tracking eligibility rules to withdraw locked/unqualified Level Processing slots!
+    const refCredited5 = Number(db.exec(
+      "SELECT COALESCE(SUM(commission_amount), 0) FROM mg_five_level_referral_ledger WHERE UPPER(beneficiary_member_id) = ? AND commission_status IN ('CREDITED', 'PAID')",
+      [cleanMemberId]
+    )[0]?.values?.[0]?.[0] || 0);
+    const refCreditedLegacy = Number(db.exec(
+      'SELECT COALESCE(SUM(incentive_amount), 0) FROM mg_four_tier_referral_ledger WHERE UPPER(beneficiary_member_id) = ?',
+      [cleanMemberId]
+    )[0]?.values?.[0]?.[0] || 0);
+    const refWithdrawnOrPending = Number(db.exec(
+      "SELECT COALESCE(SUM(requested_cash_withdrawal), 0) FROM mg_incentive_withdrawal_requests WHERE UPPER(member_id) = ? AND (request_code LIKE 'REF-WD-%' OR admin_remarks = 'REFERRAL_INCOME_CASHOUT') AND admin_review_status != 'REJECTED'",
+      [cleanMemberId]
+    )[0]?.values?.[0]?.[0] || 0);
+    const adminManualCredits = Number(db.exec(
+      "SELECT COALESCE(SUM(amount), 0) FROM mg_unified_wallet_transactions WHERE UPPER(member_id) = ? AND wallet_type = 'WITHDRAWAL_CASH' AND type = 'CREDIT' AND category = 'ADMIN_ADJUSTMENT'",
+      [cleanMemberId]
+    )[0]?.values?.[0]?.[0] || 0);
+    const availableReferralEligible = Math.min(
+      Number(wallet.withdrawalCashBalance || 0),
+      Math.max(0, Math.round((refCredited5 + refCreditedLegacy + adminManualCredits - refWithdrawnOrPending) * 100) / 100)
+    );
+    if (reqAmount > availableReferralEligible) {
+      throw new Error(
+        `Withdrawal blocked by eligibility rules: Eligible Referral Income available for direct withdrawal is ₹${availableReferralEligible} (Requested: ₹${reqAmount}). Locked Level/Seniority Processing incentives require Level Slot + Direct Referral qualification via Option A / Option B and Admin Approval.`
+      );
     }
 
     const {

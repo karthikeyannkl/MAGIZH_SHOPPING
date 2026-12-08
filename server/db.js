@@ -568,9 +568,10 @@ function seedDatabase() {
 
   const defaultPasswordHash = hashPassword('password123');
 
-  // 1. Users
+  // 1. Users (Seed Admin & Partner always; legacy demo customer strictly opt-in)
+  const includeLegacyDemo = process.env.MAGIZH_ENABLE_LEGACY_DEMO_SEED === 'true';
   const users = [
-    {
+    ...(includeLegacyDemo ? [{
       id: 'user-cust-1',
       mobile: '9876543210',
       name: 'Saravanan K',
@@ -594,7 +595,7 @@ function seedDatabase() {
       ]),
       created_at: '2026-01-10T09:00:00Z',
       status: 'active',
-    },
+    }] : []),
     {
       id: 'user-partner-1',
       mobile: '9843210987',
@@ -608,7 +609,7 @@ function seedDatabase() {
       created_at: '2026-01-15T10:00:00Z',
       status: 'active',
     },
-    {
+    ...(includeLegacyDemo ? [{
       id: 'user-sales-1',
       mobile: '9823456789',
       name: 'Anbarasan G',
@@ -620,7 +621,7 @@ function seedDatabase() {
       addresses_json: JSON.stringify([]),
       created_at: '2026-01-05T08:30:00Z',
       status: 'active',
-    },
+    }] : []),
     {
       id: 'user-admin-1',
       mobile: '9999999999',
@@ -644,18 +645,20 @@ function seedDatabase() {
     );
   }
 
-  // 2. Preloaded 800 MG Coins for Saravanan
-  db.run(
-    `INSERT INTO coin_accounts (customer_id, available_balance, total_earned, total_redeemed, pending_balance, reversed_balance)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    ['user-cust-1', 800, 1200, 400, 50, 0]
-  );
+  // 2. Preloaded 800 MG Coins for Saravanan (strictly opt-in legacy demo only)
+  if (includeLegacyDemo) {
+    db.run(
+      `INSERT INTO coin_accounts (customer_id, available_balance, total_earned, total_redeemed, pending_balance, reversed_balance)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      ['user-cust-1', 800, 1200, 400, 50, 0]
+    );
 
-  db.run(
-    `INSERT INTO coin_ledger (id, customer_id, order_id, order_number, type, amount, reason, balance_after, status, timestamp)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ['TXN-INIT-1', 'user-cust-1', null, null, 'credit', 800, 'Preloaded account verification balance', 800, 'completed', '2026-01-10T09:00:00Z']
-  );
+    db.run(
+      `INSERT INTO coin_ledger (id, customer_id, order_id, order_number, type, amount, reason, balance_after, status, timestamp)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['TXN-INIT-1', 'user-cust-1', null, null, 'credit', 800, 'Preloaded account verification balance', 800, 'completed', '2026-01-10T09:00:00Z']
+    );
+  }
 
   // 3. Partner Shops
   const partners = [

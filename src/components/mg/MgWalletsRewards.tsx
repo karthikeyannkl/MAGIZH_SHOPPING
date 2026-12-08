@@ -18,6 +18,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const [availablePlans, setAvailablePlans] = useState<any[]>([]);
   const [planWiseIncome, setPlanWiseIncome] = useState<any[]>([]);
   const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
+  const [withdrawalDashboard, setWithdrawalDashboard] = useState<any | null>(null);
 
   useEffect(() => {
     if (initialFilter) {
@@ -58,6 +59,12 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
         setAvailablePlans(planData.plans || []);
         setPlanWiseIncome(planData.planWiseIncome || []);
         setWithdrawalHistory(planData.withdrawalHistory || []);
+        if (planData.withdrawalDashboard) {
+          setWithdrawalDashboard(planData.withdrawalDashboard);
+        }
+        if (planData.incomeSummary) {
+          setIncomeSummary(planData.incomeSummary);
+        }
       } else if (data.success) {
         setTransactions(data.transactions || []);
       }
@@ -82,8 +89,12 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
       return;
     }
 
-    if ((wallet?.withdrawalCashBalance || 0) < amt) {
-      setWdStatus({ text: `Insufficient balance. Available: ₹${wallet?.withdrawalCashBalance || 0}`, type: 'error' });
+    const eligibleReferralBal = withdrawalDashboard?.referralSummary?.availableForWithdrawal
+      ?? incomeSummary?.referralIncome
+      ?? (wallet?.withdrawalCashBalance || 0);
+
+    if (eligibleReferralBal < amt) {
+      setWdStatus({ text: `Insufficient eligible Referral Income for direct withdrawal. Available: ₹${eligibleReferralBal.toLocaleString('en-IN')}`, type: 'error' });
       return;
     }
 
@@ -227,102 +238,327 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
         </div>
       </div>
 
-      {/* TOTAL INCOME DISPLAY SUMMARY (DISPLAY-ONLY AGGREGATION, SEPARATE ELIGIBILITY) */}
+      {/* V6 WITHDRAWAL & INCOME BREAKDOWN DASHBOARD (REFERRAL + LEVEL/SENIORITY PROCESSING SEPARATE, ZERO DOUBLE-COUNTING) */}
       {(() => {
-        const refIncome = incomeSummary?.referralIncome ?? (wallet?.withdrawalCashBalance || 0);
-        const lvlIncome = incomeSummary?.levelIncentiveIncome ?? 0;
-        const totalIncomeDisplay = incomeSummary?.totalIncomeDisplay ?? (refIncome + lvlIncome);
-        const isReferralEligible = refIncome >= 500;
+        const statusBd = withdrawalDashboard?.statusBreakdown || {
+          pending: 0,
+          approved: (incomeSummary?.referralIncome || 0) + (incomeSummary?.levelIncentiveIncome || 0),
+          availableForWithdrawal: incomeSummary?.referralIncome || 0,
+          paid: 0,
+          totalEarned: incomeSummary?.totalIncomeDisplay || 0,
+        };
+        const refSum = withdrawalDashboard?.referralSummary || {
+          pendingTracked: 0,
+          pendingCashout: 0,
+          totalCredited: incomeSummary?.referralIncome || 0,
+          availableForWithdrawal: incomeSummary?.referralIncome || 0,
+          paid: 0,
+          minWithdrawal: 500,
+          isEligible: (incomeSummary?.referralIncome || 0) >= 500,
+        };
+        const lvlSum = withdrawalDashboard?.levelProcessingSummary || {
+          pending: 0,
+          approvedLocked: incomeSummary?.levelIncentiveIncome || 0,
+          availableForWithdrawal: 0,
+          paid: 0,
+          totalEarned: incomeSummary?.levelIncentiveIncome || 0,
+          planLevelBreakdown: [],
+        };
+        const refAvailable = Number(refSum.availableForWithdrawal || 0);
+        const isReferralEligible = refAvailable >= 500;
+        const planWiseRows = withdrawalDashboard?.planWiseIncomeHistory || [];
+        const seniorityRows = withdrawalDashboard?.seniorityProcessingHistory || [];
+        const fiveLevelRows = withdrawalDashboard?.fiveLevelReferralHistory || [];
 
         return (
-          <div className="bg-white rounded-3xl border border-cream-200 p-5 sm:p-6 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
-              <div>
-                <h3 className="text-sm sm:text-base font-black text-darkbrown-900">
-                  Total Income Overview &amp; Withdrawal Eligibility
-                </h3>
-                <p className="text-[11px] text-gray-500">
-                  Combined display of Level Incentive and Referral Income. Each wallet follows its own independent ledger and withdrawal rules.
-                </p>
-              </div>
-              <span className="px-3 py-1 rounded-full text-[10px] font-black bg-cream-100 text-darkbrown-900 border border-cream-300 self-start sm:self-auto">
-                Display Total Only • Ledgers Kept Separate
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50 to-emerald-100/60 border border-emerald-200">
-                <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-                  Total Income Display
-                </span>
-                <span className="text-2xl font-black text-emerald-950 mt-1 block">
-                  ₹{totalIncomeDisplay.toLocaleString()}
-                </span>
-                <span className="text-[10px] text-emerald-700 font-bold block mt-1">
-                  Level Incentive + Referral Income
+          <div className="space-y-4" data-testid="v6-withdrawal-income-dashboard">
+            <div className="bg-white rounded-3xl border border-cream-200 p-5 sm:p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-darkbrown-900">
+                    Withdrawal &amp; Income Dashboard (Referral + Level / Seniority Processing)
+                  </h3>
+                  <p className="text-[11px] text-gray-500">
+                    Authoritative single-ledger breakdown of Pending, Approved, Available for Withdrawal, and Paid income across all 4 Plans.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto">
+                  Single Ledger • Zero Duplicate Credit
                 </span>
               </div>
 
-              <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200">
-                <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block">
-                  Level Incentive
-                </span>
-                <span className="text-xl font-black text-amber-900 mt-1 block">
-                  ₹{lvlIncome.toLocaleString()}
-                </span>
-                <span className="text-[10px] text-amber-800 block mt-1">
-                  Withdraw in Level Tracking (Slot Completion + 3 Referrals • Option A / B)
-                </span>
+              {/* 4 REQUIRED STATUS CARDS: PENDING | APPROVED | AVAILABLE FOR WITHDRAWAL | PAID */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3" data-testid="withdrawal-status-cards">
+                <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200">
+                  <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider block">Pending</span>
+                  <span className="text-xl font-mono font-black text-amber-950 mt-1 block">
+                    ₹{Number(statusBd.pending || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-amber-800 block mt-0.5">Tracked / Awaiting Admin Approval</span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200">
+                  <span className="text-[10px] font-black text-blue-800 uppercase tracking-wider block">Approved</span>
+                  <span className="text-xl font-mono font-black text-blue-950 mt-1 block">
+                    ₹{Number(statusBd.approved || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-blue-800 block mt-0.5">Credited Referrals + Approved Slots</span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300">
+                  <span className="text-[10px] font-black text-emerald-800 uppercase tracking-wider block">Available for Withdrawal</span>
+                  <span className="text-xl font-mono font-black text-emerald-950 mt-1 block">
+                    ₹{Number(statusBd.availableForWithdrawal || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-emerald-800 font-bold block mt-0.5">Strictly Eligible Amount Only</span>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-cream-50 border border-cream-300">
+                  <span className="text-[10px] font-black text-darkbrown-700 uppercase tracking-wider block">Paid</span>
+                  <span className="text-xl font-mono font-black text-darkbrown-900 mt-1 block">
+                    ₹{Number(statusBd.paid || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-gray-600 block mt-0.5">Settled Bank / Upgrade Payouts</span>
+                </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200">
-                <span className="text-[10px] font-bold text-gray-600 uppercase tracking-wider block">
-                  Referral Income
-                </span>
-                <span className="text-xl font-black text-darkbrown-900 mt-1 block">
-                  ₹{refIncome.toLocaleString()}
-                </span>
-                <span className={`text-[10px] font-bold block mt-1 ${isReferralEligible ? 'text-emerald-700' : 'text-amber-700'}`}>
-                  {isReferralEligible
-                    ? '✓ Eligible for Referral Withdrawal (Min ₹500 met)'
-                    : `Minimum ₹500 required (Need ₹${(500 - refIncome).toLocaleString()} more)`}
-                </span>
-              </div>
-            </div>
-
-            {/* WITHDRAWAL CASH ACTION BANNER */}
-            {isReferralEligible ? (
-              <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2 text-emerald-900 font-bold">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                  <span>
-                    You have <strong>₹{refIncome.toLocaleString()}</strong> available in Referral Income. Eligible for direct bank withdrawal (Min ₹500).
+              {/* CLEAR SEPARATION: REFERRAL INCOME VS LEVEL / SENIORITY PROCESSING INCOME */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-2" data-testid="referral-income-panel">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-darkbrown-900 uppercase">1. Five-Level Referral Income (L1–L5)</span>
+                    <span className="text-base font-mono font-black text-emerald-800">₹{Number(refSum.totalCredited || 0).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-[11px]">
+                    <div className="p-2 rounded-xl bg-white border border-cream-200">
+                      <span className="text-gray-500 block text-[10px]">Pending/Hold</span>
+                      <strong className="font-mono text-amber-800">₹{Number((refSum.pendingTracked || 0) + (refSum.pendingCashout || 0)).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-emerald-200">
+                      <span className="text-gray-500 block text-[10px]">Available</span>
+                      <strong className="font-mono text-emerald-800">₹{refAvailable.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-cream-200">
+                      <span className="text-gray-500 block text-[10px]">Paid</span>
+                      <strong className="font-mono text-darkbrown-900">₹{Number(refSum.paid || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
+                  <span className={`text-[10px] font-bold block ${isReferralEligible ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    {isReferralEligible
+                      ? '✓ Eligible for direct Referral Bank Withdrawal (Min ₹500 met; Admin payout approval required).'
+                      : `Min ₹500 eligible Referral Income required (Need ₹${Math.max(0, 500 - refAvailable).toLocaleString('en-IN')} more).`}
                   </span>
                 </div>
-                <button
-                  onClick={() => setShowWithdrawModal(true)}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-xs shrink-0"
-                >
-                  Request Bank Withdrawal
-                </button>
-              </div>
-            ) : (
-              <div className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>
-                    Referral Income Withdrawal is <strong>disabled</strong> below ₹500 (Current Referral Income: <strong>₹{refIncome.toLocaleString()}</strong>). Level Incentive (<strong>₹{lvlIncome.toLocaleString()}</strong>) follows separate Level Tracking eligibility rules.
+
+                <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2" data-testid="level-processing-income-panel">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-amber-950 uppercase">2. Level / Seniority Processing Income (L1–L7)</span>
+                    <span className="text-base font-mono font-black text-amber-900">₹{Number(lvlSum.totalEarned || 0).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+                    <div className="p-2 rounded-xl bg-white border border-amber-200">
+                      <span className="text-gray-500 block text-[10px]">Pending</span>
+                      <strong className="font-mono text-amber-800">₹{Number(lvlSum.pending || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-blue-200">
+                      <span className="text-gray-500 block text-[10px]">Locked</span>
+                      <strong className="font-mono text-blue-900">₹{Number(lvlSum.approvedLocked || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-emerald-200">
+                      <span className="text-gray-500 block text-[10px]">Eligible</span>
+                      <strong className="font-mono text-emerald-800">₹{Number(lvlSum.availableForWithdrawal || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-cream-200">
+                      <span className="text-gray-500 block text-[10px]">Paid</span>
+                      <strong className="font-mono text-darkbrown-900">₹{Number(lvlSum.paid || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-amber-900 font-bold block">
+                    Level Processing incentives unlock for withdrawal after Plan Slot Completion + Direct Referral Qualification (Option A / B + Admin Approval).
                   </span>
                 </div>
-                <button
-                  type="button"
-                  disabled
-                  className="px-4 py-2 bg-gray-200 text-gray-500 font-black rounded-xl cursor-not-allowed shrink-0"
-                >
-                  Referral Withdrawal Disabled
-                </button>
               </div>
-            )}
+
+              {/* WITHDRAWAL CASH ACTION BANNER */}
+              {isReferralEligible ? (
+                <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <span>
+                      <strong>₹{refAvailable.toLocaleString('en-IN')}</strong> eligible Referral Income is ready for Bank Withdrawal (Min ₹500, subject to Admin approval).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowWithdrawModal(true)}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-xs shrink-0"
+                  >
+                    Request Bank Withdrawal
+                  </button>
+                </div>
+              ) : (
+                <div className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Direct Referral Withdrawal requires <strong>₹500</strong> minimum (Available Referral: <strong>₹{refAvailable.toLocaleString('en-IN')}</strong>). Level Processing Income (<strong>₹{Number(lvlSum.totalEarned || 0).toLocaleString('en-IN')}</strong>; Eligible: <strong>₹{Number(lvlSum.availableForWithdrawal || 0).toLocaleString('en-IN')}</strong>) is settled per Plan &amp; Level via Option A / Option B in Membership Plans.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled
+                    className="px-4 py-2 bg-gray-200 text-gray-500 font-black rounded-xl cursor-not-allowed shrink-0"
+                  >
+                    Withdrawal Locked
+                  </button>
+                </div>
+              )}
+
+              {/* LEVEL PROCESSING PER-PLAN & PER-LEVEL BREAKDOWN */}
+              {(lvlSum.planLevelBreakdown || []).length > 0 && (
+                <div className="pt-2 border-t border-cream-200 space-y-2">
+                  <h4 className="text-xs font-black text-darkbrown-900 uppercase">
+                    Plan-Wise Level Processing Breakdown (Which Plan &amp; Which Level Generated Income)
+                  </h4>
+                  <div className="overflow-x-auto rounded-2xl border border-cream-200">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-cream-100 text-darkbrown-900 font-black">
+                        <tr>
+                          <th className="p-2.5">Plan</th>
+                          <th className="p-2.5">Level</th>
+                          <th className="p-2.5">Slots / Refs</th>
+                          <th className="p-2.5 text-right">Locked</th>
+                          <th className="p-2.5 text-right">Available</th>
+                          <th className="p-2.5 text-right">Paid</th>
+                          <th className="p-2.5">Eligibility</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cream-100">
+                        {lvlSum.planLevelBreakdown.map((r: any) => (
+                          <tr key={`${r.planId}-L${r.levelNumber}`} className="hover:bg-cream-50/50">
+                            <td className="p-2.5 font-black text-darkbrown-900">{r.planName}</td>
+                            <td className="p-2.5 font-bold text-amber-800">Level {r.levelNumber}</td>
+                            <td className="p-2.5 font-mono text-gray-700">{r.slotsEarned}/{r.requiredSlots} Slots • {r.completedReferrals}/{r.requiredReferrals} Refs</td>
+                            <td className="p-2.5 font-mono text-right text-blue-900">₹{Number(r.approvedLockedAmount || 0).toLocaleString('en-IN')}</td>
+                            <td className="p-2.5 font-mono font-black text-right text-emerald-700">₹{Number(r.availableForWithdrawal || 0).toLocaleString('en-IN')}</td>
+                            <td className="p-2.5 font-mono text-right text-gray-700">₹{Number(r.paidAmount || 0).toLocaleString('en-IN')}</td>
+                            <td className="p-2.5">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${r.isEligibleForWithdrawal ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+                                {r.isEligibleForWithdrawal ? 'ELIGIBLE' : r.paidAmount > 0 ? 'PAID' : 'IN PROGRESS'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* SENIORITY / LEVEL PROCESSING PAYOUT HISTORY */}
+              {seniorityRows.length > 0 && (
+                <div className="pt-2 border-t border-cream-200 space-y-2">
+                  <h4 className="text-xs font-black text-darkbrown-900 uppercase">
+                    Level / Seniority Processing Income History ({seniorityRows.length})
+                  </h4>
+                  <div className="overflow-x-auto rounded-2xl border border-cream-200 max-h-56 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-amber-50 text-amber-950 font-black">
+                        <tr>
+                          <th className="p-2.5">Plan</th>
+                          <th className="p-2.5">Level / Slot</th>
+                          <th className="p-2.5">Triggered By</th>
+                          <th className="p-2.5 text-right">Income</th>
+                          <th className="p-2.5">Status</th>
+                          <th className="p-2.5 text-right">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cream-100">
+                        {seniorityRows.map((s: any) => (
+                          <tr key={s.payout_id} className="hover:bg-cream-50">
+                            <td className="p-2.5 font-black text-darkbrown-900">{s.plan_name}</td>
+                            <td className="p-2.5 font-bold text-amber-800">Level {s.level_number} • Slot #{s.slot_number}</td>
+                            <td className="p-2.5 font-mono text-gray-700">{s.trigger_member_id}</td>
+                            <td className="p-2.5 font-mono font-black text-right text-emerald-700">+₹{Number(s.incentive_amount || 0).toLocaleString('en-IN')}</td>
+                            <td className="p-2.5"><span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">{s.status}</span></td>
+                            <td className="p-2.5 text-right text-[11px] text-gray-500 whitespace-nowrap">{new Date(s.created_at).toLocaleString('en-IN')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* FIVE-LEVEL REFERRAL INCOME TRANSACTION HISTORY (L1-L5 WITH PLAN, LEVEL, %, BASE & CALCULATED INCOME) */}
+              {fiveLevelRows.length > 0 && (
+                <div className="pt-2 border-t border-cream-200 space-y-2" data-testid="five-level-referral-history-table">
+                  <h4 className="text-xs font-black text-darkbrown-900 uppercase">
+                    Five-Level Referral Income History (L1–L5 • {fiveLevelRows.length} Records)
+                  </h4>
+                  <div className="overflow-x-auto rounded-2xl border border-cream-200 max-h-60 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-emerald-50 text-emerald-950 font-black">
+                        <tr>
+                          <th className="p-2.5">Plan Name</th>
+                          <th className="p-2.5">Level</th>
+                          <th className="p-2.5">Source Member</th>
+                          <th className="p-2.5 text-right">Eligible Base</th>
+                          <th className="p-2.5 text-right">Rate %</th>
+                          <th className="p-2.5 text-right">Calculated Income</th>
+                          <th className="p-2.5">Status</th>
+                          <th className="p-2.5 text-right">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cream-100">
+                        {fiveLevelRows.map((r: any) => (
+                          <tr key={r.ledger_id} className="hover:bg-cream-50">
+                            <td className="p-2.5 font-black text-darkbrown-900">{r.plan_name}</td>
+                            <td className="p-2.5 font-black text-amber-800">Level {r.referral_level}</td>
+                            <td className="p-2.5 font-mono text-gray-700">{r.source_member_id}</td>
+                            <td className="p-2.5 font-mono text-right text-gray-700">₹{Number(r.base_amount || 0).toLocaleString('en-IN')}</td>
+                            <td className="p-2.5 font-mono text-right font-bold text-darkbrown-800">{Number(r.commission_rate_percent || 0)}%</td>
+                            <td className="p-2.5 font-mono font-black text-right text-emerald-700">₹{Number(r.commission_amount || 0).toLocaleString('en-IN')}</td>
+                            <td className="p-2.5">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                r.commission_status === 'CREDITED' || r.commission_status === 'PAID'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : r.commission_status === 'TRACKED'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : 'bg-gray-100 text-gray-600'
+                              }`}>
+                                {r.commission_status}
+                              </span>
+                            </td>
+                            <td className="p-2.5 text-right text-[11px] text-gray-500 whitespace-nowrap">{new Date(r.created_at).toLocaleString('en-IN')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* PLAN-WISE SUMMARY CARDS */}
+              {planWiseRows.length > 0 && (
+                <div className="pt-2 border-t border-cream-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  {planWiseRows.map((row: any) => (
+                    <div key={row.planId} className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-1">
+                      <span className="font-black text-darkbrown-900 block truncate">{row.planName}</span>
+                      <div className="text-[10px] text-gray-600 flex justify-between">
+                        <span>Referral Credited:</span>
+                        <strong className="font-mono text-emerald-800">₹{Number(row.referralIncomeCredited || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                      <div className="text-[10px] text-gray-600 flex justify-between">
+                        <span>Level Processing:</span>
+                        <strong className="font-mono text-amber-900">₹{Number(row.levelProcessingTotal || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                      <div className="text-[10px] text-gray-600 flex justify-between border-t border-cream-200 pt-1">
+                        <span>Available / Paid:</span>
+                        <strong className="font-mono text-darkbrown-900">₹{Number(row.levelProcessingAvailable || 0).toLocaleString('en-IN')} / ₹{Number(row.levelProcessingPaid || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         );
       })()}
