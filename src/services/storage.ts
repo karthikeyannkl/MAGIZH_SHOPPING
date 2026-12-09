@@ -1691,11 +1691,15 @@ export const StorageService = {
         }
       }
 
-      // 5. Orders from backend database (Authoritative replacement — never resurrect deleted/reset orders from localStorage!)
+      // 5. Orders from backend database (Authoritative replacement strictly by Customer ID / Member ID — NEVER by mobile!)
+      const activeMemberId = String(
+        (currentUser as any)?.memberId ||
+        (/^MG\d{5}$/i.test(currentUser?.customerCode || '') ? currentUser.customerCode : '')
+      ).trim().toUpperCase();
       const orderUrl = currentUser && currentUser.id && !currentUser.isGuest
-        ? `/api/orders?customerId=${encodeURIComponent(currentUser.id)}&mobile=${encodeURIComponent(currentUser.mobile || '')}`
-        : '/api/orders';
-      const ordRes = await fetch(orderUrl, { cache: 'no-store' }).catch(() => null);
+        ? `/api/orders?customerId=${encodeURIComponent(currentUser.id)}${activeMemberId ? `&memberId=${encodeURIComponent(activeMemberId)}` : ''}`
+        : (adminToken ? '/api/orders' : null);
+      const ordRes = orderUrl ? await fetch(orderUrl, { cache: 'no-store' }).catch(() => null) : null;
       if (ordRes && ordRes.ok) {
         const data = await ordRes.json();
         if (data.orders && Array.isArray(data.orders)) {

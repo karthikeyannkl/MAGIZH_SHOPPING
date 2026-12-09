@@ -682,16 +682,22 @@ export const MgAdminUnifiedLevelsAndSeniority: React.FC<{ mode: 'LEVELS' | 'SENI
         headers: getAdminAuthHeaders(),
         body: JSON.stringify({
           name: lvl.name,
-          upgrade_amount: Number(lvl.upgrade_amount),
-          required_qualifying_count: Number(lvl.required_qualifying_count),
-          max_slots_per_member: Number(lvl.max_slots_per_member),
-          incentive_amount_per_slot: Number(lvl.incentive_amount_per_slot),
-          referral_qualification_required: Number(lvl.referral_qualification_required),
+          upgrade_amount: Number(lvl.upgrade_amount || 0),
+          shopping_cash_percent: Number(lvl.shopping_cash_percent || 0),
+          shopping_cash_amount: Number(lvl.shopping_cash_amount || 0),
+          mg_coin_percent: Number(lvl.mg_coin_percent || 0),
+          mg_coin_amount: Number(lvl.mg_coin_amount || 0),
+          level_incentive_percent: Number(lvl.level_incentive_percent || 0),
+          incentive_amount_per_slot: Number(lvl.incentive_amount_per_slot || 0),
+          round_total_incentive: Number(lvl.round_total_incentive || 0),
+          required_qualifying_count: Number(lvl.required_qualifying_count || 5),
+          max_slots_per_member: Number(lvl.max_slots_per_member || 5),
+          referral_qualification_required: Number(lvl.referral_qualification_required ?? lvl.level_number * 3),
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Level update failed');
-      setNotice({ type: 'success', text: `Saved ${planInfo?.plan_name} Level ${lvl.level_number} rules (other plans untouched).` });
+      setNotice({ type: 'success', text: `Saved ${planInfo?.plan_name} Level ${lvl.level_number} rules & benefits (other plans completely untouched).` });
       loadData();
     } catch (err: any) {
       setNotice({ type: 'error', text: err.message });
@@ -735,45 +741,192 @@ export const MgAdminUnifiedLevelsAndSeniority: React.FC<{ mode: 'LEVELS' | 'SENI
               <thead className="bg-cream-100 text-darkbrown-900 font-black">
                 <tr>
                   <th className="p-2.5">Level</th>
-                  <th className="p-2.5">Upgrade Fee (₹)</th>
-                  <th className="p-2.5">Req Count / Slot</th>
-                  <th className="p-2.5">Max Slots</th>
-                  <th className="p-2.5">Slot Incentive (₹)</th>
+                  <th className="p-2.5">Upgrade Amt (₹)</th>
+                  <th className="p-2.5">Shop Cash (% / ₹)</th>
+                  <th className="p-2.5">MG Coin (% / Qty)</th>
+                  <th className="p-2.5">Round Incentive (% / Slot ₹ / Total ₹)</th>
+                  <th className="p-2.5">Slots / Req</th>
                   <th className="p-2.5">Req Referrals</th>
                   <th className="p-2.5">Save</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cream-100">
                 {levels.map((lvl, idx) => (
-                  <tr key={lvl.level_number}>
-                    <td className="p-2 font-black text-darkbrown-900">{lvl.name || `L${lvl.level_number}`}</td>
-                    <td className="p-2">
-                      <input type="number" value={lvl.upgrade_amount} onChange={(e) => {
-                        const copy = [...levels]; copy[idx] = { ...lvl, upgrade_amount: Number(e.target.value) }; setLevels(copy);
-                      }} className="w-24 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                  <tr key={lvl.level_number} data-testid={`admin-plan-level-row-${lvl.level_number}`}>
+                    <td className="p-2 font-black text-darkbrown-900 whitespace-nowrap">
+                      <div>{lvl.name || `Level ${lvl.level_number}`}</div>
+                      <span className="text-[10px] text-gray-500 font-mono">L{lvl.level_number}</span>
                     </td>
                     <td className="p-2">
-                      <input type="number" value={lvl.required_qualifying_count} onChange={(e) => {
-                        const copy = [...levels]; copy[idx] = { ...lvl, required_qualifying_count: Number(e.target.value) }; setLevels(copy);
-                      }} className="w-16 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                      <input
+                        type="number"
+                        min={0}
+                        data-testid={`lvl-${lvl.level_number}-upgrade-amt`}
+                        value={lvl.upgrade_amount ?? 0}
+                        onChange={(e) => {
+                          const copy = [...levels]; copy[idx] = { ...lvl, upgrade_amount: Number(e.target.value) }; setLevels(copy);
+                        }}
+                        className="w-24 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold"
+                      />
                     </td>
                     <td className="p-2">
-                      <input type="number" value={lvl.max_slots_per_member} onChange={(e) => {
-                        const copy = [...levels]; copy[idx] = { ...lvl, max_slots_per_member: Number(e.target.value) }; setLevels(copy);
-                      }} className="w-16 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          placeholder="%"
+                          title="Shopping Cash %"
+                          data-testid={`lvl-${lvl.level_number}-sc-pct`}
+                          value={lvl.shopping_cash_percent ?? 0}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, shopping_cash_percent: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-14 px-1.5 py-1 rounded-lg border border-cream-300 font-mono text-[11px]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="₹"
+                          title="Shopping Cash Fixed Amount (₹)"
+                          data-testid={`lvl-${lvl.level_number}-sc-amt`}
+                          value={lvl.shopping_cash_amount ?? 0}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, shopping_cash_amount: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-20 px-1.5 py-1 rounded-lg border border-emerald-300 bg-emerald-50/40 font-mono font-bold text-[11px]"
+                        />
+                      </div>
+                      <span className="text-[9px] text-gray-500 block mt-0.5">% | Fixed ₹</span>
                     </td>
                     <td className="p-2">
-                      <input type="number" value={lvl.incentive_amount_per_slot} onChange={(e) => {
-                        const copy = [...levels]; copy[idx] = { ...lvl, incentive_amount_per_slot: Number(e.target.value) }; setLevels(copy);
-                      }} className="w-24 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          placeholder="%"
+                          title="MG Coin %"
+                          data-testid={`lvl-${lvl.level_number}-mc-pct`}
+                          value={lvl.mg_coin_percent ?? 0}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, mg_coin_percent: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-14 px-1.5 py-1 rounded-lg border border-cream-300 font-mono text-[11px]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="Coins"
+                          title="MG Coin Fixed Quantity"
+                          data-testid={`lvl-${lvl.level_number}-mc-amt`}
+                          value={lvl.mg_coin_amount ?? 0}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, mg_coin_amount: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-20 px-1.5 py-1 rounded-lg border border-amber-300 bg-amber-50/40 font-mono font-bold text-[11px]"
+                        />
+                      </div>
+                      <span className="text-[9px] text-gray-500 block mt-0.5">% | Fixed MG</span>
                     </td>
                     <td className="p-2">
-                      <input type="number" value={lvl.referral_qualification_required} onChange={(e) => {
-                        const copy = [...levels]; copy[idx] = { ...lvl, referral_qualification_required: Number(e.target.value) }; setLevels(copy);
-                      }} className="w-16 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold" />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          placeholder="%"
+                          title="Level Incentive %"
+                          value={lvl.level_incentive_percent ?? 0}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, level_incentive_percent: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-14 px-1.5 py-1 rounded-lg border border-cream-300 font-mono text-[11px]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="Slot ₹"
+                          title="Incentive per Slot (₹)"
+                          value={lvl.incentive_amount_per_slot ?? 0}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            const copy = [...levels];
+                            copy[idx] = {
+                              ...lvl,
+                              incentive_amount_per_slot: val,
+                              round_total_incentive: val * Number(lvl.max_slots_per_member || 5),
+                            };
+                            setLevels(copy);
+                          }}
+                          className="w-20 px-1.5 py-1 rounded-lg border border-cream-300 font-mono font-bold text-[11px]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="Round ₹"
+                          title="Total Round Incentive (₹)"
+                          data-testid={`lvl-${lvl.level_number}-round-inc`}
+                          value={lvl.round_total_incentive ?? lvl.total_level_incentive ?? 0}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, round_total_incentive: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-24 px-1.5 py-1 rounded-lg border border-blue-300 bg-blue-50/40 font-mono font-bold text-[11px]"
+                        />
+                      </div>
+                      <span className="text-[9px] text-gray-500 block mt-0.5">% | Slot ₹ | Round Total ₹</span>
                     </td>
                     <td className="p-2">
-                      <button type="button" onClick={() => handleSaveLevel(lvl)} className="px-3 py-1.5 rounded-lg bg-magizh-800 hover:bg-magizh-900 text-white font-black">
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={1}
+                          title="Max Slots"
+                          value={lvl.max_slots_per_member ?? 5}
+                          onChange={(e) => {
+                            const ms = Number(e.target.value);
+                            const copy = [...levels];
+                            copy[idx] = {
+                              ...lvl,
+                              max_slots_per_member: ms,
+                              round_total_incentive: ms * Number(lvl.incentive_amount_per_slot || 0),
+                            };
+                            setLevels(copy);
+                          }}
+                          className="w-12 px-1.5 py-1 rounded-lg border border-cream-300 font-mono font-bold"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          title="Qualifying Count per Slot"
+                          value={lvl.required_qualifying_count ?? 5}
+                          onChange={(e) => {
+                            const copy = [...levels]; copy[idx] = { ...lvl, required_qualifying_count: Number(e.target.value) }; setLevels(copy);
+                          }}
+                          className="w-12 px-1.5 py-1 rounded-lg border border-cream-300 font-mono"
+                        />
+                      </div>
+                      <span className="text-[9px] text-gray-500 block mt-0.5">Slots | Cnt</span>
+                    </td>
+                    <td className="p-2">
+                      <input
+                        type="number"
+                        min={0}
+                        title="Required Active Direct Referrals for this Level (applies to all 5 slots)"
+                        value={lvl.referral_qualification_required ?? lvl.level_number * 3}
+                        onChange={(e) => {
+                          const copy = [...levels]; copy[idx] = { ...lvl, referral_qualification_required: Number(e.target.value) }; setLevels(copy);
+                        }}
+                        className="w-14 px-2 py-1 rounded-lg border border-cream-300 font-mono font-bold"
+                      />
+                    </td>
+                    <td className="p-2">
+                      <button
+                        type="button"
+                        data-testid={`save-level-${lvl.level_number}-btn`}
+                        onClick={() => handleSaveLevel(lvl)}
+                        className="px-3 py-1.5 rounded-lg bg-magizh-800 hover:bg-magizh-900 text-white font-black"
+                      >
                         Save
                       </button>
                     </td>

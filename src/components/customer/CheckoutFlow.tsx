@@ -208,9 +208,11 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
 
   useEffect(() => {
     if (currentUser?.id && !currentUser.isGuest && currentUser.id !== 'cust-guest') {
-      // Load authoritative MG Member Unified Wallets first (fallback to legacy wallet for non-members)
+      const explicitMid = String((currentUser as any)?.memberId || (/^MG\d{5}$/i.test(currentUser?.customerCode || '') ? currentUser.customerCode : '')).trim().toUpperCase();
+      const midQs = explicitMid ? `&memberId=${encodeURIComponent(explicitMid)}` : '';
+      // Load authoritative MG Member Unified Wallets strictly by authenticated Member ID / Customer ID
       fetch(
-        `/api/mg/checkout/wallet-preview/${encodeURIComponent(currentUser.id)}?subtotal=${eligibleAmount}&delivery=${deliveryCharge}`
+        `/api/mg/checkout/wallet-preview/${encodeURIComponent(currentUser.id)}?subtotal=${eligibleAmount}&delivery=${deliveryCharge}${midQs}`
       )
         .then((r) => r.json())
         .then((mgData) => {
@@ -388,110 +390,114 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     setUpiUtrError(null);
     setIsProcessing(true);
 
-    setTimeout(() => {
-      // 1. Process coin deduction atomically
-      const deductionResult = processCoinDeduction(
-        coinAccount,
-        coinsToRedeem,
-        eligibleAmount,
-        '',
-        coinRules.maxRedemptionCapPercentage
-      );
+    (async () => {
+      try {
+        const uniqueOrderNumber = pendingOrderRef || `MAG-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+        const explicitMemberId = String(
+          mgWalletPreview?.memberId ||
+          (currentUser as any)?.memberId ||
+          (/^MG\d{5}$/i.test(currentUser?.customerCode || '') ? currentUser.customerCode : '')
+        ).trim().toUpperCase() || undefined;
+        const orderId = `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
 
-      if (!deductionResult.success) {
-        setIsProcessing(false);
-        alert(deductionResult.error || 'Failed to redeem coins');
-        return;
-      }
+        const isUpi = method === 'UPI';
+        const paymentStatus: PaymentStatus = isUpi
+          ? 'PAYMENT_PENDING'
+          : (method === 'Cash on Delivery' ? 'Pending' : 'Paid');
+        const orderStatus: OrderStatus = isUpi ? 'Pending Payment' : 'Confirmed';
 
-      const uniqueOrderNumber = pendingOrderRef || `MAG-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+        const newOrder: Order & { memberId?: string; idempotencyKey?: string } = {
+          id: orderId,
+          orderNumber: uniqueOrderNumber,
+          customerId: currentUser.id,
+          memberId: explicitMemberId,
+          idempotencyKey: `IDEM-${explicitMemberId || currentUser.id}-${uniqueOrderNumber}`,
+          customerName: currentUser.name,
+          customerPhone: currentUser.mobile,
+          shippingAddress: selectedAddress,
+          items: cart.map((item) => ({
+            productId: item.productId,
+            name: item.name,
+            variantWeight: item.variantWeight,
+            price: item.price,
+            quantity: item.quantity,
+            total: item.price * item.quantity,
+            image: item.image,
+          })),
+          merchandiseSubtotal,
+          couponCode: coupon?.code,
+          couponDiscount,
+          eligibleMerchandiseAmount: eligibleAmount,
+          coinsRedeemed: useShoppingCash ? 0 : coinsToRedeem,
+          coinDiscountAmount: useShoppingCash ? 0 : coinDiscountAmount,
+          shoppingCashUsed: useShoppingCash ? shoppingCashDeduction : 0,
+          deliveryCharge,
+          taxAmount,
+          finalPayableAmount,
+          paymentMethod: method,
+          paymentStatus,
+          orderStatus,
+          paymentUtr: utrNumber || undefined,
+          rewardCoinsEarned: estimatedRewardCoins,
+          rewardCoinsCredited: false,
+          productCoinRedemptions: allocatedProductRedemptions.map((b) => ({
+            productId: b.productId,
+            productName: b.productName,
+            itemSubtotal: b.itemSubtotal,
+            percentage: b.percentage,
+            maxCoins: b.maxCoinsForProduct,
+            coinsRedeemed: b.coinsAllocated,
+          })),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          timeline: [
+            {
+              status: orderStatus,
+              timestamp: new Date().toISOString(),
+              note: isUpi
+                ? `Order placed via UPI. Submitted UTR: ${utrNumber || 'Pending verification'}. Payment pending Admin verification.`
+                : `Order placed via ${method}. Payment status: ${paymentStatus}.`,
+            },
+          ],
+        };
 
-      // 2. Save updated coin account & ledger
-      if (deductionResult.transaction) {
-        deductionResult.transaction.orderNumber = uniqueOrderNumber;
-        StorageService.recordCoinTransaction(deductionResult.transaction);
-      }
-      StorageService.saveCoinAccount(deductionResult.updatedAccount);
-      setCoinAccount(deductionResult.updatedAccount);
+        // Authoritative atomic backend order & wallet deduction strictly for this single Member ID
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newOrder),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setIsProcessing(false);
+          const errText = data.error || 'Could not place order. Please verify your wallet balance and try again.';
+          if (isUpi) setUpiUtrError(errText);
+          else alert(errText);
+          return;
+        }
 
-      // 3. Assemble and create Order (Issue 6: Strict Payment Pending for UPI)
-      const isUpi = method === 'UPI';
-      const paymentStatus: PaymentStatus = isUpi
-        ? 'PAYMENT_PENDING'
-        : (method === 'Cash on Delivery' ? 'Pending' : 'Paid');
-      const orderStatus: OrderStatus = isUpi ? 'Pending Payment' : 'Confirmed';
-
-      const newOrder: Order = {
-        id: `ord-${Date.now()}`,
-        orderNumber: uniqueOrderNumber,
-        customerId: currentUser.id,
-        customerName: currentUser.name,
-        customerPhone: currentUser.mobile,
-        shippingAddress: selectedAddress,
-        items: cart.map((item) => ({
-          productId: item.productId,
-          name: item.name,
-          variantWeight: item.variantWeight,
-          price: item.price,
-          quantity: item.quantity,
-          total: item.price * item.quantity,
-          image: item.image,
-        })),
-        merchandiseSubtotal,
-        couponCode: coupon?.code,
-        couponDiscount,
-        eligibleMerchandiseAmount: eligibleAmount,
-        coinsRedeemed: useShoppingCash ? 0 : coinsToRedeem,
-        coinDiscountAmount: useShoppingCash ? 0 : coinDiscountAmount,
-        shoppingCashUsed: useShoppingCash ? shoppingCashDeduction : 0,
-        deliveryCharge,
-        taxAmount,
-        finalPayableAmount,
-        paymentMethod: method,
-        paymentStatus,
-        orderStatus,
-        paymentUtr: utrNumber || undefined,
-        rewardCoinsEarned: estimatedRewardCoins,
-        rewardCoinsCredited: false,
-        productCoinRedemptions: allocatedProductRedemptions.map((b) => ({
-          productId: b.productId,
-          productName: b.productName,
-          itemSubtotal: b.itemSubtotal,
-          percentage: b.percentage,
-          maxCoins: b.maxCoinsForProduct,
-          coinsRedeemed: b.coinsAllocated,
-        })),
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        timeline: [
-          {
-            status: orderStatus,
-            timestamp: new Date().toISOString(),
-            note: isUpi
-              ? `Order placed via UPI. Submitted UTR: ${utrNumber || 'Pending verification'}. Payment pending Admin verification.`
-              : `Order placed via ${method}. Payment status: ${paymentStatus}.`,
-          },
-        ],
-      };
-
-      StorageService.createOrder(newOrder);
-      StorageService.clearCart();
-      setTimeout(() => {
+        const savedOrder: Order = data.order || newOrder;
+        StorageService.clearCart();
         StorageService.syncUnifiedMemberProfile(currentUser.id);
-      }, 450);
-      setIsProcessing(false);
-      setShowUpiModal(false);
-      setConfirmedOrder(newOrder);
-      setCelebrationData({
-        type: 'order_success',
-        orderNumber: newOrder.orderNumber,
-        orderAmount: newOrder.finalPayableAmount,
-        coinsUsed: newOrder.coinsRedeemed,
-        amountSaved: (newOrder.coinDiscountAmount || 0) + (newOrder.shoppingCashUsed || 0) + newOrder.couponDiscount,
-      });
-      setShowCelebrationModal(true);
-      onOrderSuccess(newOrder);
-    }, 600);
+        setIsProcessing(false);
+        setShowUpiModal(false);
+        setConfirmedOrder(savedOrder);
+        setCelebrationData({
+          type: 'order_success',
+          orderNumber: savedOrder.orderNumber,
+          orderAmount: savedOrder.finalPayableAmount,
+          coinsUsed: savedOrder.coinsRedeemed,
+          amountSaved: (savedOrder.coinDiscountAmount || 0) + (savedOrder.shoppingCashUsed || 0) + savedOrder.couponDiscount,
+        });
+        setShowCelebrationModal(true);
+        onOrderSuccess(savedOrder);
+      } catch (err: any) {
+        setIsProcessing(false);
+        const msg = err?.message || 'Network error while placing order.';
+        if (method === 'UPI') setUpiUtrError(msg);
+        else alert(msg);
+      }
+    })();
   };
 
   const handlePlaceOrder = () => {

@@ -42,6 +42,7 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
 }) => {
   const [mgMember, setMgMember] = useState<MgMemberProfile | null>(null);
   const [incomeSummary, setIncomeSummary] = useState<IncomeDisplaySummary | null>(null);
+  const [dashboardTotalEarnings, setDashboardTotalEarnings] = useState<number>(0);
   const [isLoadingBridge, setIsLoadingBridge] = useState(true);
   const [activeTab, setActiveTab] = useState<'plans' | 'membership' | 'wallets' | 'leveltracking'>(
     initialSubTab === 'membership' ? 'plans' : initialSubTab
@@ -101,6 +102,15 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         if (data.incomeSummary) setIncomeSummary(data.incomeSummary);
         syncEditFields(data.member);
         fetchOwnBankAccounts(data.member.member_id);
+        // Fetch authoritative Total Earnings from the exact same Incentive endpoint (ZERO duplicate calculation!)
+        fetch(`/api/mg/incentives/dashboard/${encodeURIComponent(data.member.member_id)}?_t=${Date.now()}`, { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((incData) => {
+            if (incData?.success && incData?.dashboard?.summary) {
+              setDashboardTotalEarnings(Number(incData.dashboard.summary.totalEarned || 0));
+            }
+          })
+          .catch(() => {});
       } else {
         setMgMember(null);
       }
@@ -487,38 +497,34 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         </div>
       </div>
 
-      {/* MEMBER DASHBOARD: LIVE INCENTIVE SUMMARY STRIP */}
-      {incomeSummary && (
-        <div className="bg-white rounded-3xl border border-cream-200 p-4 sm:p-5 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 flex-1">
-            <div className="bg-cream-50 rounded-2xl p-3 border border-cream-200">
-              <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Level / Slot Incentive</span>
-              <span className="text-sm sm:text-lg font-black text-amber-800 mt-0.5 block">
-                ₹{incomeSummary.levelIncentiveIncome.toLocaleString('en-IN')}
-              </span>
-            </div>
-            <div className="bg-cream-50 rounded-2xl p-3 border border-cream-200">
-              <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Referral Income</span>
-              <span className="text-sm sm:text-lg font-black text-emerald-700 mt-0.5 block">
-                ₹{incomeSummary.referralIncome.toLocaleString('en-IN')}
-              </span>
-            </div>
-            <div className="bg-emerald-50 rounded-2xl p-3 border border-emerald-200">
-              <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Total Incentive</span>
-              <span className="text-sm sm:text-lg font-black text-emerald-950 mt-0.5 block">
-                ₹{incomeSummary.totalIncomeDisplay.toLocaleString('en-IN')}
-              </span>
-            </div>
+      {/* MEMBER DASHBOARD: SINGLE INCENTIVE CARD SHOWING ONLY TOTAL EARNINGS (ZERO CATEGORY DUPLICATION) */}
+      <div
+        data-testid="user-dashboard-incentive-summary"
+        onClick={() => setActiveTab('wallets')}
+        className="cursor-pointer bg-gradient-to-r from-emerald-900 via-darkbrown-900 to-magizh-900 text-white rounded-3xl border border-emerald-500/30 p-5 shadow-md hover:shadow-lg transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="space-y-1">
+          <span className="text-[11px] font-black uppercase tracking-widest text-emerald-300 block">
+            Incentive
+          </span>
+          <div data-testid="dashboard-total-earnings-amount" className="text-2xl sm:text-3xl font-mono font-black text-white">
+            ₹{Number(dashboardTotalEarnings || 0).toLocaleString('en-IN')}
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('wallets')}
-            className="px-4 py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all shrink-0 self-start md:self-center shadow-sm"
-          >
-            Open Incentive &amp; Claim →
-          </button>
+          <p className="text-xs text-cream-200">
+            Total Earnings • Tap to open your Incentive Dashboard, Claim options &amp; Withdrawal
+          </p>
         </div>
-      )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveTab('wallets');
+          }}
+          className="px-5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black transition-all shrink-0 self-start sm:self-center shadow-sm"
+        >
+          Open Incentive →
+        </button>
+      </div>
 
       {/* 4 MAIN MG MEMBERSHIP SUB-TABS (MULTI-PLAN + REFERRALS + INCENTIVE + LEVEL TRACKING) */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-cream-200 pb-3">

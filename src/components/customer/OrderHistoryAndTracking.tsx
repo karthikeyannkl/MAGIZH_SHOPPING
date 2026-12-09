@@ -53,16 +53,22 @@ export const OrderHistoryAndTracking: React.FC<OrderHistoryAndTrackingProps> = (
   selectedOrderId,
 }) => {
   const currentUser: User = StorageService.getCurrentUser();
+  const mgStatus = StorageService.getCachedMgStatus();
+  const canonicalMemberId = String(
+    (mgStatus?.isMgMember && mgStatus?.memberId) ||
+    (currentUser as any)?.memberId ||
+    (/^MG\d{5}$/i.test(currentUser?.customerCode || '') ? currentUser.customerCode : '')
+  ).trim().toUpperCase();
 
+  // Strictly match ONLY orders belonging to this authenticated Member ID / Customer ID — NEVER by mobile number!
   const isUserOrder = (o: Order) => {
     if (!o) return false;
-    if (o.customerId === currentUser.id) return true;
-    if (currentUser.mobile && (
-      o.customerPhone === currentUser.mobile ||
-      o.customerId === `user-${currentUser.mobile}` ||
-      (o.shippingAddress && o.shippingAddress.phone === currentUser.mobile)
-    )) return true;
-    if (currentUser.customerCode && o.customerId === currentUser.customerCode) return true;
+    const oMemberId = String((o as any).memberId || '').trim().toUpperCase();
+    if (canonicalMemberId && oMemberId) {
+      return oMemberId === canonicalMemberId;
+    }
+    if (o.customerId && o.customerId === currentUser.id) return true;
+    if (canonicalMemberId && o.customerId && o.customerId.toUpperCase() === canonicalMemberId) return true;
     return false;
   };
 
@@ -77,20 +83,20 @@ export const OrderHistoryAndTracking: React.FC<OrderHistoryAndTrackingProps> = (
   const fetchCustomerOrders = async () => {
     if (!currentUser.id || currentUser.isGuest) return;
     try {
-      const url = `/api/orders?customerId=${encodeURIComponent(currentUser.id)}&mobile=${encodeURIComponent(currentUser.mobile || '')}&_t=${Date.now()}`;
+      const qs = new URLSearchParams();
+      qs.set('customerId', currentUser.id);
+      if (canonicalMemberId) qs.set('memberId', canonicalMemberId);
+      qs.set('_t', String(Date.now()));
+      const url = `/api/orders?${qs.toString()}`;
       const res = await fetch(url, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.success && Array.isArray(data.orders)) {
-          const localOrders = StorageService.getOrders();
-          const orderMap = new Map();
-          localOrders.forEach((o: Order) => orderMap.set(o.id, o));
-          data.orders.forEach((o: Order) => orderMap.set(o.id, o));
-          const allOrders = Array.from(orderMap.values()).sort(
-            (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-          StorageService.setOrders(allOrders);
-          const matched = allOrders.filter(isUserOrder);
+          // Authoritatively replace with this single Member ID's backend orders (never mix localStorage from another Member ID!)
+          const matched = data.orders
+            .filter(isUserOrder)
+            .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          StorageService.setOrders(matched);
           setOrders(matched);
           if (!expandedOrderId && matched.length > 0) {
             setExpandedOrderId(matched[0].id);
@@ -112,7 +118,7 @@ export const OrderHistoryAndTracking: React.FC<OrderHistoryAndTrackingProps> = (
       }
     });
     return () => unsub();
-  }, [currentUser.id, currentUser.mobile]);
+  }, [currentUser.id, canonicalMemberId]);
 
   const getStatusBadge = (status: OrderStatus) => {
     switch (status) {
