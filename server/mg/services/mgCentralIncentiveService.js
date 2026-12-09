@@ -46,6 +46,50 @@ function genTxId(prefix) {
 
 export const mgCentralIncentiveService = {
   /**
+   * V6.3 Level-Wise Referral Eligibility Check (Independent per Plan & Level).
+   * Required Active Direct Referrals by Level:
+   *   L1: 3, L2: 6, L3: 9, L4: 12, L5: 15, L6: 18, L7: 21 (or Admin-configured override on that Plan x Level).
+   * CRITICAL: ALL 5 Slots within the SAME Level share the EXACT SAME referral requirement.
+   * NEVER multiplies by the number of Slots claimed!
+   */
+  getLevelReferralEligibility(planId, memberId, levelNumber) {
+    const db = getDb();
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    const lvl = Math.max(1, Number(levelNumber || 1));
+    const levelCfg = mgMultiPlanService.getPlanLevel(planId, lvl);
+    const defaultReq = lvl * 3; // L1=3, L2=6, L3=9, L4=12, L5=15, L6=18, L7=21
+    const requiredReferrals = Number(levelCfg?.referral_qualification_required ?? defaultReq);
+
+    let completedReferrals = Number(
+      db.exec(
+        "SELECT COUNT(DISTINCT member_id) FROM mg_member_plan_enrollments WHERE plan_id = ? AND UPPER(sponsor_id) = ? AND enrollment_status IN ('ACTIVE', 'GRACE_PERIOD')",
+        [planId, cleanId]
+      )[0]?.values?.[0]?.[0] || 0
+    );
+
+    // For original Starter plan, honor legacy active direct mg_members if present
+    if (planId === ORIGINAL_STARTER_PLAN_ID) {
+      const legacyActive = Number(
+        db.exec(
+          "SELECT COUNT(*) FROM mg_members WHERE UPPER(sponsor_id) = ? AND membership_status = 'ACTIVE'",
+          [cleanId]
+        )[0]?.values?.[0]?.[0] || 0
+      );
+      completedReferrals = Math.max(completedReferrals, legacyActive);
+    }
+
+    const missingReferrals = Math.max(0, requiredReferrals - completedReferrals);
+    return {
+      planId,
+      levelNumber: lvl,
+      requiredReferrals,
+      completedReferrals,
+      missingReferrals,
+      isReferralEligible: completedReferrals >= requiredReferrals,
+    };
+  },
+
+  /**
    * Collects every strictly disjoint eligible earned item for a member across:
    * - REFERRAL_INCOME (5-level & legacy 4-tier referral ledgers)
    * - SLOT_INCENTIVE (released plan slots while level is in progress)
@@ -103,6 +147,8 @@ export const mgCentralIncentiveService = {
         claimTxId: existingClaim?.claim_tx_id || null,
         claimedAt: existingClaim?.created_at || null,
         legacySettled: false,
+        claimEligible: !existingClaim,
+        ineligibleReason: null,
       });
     }
 
@@ -133,10 +179,14 @@ export const mgCentralIncentiveService = {
         claimTxId: existingClaim?.claim_tx_id || null,
         claimedAt: existingClaim?.created_at || null,
         legacySettled: false,
+        claimEligible: !existingClaim,
+        ineligibleReason: null,
       });
     }
 
     // 2. SLOT RELEASE INCOME & LEVEL INCENTIVE from mg_plan_slot_records
+    //    V6.3: Enforces Level-wise Active Direct Referral requirement (L1:3, L2:6, L3:9, L4:12, L5:15, L6:18, L7:21)
+    //    independently per Plan & Level — ALL 5 Slots in the same Level share the exact same referral requirement!
     const slotRows = rowsToArr(
       db.exec(`
         SELECT s.*, COALESCE(p.plan_name, s.plan_id) AS plan_name, COALESCE(p.plan_code, '') AS plan_code,
@@ -156,6 +206,7 @@ export const mgCentralIncentiveService = {
       levelSlotCounts.set(key, (levelSlotCounts.get(key) || 0) + 1);
     }
 
+    const levelRefCache = new Map();
     for (const s of slotRows) {
       const refId = `PLAN_SLOT:${s.slot_id}`;
       const existingClaim = claimsByRef.get(refId) || null;
@@ -164,30 +215,57 @@ export const mgCentralIncentiveService = {
       const maxSlots = Number(s.max_slots_for_level || 5);
       const isLevelCompleted = countInLvl >= maxSlots;
 
+      // Cache Level-wise referral eligibility per (plan_id, level_number)
+      const refCacheKey = `${s.plan_id}|${s.level_number}`;
+      if (!levelRefCache.has(refCacheKey)) {
+        levelRefCache.set(refCacheKey, this.getLevelReferralEligibility(s.plan_id, cleanId, s.level_number));
+      }
+      const lvlRefElig = levelRefCache.get(refCacheKey);
+
       // Once claimed, preserve its exact claimed source_type permanently so totals never shift!
       const computedType = existingClaim
         ? existingClaim.source_type
         : (isLevelCompleted ? 'LEVEL_INCENTIVE' : 'SLOT_INCENTIVE');
 
       const legacyPaid = s.payment_status === 'CASH_PAID' && !existingClaim;
+      const slotCompleted = String(s.admin_review_status || 'APPROVED').toUpperCase() === 'APPROVED';
+      const planLabel = s.plan_name || planMap.get(s.plan_id)?.plan_name || s.plan_id;
+
+      let claimEligible = false;
+      let ineligibleReason = null;
+      if (!existingClaim && !legacyPaid) {
+        if (!slotCompleted) {
+          ineligibleReason = `${planLabel} Level ${s.level_number} Slot ${s.slot_number} is not yet completed.`;
+        } else if (!lvlRefElig.isReferralEligible) {
+          ineligibleReason = `Level ${s.level_number} requires ${lvlRefElig.requiredReferrals} active direct referrals in ${planLabel} (same requirement for all 5 slots in Level ${s.level_number}). You currently have ${lvlRefElig.completedReferrals}/${lvlRefElig.requiredReferrals} — ${lvlRefElig.missingReferrals} more active direct referral(s) needed.`;
+        } else {
+          claimEligible = true;
+        }
+      }
 
       items.push({
         sourceType: computedType,
         sourceRefId: refId,
         planId: s.plan_id,
-        planName: s.plan_name || planMap.get(s.plan_id)?.plan_name || s.plan_id,
+        planName: planLabel,
         levelNumber: Number(s.level_number || 1),
         slotNumber: Number(s.slot_number || 1),
         enrollmentId: s.enrollment_id,
         amount: round2(s.incentive_amount),
         description: isLevelCompleted
-          ? `[${s.plan_name || s.plan_id}] Level ${s.level_number} Incentive — Slot ${s.slot_number}/${maxSlots} Completed`
-          : `[${s.plan_name || s.plan_id}] Level ${s.level_number} Slot ${s.slot_number} Released`,
+          ? `[${planLabel}] Level ${s.level_number} Incentive — Slot ${s.slot_number}/${maxSlots} Completed`
+          : `[${planLabel}] Level ${s.level_number} Slot ${s.slot_number} Released`,
         createdAt: s.slot_opened_at || s.created_at,
         status: existingClaim ? 'CLAIMED' : (legacyPaid ? 'LEGACY_PAID' : 'PENDING_CLAIM'),
         claimTxId: existingClaim?.claim_tx_id || null,
         claimedAt: existingClaim?.created_at || null,
         legacySettled: legacyPaid,
+        slotCompleted,
+        requiredReferrals: lvlRefElig.requiredReferrals,
+        completedReferrals: lvlRefElig.completedReferrals,
+        missingReferrals: lvlRefElig.missingReferrals,
+        claimEligible,
+        ineligibleReason,
       });
     }
 
@@ -352,22 +430,8 @@ export const mgCentralIncentiveService = {
       const currentLevel = Number(enr.current_level || 1);
       const nextLevel = currentLevel < 7 ? currentLevel + 1 : null;
 
-      const curLvlCfg = rowToObj(
-        db.exec(
-          'SELECT * FROM mg_plan_level_configurations WHERE plan_id = ? AND level_number = ?',
-          [enr.plan_id, currentLevel]
-        ),
-        0
-      );
-      const nextLvlCfg = nextLevel
-        ? rowToObj(
-            db.exec(
-              'SELECT * FROM mg_plan_level_configurations WHERE plan_id = ? AND level_number = ?',
-              [enr.plan_id, nextLevel]
-            ),
-            0
-          )
-        : null;
+      const curLvlCfg = mgMultiPlanService.getPlanLevel(enr.plan_id, currentLevel);
+      const nextLvlCfg = nextLevel ? mgMultiPlanService.getPlanLevel(enr.plan_id, nextLevel) : null;
 
       const elig = mgMultiPlanService.checkPlanLevelEligibility(
         enr.plan_id,
@@ -384,25 +448,40 @@ export const mgCentralIncentiveService = {
       const remainingReferrals = Math.max(0, requiredReferrals - completedReferrals);
 
       const requiredUpgradeAllocation = nextLvlCfg ? round2(nextLvlCfg.upgrade_amount) : 0;
-      const isAlreadyMaxLevel = !nextLevel || !nextLvlCfg;
+      const shoppingCashBenefitAmount = nextLvlCfg ? round2(nextLvlCfg.effective_shopping_cash || 0) : 0;
+      const shoppingCashBenefitPercent = nextLvlCfg ? Number(nextLvlCfg.shopping_cash_percent || 0) : 0;
+      const mgCoinBenefitAmount = nextLvlCfg ? round2(nextLvlCfg.effective_mg_coins || 0) : 0;
+      const mgCoinBenefitPercent = nextLvlCfg ? Number(nextLvlCfg.mg_coin_percent || 0) : 0;
+      const totalRoundIncentive = nextLvlCfg ? round2(nextLvlCfg.effective_round_incentive || nextLvlCfg.total_level_incentive || 0) : 0;
+      const levelIncentivePercent = nextLvlCfg ? Number(nextLvlCfg.level_incentive_percent || 0) : 0;
 
+      const isAlreadyMaxLevel = !nextLevel || !nextLvlCfg;
       const isRuleEligible = !isAlreadyMaxLevel && Boolean(elig?.isEligible);
       const hasSufficientBalance = availableWithdrawalBalance >= requiredUpgradeAllocation;
+      const missingBalanceForUpgrade = Math.max(0, round2(requiredUpgradeAllocation - availableWithdrawalBalance));
       const remainingWithdrawalBalanceAfterUpgrade = Math.max(
         0,
         round2(availableWithdrawalBalance - requiredUpgradeAllocation)
       );
 
-      let reason = 'Eligible to upgrade to the next level.';
+      const missingConditions = [];
+      let reason = `Eligible to upgrade to ${enr.plan_name} Level ${nextLevel}.`;
       if (isAlreadyMaxLevel) {
-        reason = 'Already at maximum Level 7 for this plan.';
-      } else if (!isRuleEligible) {
-        const parts = [];
-        if (remainingSlots > 0) parts.push(`${remainingSlots} more slot(s) required`);
-        if (remainingReferrals > 0) parts.push(`${remainingReferrals} more active direct referral(s) required`);
-        reason = parts.length > 0 ? `Not yet eligible: ${parts.join(' & ')}.` : 'Current level completion requirements not yet met.';
-      } else if (!hasSufficientBalance) {
-        reason = `Eligible by slots & referrals, but Central Withdrawal Balance (₹${availableWithdrawalBalance}) is below required upgrade allocation (₹${requiredUpgradeAllocation}).`;
+        reason = `Already at maximum Level 7 for ${enr.plan_name}.`;
+        missingConditions.push(reason);
+      } else {
+        if (remainingSlots > 0) {
+          missingConditions.push(`${remainingSlots} more slot(s) required in Level ${currentLevel} (${completedSlots}/${requiredSlots} completed)`);
+        }
+        if (remainingReferrals > 0) {
+          missingConditions.push(`${remainingReferrals} more active direct referral(s) required in ${enr.plan_name} (${completedReferrals}/${requiredReferrals} active)`);
+        }
+        if (!hasSufficientBalance) {
+          missingConditions.push(`₹${missingBalanceForUpgrade.toLocaleString('en-IN')} more needed in Available Withdrawal Balance (Available: ₹${availableWithdrawalBalance.toLocaleString('en-IN')}, Required: ₹${requiredUpgradeAllocation.toLocaleString('en-IN')})`);
+        }
+        if (missingConditions.length > 0) {
+          reason = `Not yet eligible for ${enr.plan_name} Level ${nextLevel} Upgrade: ${missingConditions.join('; ')}.`;
+        }
       }
 
       options.push({
@@ -429,7 +508,16 @@ export const mgCentralIncentiveService = {
           hasSufficientBalance &&
           remainingWithdrawalBalanceAfterUpgrade >= CENTRAL_MIN_WITHDRAWAL,
         requiredUpgradeAllocation,
+        requiredUpgradeAmount: requiredUpgradeAllocation,
+        shoppingCashBenefitAmount,
+        shoppingCashBenefitPercent,
+        mgCoinBenefitAmount,
+        mgCoinBenefitPercent,
+        totalRoundIncentive,
+        levelIncentivePercent,
+        missingBalanceForUpgrade,
         remainingWithdrawalBalanceAfterUpgrade,
+        missingConditions,
         reason,
       });
     }
@@ -565,17 +653,28 @@ export const mgCentralIncentiveService = {
       if (exact.status === 'LEGACY_PAID') {
         throw new Error('This slot incentive was already settled previously and cannot be claimed again.');
       }
+      if (exact.claimEligible === false) {
+        throw new Error(exact.ineligibleReason || 'This slot incentive does not yet meet Level referral eligibility requirements.');
+      }
       targets = [exact];
     } else {
       const cat = String(claimCategory || 'ALL').trim().toUpperCase();
-      targets = items.filter((i) => {
+      const pendingMatching = items.filter((i) => {
         if (i.status !== 'PENDING_CLAIM') return false;
         if (cat !== 'ALL' && i.sourceType !== cat) return false;
         if (planId && planId !== 'ALL' && i.planId !== planId) return false;
         return true;
       });
-      if (targets.length === 0) {
+      if (pendingMatching.length === 0) {
         throw new Error('No pending unclaimed incentives available for this selection.');
+      }
+      targets = pendingMatching.filter((i) => i.claimEligible !== false);
+      if (targets.length === 0) {
+        const firstBlocked = pendingMatching.find((i) => i.ineligibleReason);
+        throw new Error(
+          firstBlocked?.ineligibleReason ||
+            'Pending slot incentives require meeting the active direct referral qualification for their Level before claiming.'
+        );
       }
     }
 
@@ -800,6 +899,48 @@ export const mgCentralIncentiveService = {
           upgradeAlloc,
           { inTransaction: true, planId: upgradeOpt.planId }
         );
+
+        // Credit Admin-configured Shopping Cash & MG Coin Level Upgrade Benefits (if > 0) atomically
+        const scBenefit = round2(upgradeOpt.shoppingCashBenefitAmount || 0);
+        const mcBenefit = round2(upgradeOpt.mgCoinBenefitAmount || 0);
+        if (scBenefit > 0) {
+          db.run(
+            'UPDATE mg_unified_wallets SET shopping_cash_balance = shopping_cash_balance + ?, updated_at = ? WHERE UPPER(member_id) = ?',
+            [scBenefit, nowIso, cleanId]
+          );
+          const scBalAfter = Number(
+            db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanId])[0]?.values?.[0]?.[0] || scBenefit
+          );
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_BENEFIT', ?, ?, ?, ?, ?, ?)
+          `, [
+            cleanId, scBenefit, scBalAfter, upgradeTxCode,
+            `[${upgradeOpt.planName}] Level ${upgradeOpt.nextLevel} Upgrade Shopping Cash Benefit`,
+            upgradeOpt.planId, nowIso
+          ]);
+        }
+        if (mcBenefit > 0) {
+          db.run(
+            'UPDATE mg_unified_wallets SET mg_coin_balance = mg_coin_balance + ?, updated_at = ? WHERE UPPER(member_id) = ?',
+            [mcBenefit, nowIso, cleanId]
+          );
+          const mcBalAfter = Number(
+            db.exec('SELECT mg_coin_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanId])[0]?.values?.[0]?.[0] || mcBenefit
+          );
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'MG_COIN', 'CREDIT', 'LEVEL_UPGRADE_BENEFIT', ?, ?, ?, ?, ?, ?)
+          `, [
+            cleanId, mcBenefit, mcBalAfter, upgradeTxCode,
+            `[${upgradeOpt.planName}] Level ${upgradeOpt.nextLevel} Upgrade MG Coin Benefit`,
+            upgradeOpt.planId, nowIso
+          ]);
+        }
       }
 
       // 2. If Option A or C: record separate WITHDRAWAL_REQUEST ledger entry + create PENDING request for Admin approval

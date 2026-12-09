@@ -955,9 +955,12 @@ export const dbService = {
     const allOrders = this.getOrders();
     return res[0].values.map((row) => {
       const u = mapUserRow(cols, row);
-      const custOrders = allOrders.filter(
-        (o) => o.customerId === u.id || o.customerPhone === u.mobile
-      );
+      const uMemberUpper = u.memberId ? String(u.memberId).trim().toUpperCase() : '';
+      const custOrders = allOrders.filter((o) => {
+        if (uMemberUpper && o.memberId && String(o.memberId).trim().toUpperCase() === uMemberUpper) return true;
+        if (o.customerId && o.customerId === u.id) return true;
+        return false;
+      });
       const totalOrders = custOrders.length;
       const totalSpent = custOrders
         .filter((o) => o.paymentStatus === 'Paid')
@@ -1554,11 +1557,16 @@ export const dbService = {
     persistDatabase();
   },
 
-  // Orders Management
+  // Orders Management (Strictly isolated by authenticated Member ID / Customer ID — NEVER by mobile!)
   createOrder(order) {
     const orderId = order.id || `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
     const orderNumber = order.orderNumber || `MGZ-${Date.now().toString().slice(-6)}`;
-    const customerId = order.customerId || (order.customerPhone ? `user-${order.customerPhone}` : 'guest');
+    const customerId = String(order.customerId || '').trim();
+    if (!customerId || customerId === 'guest' || customerId === 'cust-guest') {
+      throw new Error('Authenticated Customer ID / Member ID is required to create an order.');
+    }
+    const memberId = order.memberId ? String(order.memberId).trim().toUpperCase() : null;
+    const idempotencyKey = order.idempotencyKey ? String(order.idempotencyKey).trim() : null;
     const customerName = order.customerName || 'Customer';
     const customerPhone = order.customerPhone || '';
     const shippingAddressJson = JSON.stringify(order.shippingAddress || {
@@ -1597,12 +1605,14 @@ export const dbService = {
     const updatedAt = order.updatedAt || new Date().toISOString();
 
     db.run(
-      `INSERT INTO orders (id, order_number, customer_id, customer_name, customer_phone, shipping_address_json, merchandise_subtotal, coupon_code, coupon_discount, eligible_merchandise_amount, coins_redeemed, coin_discount_amount, delivery_charge, tax_amount, final_payable_amount, payment_method, payment_status, order_status, reward_coins_earned, reward_coins_credited, partner_id, items_json, timeline_json, payment_utr, upi_transaction_ref, product_coin_redemptions_json, shopping_cash_used, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO orders (id, order_number, customer_id, member_id, idempotency_key, customer_name, customer_phone, shipping_address_json, merchandise_subtotal, coupon_code, coupon_discount, eligible_merchandise_amount, coins_redeemed, coin_discount_amount, delivery_charge, tax_amount, final_payable_amount, payment_method, payment_status, order_status, reward_coins_earned, reward_coins_credited, partner_id, items_json, timeline_json, payment_utr, upi_transaction_ref, product_coin_redemptions_json, shopping_cash_used, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         orderId,
         orderNumber,
         customerId,
+        memberId,
+        idempotencyKey,
         customerName,
         customerPhone,
         shippingAddressJson,
@@ -1641,6 +1651,13 @@ export const dbService = {
     return mapOrderRow(res[0].columns, res[0].values[0]);
   },
 
+  getOrderByIdempotencyKey(idempotencyKey) {
+    if (!idempotencyKey) return null;
+    const res = db.exec("SELECT * FROM orders WHERE idempotency_key = ? LIMIT 1", [String(idempotencyKey).trim()]);
+    if (!res[0] || !res[0].values[0]) return null;
+    return mapOrderRow(res[0].columns, res[0].values[0]);
+  },
+
   getOrderByUtr(utr) {
     if (!utr) return null;
     const cleanUtr = String(utr).trim();
@@ -1649,8 +1666,22 @@ export const dbService = {
     return mapOrderRow(res[0].columns, res[0].values[0]);
   },
 
-  getOrders() {
-    const res = db.exec("SELECT * FROM orders ORDER BY created_at DESC");
+  getOrders(customerId = null, memberId = null) {
+    const cid = customerId ? String(customerId).trim() : '';
+    const mid = memberId ? String(memberId).trim().toUpperCase() : '';
+    let res;
+    if (mid && cid) {
+      res = db.exec(
+        "SELECT * FROM orders WHERE UPPER(COALESCE(member_id, '')) = ? OR (member_id IS NULL AND customer_id = ?) ORDER BY created_at DESC",
+        [mid, cid]
+      );
+    } else if (mid) {
+      res = db.exec("SELECT * FROM orders WHERE UPPER(COALESCE(member_id, '')) = ? ORDER BY created_at DESC", [mid]);
+    } else if (cid) {
+      res = db.exec("SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC", [cid]);
+    } else {
+      res = db.exec("SELECT * FROM orders ORDER BY created_at DESC");
+    }
     if (!res[0]) return [];
     return res[0].values.map((v) => mapOrderRow(res[0].columns, v));
   },
@@ -2022,16 +2053,10 @@ export const dbService = {
     const phone = mobile ? String(mobile).trim() : '';
     if (!cid && !phone) return [];
 
+    // Strictly isolate by customer_id when available (NEVER bleed bills across same-mobile accounts!)
     let sql;
     let params;
-    if (cid && phone) {
-      sql = `SELECT * FROM partner_bills 
-             WHERE (customer_id = ? OR customer_phone = ?) 
-               AND (status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED') 
-                    OR datetime(COALESCE(admin_decision_at, partner_received_at, created_at)) >= datetime('now', '-30 minutes'))
-             ORDER BY created_at DESC`;
-      params = [cid, phone];
-    } else if (cid) {
+    if (cid) {
       sql = `SELECT * FROM partner_bills 
              WHERE customer_id = ? 
                AND (status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED') 
@@ -2060,10 +2085,7 @@ export const dbService = {
 
     let sql;
     let params;
-    if (cid && phone) {
-      sql = `SELECT * FROM partner_bills WHERE (customer_id = ? OR customer_phone = ?) ORDER BY created_at DESC`;
-      params = [cid, phone];
-    } else if (cid) {
+    if (cid) {
       sql = `SELECT * FROM partner_bills WHERE customer_id = ? ORDER BY created_at DESC`;
       params = [cid];
     } else {
@@ -2935,10 +2957,10 @@ export const dbService = {
   },
 
   updateUserAddresses(userId, addresses) {
-    const user = this.findUserById(userId) || this.findUserByMobile(userId);
+    const user = this.findUserById(userId);
     if (!user) throw new Error('Customer account not found.');
     const addressesJson = JSON.stringify(Array.isArray(addresses) ? addresses : []);
-    db.run("UPDATE users SET addresses_json = ? WHERE id = ? OR mobile = ?", [addressesJson, user.id, user.mobile]);
+    db.run("UPDATE users SET addresses_json = ? WHERE id = ?", [addressesJson, user.id]);
     persistDatabase();
     return this.findUserById(user.id);
   },
@@ -3208,10 +3230,14 @@ function mapOrderRow(cols, row) {
   const prodCoinsIdx = cols.indexOf('product_coin_redemptions_json');
   const scIdx = cols.indexOf('shopping_cash_used');
   const spRewardIdx = cols.indexOf('sponsor_reward_credited');
+  const memberIdIdx = cols.indexOf('member_id');
+  const idemIdx = cols.indexOf('idempotency_key');
   return {
     id: row[cols.indexOf('id')],
     orderNumber: row[cols.indexOf('order_number')],
     customerId: row[cols.indexOf('customer_id')],
+    memberId: memberIdIdx >= 0 && row[memberIdIdx] ? row[memberIdIdx] : undefined,
+    idempotencyKey: idemIdx >= 0 && row[idemIdx] ? row[idemIdx] : undefined,
     customerName: row[cols.indexOf('customer_name')],
     customerPhone: row[cols.indexOf('customer_phone')],
     shippingAddress: JSON.parse(row[cols.indexOf('shipping_address_json')] || '{}'),

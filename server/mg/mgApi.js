@@ -110,9 +110,10 @@ mgApiRouter.get('/bridge/status/:shoppingUserId', (req, res) => {
 mgApiRouter.get('/checkout/wallet-preview/:shoppingUserId', (req, res) => {
   try {
     const shoppingUserId = (req.params.shoppingUserId || '').trim();
+    const explicitMemberId = req.query.memberId ? String(req.query.memberId).trim().toUpperCase() : null;
     const subtotal = Number(req.query.subtotal) || 0;
     const delivery = Number(req.query.delivery) || 0;
-    const preview = mgCommissionService.getCheckoutWalletPreview(shoppingUserId, subtotal, delivery);
+    const preview = mgCommissionService.getCheckoutWalletPreview(shoppingUserId, subtotal, delivery, explicitMemberId);
     res.json({ success: true, ...preview });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

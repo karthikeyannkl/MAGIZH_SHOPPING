@@ -437,11 +437,32 @@ export const mgMultiPlanService = {
     if (!db) return [];
     return rowsToArray(
       db.exec('SELECT * FROM mg_plan_level_configurations WHERE plan_id = ? ORDER BY level_number ASC', [planId])
-    ).map((l) => ({
-      ...l,
-      option_a_enabled: Boolean(l.option_a_enabled),
-      option_b_enabled: Boolean(l.option_b_enabled)
-    }));
+    ).map((l) => {
+      const upg = Number(l.upgrade_amount || 0);
+      const scPct = Number(l.shopping_cash_percent || 0);
+      const scAmt = Number(l.shopping_cash_amount || 0);
+      const mcPct = Number(l.mg_coin_percent || 0);
+      const mcAmt = Number(l.mg_coin_amount || 0);
+      const incPct = Number(l.level_incentive_percent || 0);
+      const totalInc = Number(l.total_level_incentive || 0);
+      const roundInc = Number(l.round_total_incentive || 0);
+      return {
+        ...l,
+        shopping_cash_percent: scPct,
+        shopping_cash_amount: scAmt,
+        mg_coin_percent: mcPct,
+        mg_coin_amount: mcAmt,
+        level_incentive_percent: incPct,
+        round_total_incentive: roundInc > 0 ? roundInc : totalInc,
+        effective_shopping_cash: scAmt > 0 ? scAmt : Math.round(((upg * scPct) / 100) * 100) / 100,
+        effective_mg_coins: mcAmt > 0 ? mcAmt : Math.round(((upg * mcPct) / 100) * 100) / 100,
+        effective_round_incentive: roundInc > 0
+          ? roundInc
+          : (totalInc > 0 ? totalInc : Math.round(((upg * incPct) / 100) * 100) / 100),
+        option_a_enabled: Boolean(l.option_a_enabled),
+        option_b_enabled: Boolean(l.option_b_enabled)
+      };
+    });
   },
 
   getPlanLevel(planId, levelNumber) {
@@ -452,7 +473,30 @@ export const mgMultiPlanService = {
       0
     );
     if (!l) return null;
-    return { ...l, option_a_enabled: Boolean(l.option_a_enabled), option_b_enabled: Boolean(l.option_b_enabled) };
+    const upg = Number(l.upgrade_amount || 0);
+    const scPct = Number(l.shopping_cash_percent || 0);
+    const scAmt = Number(l.shopping_cash_amount || 0);
+    const mcPct = Number(l.mg_coin_percent || 0);
+    const mcAmt = Number(l.mg_coin_amount || 0);
+    const incPct = Number(l.level_incentive_percent || 0);
+    const totalInc = Number(l.total_level_incentive || 0);
+    const roundInc = Number(l.round_total_incentive || 0);
+    return {
+      ...l,
+      shopping_cash_percent: scPct,
+      shopping_cash_amount: scAmt,
+      mg_coin_percent: mcPct,
+      mg_coin_amount: mcAmt,
+      level_incentive_percent: incPct,
+      round_total_incentive: roundInc > 0 ? roundInc : totalInc,
+      effective_shopping_cash: scAmt > 0 ? scAmt : Math.round(((upg * scPct) / 100) * 100) / 100,
+      effective_mg_coins: mcAmt > 0 ? mcAmt : Math.round(((upg * mcPct) / 100) * 100) / 100,
+      effective_round_incentive: roundInc > 0
+        ? roundInc
+        : (totalInc > 0 ? totalInc : Math.round(((upg * incPct) / 100) * 100) / 100),
+      option_a_enabled: Boolean(l.option_a_enabled),
+      option_b_enabled: Boolean(l.option_b_enabled)
+    };
   },
 
   upsertPlanLevel(planId, levelData = {}, adminId = 'Admin', reason = 'Admin Plan Level Update') {
@@ -466,11 +510,23 @@ export const mgMultiPlanService = {
 
     const existing = this.getPlanLevel(plan.plan_id, lvlNum);
     const name = String(levelData.name || existing?.name || `Level ${lvlNum}`).trim();
-    const upgAmt = Number(levelData.upgrade_amount ?? existing?.upgrade_amount ?? plan.joining_amount);
+    const upgAmt = Math.max(0, Number(levelData.upgrade_amount ?? existing?.upgrade_amount ?? plan.joining_amount));
     const reqCnt = Math.max(1, Number(levelData.required_qualifying_count ?? existing?.required_qualifying_count ?? 5));
     const maxSlots = Math.max(1, Number(levelData.max_slots_per_member ?? existing?.max_slots_per_member ?? 5));
     const slotInc = Math.max(0, Number(levelData.incentive_amount_per_slot ?? existing?.incentive_amount_per_slot ?? 1000));
-    const totalInc = maxSlots * slotInc;
+    const scPct = Math.max(0, Number(levelData.shopping_cash_percent ?? existing?.shopping_cash_percent ?? 0));
+    const scAmt = Math.max(0, Number(levelData.shopping_cash_amount ?? existing?.shopping_cash_amount ?? 0));
+    const mcPct = Math.max(0, Number(levelData.mg_coin_percent ?? existing?.mg_coin_percent ?? 0));
+    const mcAmt = Math.max(0, Number(levelData.mg_coin_amount ?? existing?.mg_coin_amount ?? 0));
+    const incPct = Math.max(0, Number(levelData.level_incentive_percent ?? existing?.level_incentive_percent ?? 0));
+    const computedTotalFromSlots = Math.round(maxSlots * slotInc * 100) / 100;
+    const explicitRoundInc = levelData.round_total_incentive !== undefined && levelData.round_total_incentive !== null
+      ? Math.max(0, Number(levelData.round_total_incentive))
+      : null;
+    const totalInc = explicitRoundInc !== null && explicitRoundInc > 0
+      ? explicitRoundInc
+      : (computedTotalFromSlots > 0 ? computedTotalFromSlots : Math.round(((upgAmt * incPct) / 100) * 100) / 100);
+    const roundTotalInc = explicitRoundInc !== null ? explicitRoundInc : totalInc;
     const refReq = Math.max(0, Number(levelData.referral_qualification_required ?? existing?.referral_qualification_required ?? lvlNum * 3));
     const optA = levelData.option_a_enabled !== undefined ? (levelData.option_a_enabled ? 1 : 0) : (existing ? (existing.option_a_enabled ? 1 : 0) : 1);
     const optB = levelData.option_b_enabled !== undefined ? (levelData.option_b_enabled ? 1 : 0) : (existing ? (existing.option_b_enabled ? 1 : 0) : 1);
@@ -482,19 +538,31 @@ export const mgMultiPlanService = {
         UPDATE mg_plan_level_configurations SET
           name = ?, upgrade_amount = ?, required_qualifying_count = ?,
           max_slots_per_member = ?, incentive_amount_per_slot = ?, total_level_incentive = ?,
+          shopping_cash_percent = ?, shopping_cash_amount = ?,
+          mg_coin_percent = ?, mg_coin_amount = ?,
+          level_incentive_percent = ?, round_total_incentive = ?,
           referral_qualification_required = ?, option_a_enabled = ?, option_b_enabled = ?,
           status = ?, updated_at = ?
         WHERE plan_id = ? AND level_number = ?
-      `, [name, upgAmt, reqCnt, maxSlots, slotInc, totalInc, refReq, optA, optB, status, nowIso, plan.plan_id, lvlNum]);
+      `, [
+        name, upgAmt, reqCnt, maxSlots, slotInc, totalInc,
+        scPct, scAmt, mcPct, mcAmt, incPct, roundTotalInc,
+        refReq, optA, optB, status, nowIso, plan.plan_id, lvlNum
+      ]);
     } else {
       db.run(`
         INSERT INTO mg_plan_level_configurations (
           plan_id, level_number, name, upgrade_amount,
           required_qualifying_count, max_slots_per_member, incentive_amount_per_slot,
-          total_level_incentive, referral_qualification_required,
-          option_a_enabled, option_b_enabled, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, [plan.plan_id, lvlNum, name, upgAmt, reqCnt, maxSlots, slotInc, totalInc, refReq, optA, optB, status, nowIso, nowIso]);
+          total_level_incentive, shopping_cash_percent, shopping_cash_amount,
+          mg_coin_percent, mg_coin_amount, level_incentive_percent, round_total_incentive,
+          referral_qualification_required, option_a_enabled, option_b_enabled, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        plan.plan_id, lvlNum, name, upgAmt, reqCnt, maxSlots, slotInc,
+        totalInc, scPct, scAmt, mcPct, mcAmt, incPct, roundTotalInc,
+        refReq, optA, optB, status, nowIso, nowIso
+      ]);
     }
 
     const updated = this.getPlanLevel(plan.plan_id, lvlNum);

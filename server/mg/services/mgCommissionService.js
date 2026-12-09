@@ -495,14 +495,19 @@ export const mgCommissionService = {
 
   // =========================================================================
   // 4. SHOPPING CHECKOUT – AUTHORITATIVE MG WALLET PREVIEW, ATOMIC DEBIT & REVERSAL
+  //    Strictly scoped by explicit Member ID (primary) or exact shopping_user_id — NEVER mobile!
   // =========================================================================
-  getCheckoutWalletPreview(shoppingUserId, eligibleSubtotal = 0, deliveryCharge = 0) {
+  getCheckoutWalletPreview(shoppingUserId, eligibleSubtotal = 0, deliveryCharge = 0, explicitMemberId = null) {
     const db = getDb();
-    if (!db || !shoppingUserId) {
+    if (!db || (!shoppingUserId && !explicitMemberId)) {
       return { isMgMember: false, shoppingCashBalance: 0, mgCoinBalance: 0, maxShoppingCashAllowed: 0, maxMgCoinAllowed: 0 };
     }
 
-    const member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    const cleanExplicitMid = explicitMemberId ? String(explicitMemberId).trim().toUpperCase() : '';
+    let member = cleanExplicitMid ? membershipService.getUserProfile(cleanExplicitMid) : null;
+    if (!member && shoppingUserId) {
+      member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    }
     if (!member) {
       return { isMgMember: false, shoppingCashBalance: 0, mgCoinBalance: 0, maxShoppingCashAllowed: 0, maxMgCoinAllowed: 0 };
     }
@@ -538,7 +543,7 @@ export const mgCommissionService = {
     };
   },
 
-  debitCheckoutWalletAtomic({ orderId, orderNumber, shoppingUserId, walletType, amount }) {
+  debitCheckoutWalletAtomic({ orderId, orderNumber, shoppingUserId, memberId = null, walletType, amount }) {
     const db = getDb();
     if (!db) throw new Error('Database not initialized');
     const cleanAmt = Math.round((Number(amount) || 0) * 100) / 100;
@@ -548,9 +553,17 @@ export const mgCommissionService = {
       throw new Error(`Invalid checkout wallet type: ${walletType}`);
     }
 
-    const member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    const cleanExplicitMid = memberId ? String(memberId).trim().toUpperCase() : '';
+    let member = cleanExplicitMid ? membershipService.getUserProfile(cleanExplicitMid) : null;
+    if (!member && shoppingUserId) {
+      member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    }
     if (!member) {
-      throw new Error('MG Member profile not found for this Shopping account.');
+      throw new Error('MG Member profile not found for this authenticated Member ID.');
+    }
+    // Verify member ownership if both shoppingUserId and explicit memberId are provided
+    if (cleanExplicitMid && shoppingUserId && member.shopping_user_id && String(member.shopping_user_id) !== String(shoppingUserId)) {
+      throw new Error(`Account isolation violation: Member ID ${cleanExplicitMid} does not match authenticated user session.`);
     }
 
     // Strict Idempotency Guard: prevent duplicate debit on retries for same orderId

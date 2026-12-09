@@ -27,10 +27,11 @@ import { mgEmailService } from './mg/services/mgEmailService.js';
 function enrichWithCanonicalMgIdentity(userObj, req) {
   if (!userObj) return userObj;
   const origin = req ? `${req.protocol}://${req.get('host')}` : '';
+  // Strictly resolve by exact shopping_user_id or unique email — NEVER by shared mobile number!
   const mgMember = mgMembershipService.getMemberByShoppingUser(
     userObj.id,
     userObj.email || null,
-    userObj.mobile || null
+    null
   );
   if (!mgMember) {
     return {
@@ -1097,8 +1098,10 @@ apiRouter.post('/customer/profile', handleCustomerProfileUpdate);
 apiRouter.get('/customer/addresses', (req, res) => {
   try {
     const { customerId, mobile } = req.query;
-    const user = (customerId ? dbService.findUserById(customerId) : null) ||
-                 (mobile ? dbService.findUserByMobile(mobile) : null);
+    // Strictly isolate by customerId when provided (never bleed addresses across same-mobile accounts!)
+    const user = customerId
+      ? dbService.findUserById(String(customerId).trim())
+      : (mobile ? dbService.findUserByMobile(String(mobile).trim()) : null);
     if (!user) {
       return res.status(404).json({ error: 'Customer account not found.' });
     }
@@ -1432,20 +1435,19 @@ apiRouter.get('/orders', (req, res) => {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    const { customerId, mobile, phone } = req.query;
-    let orders = dbService.getOrders();
-    const searchPhone = (mobile || phone || '').trim();
-    if (customerId || searchPhone) {
-      orders = orders.filter((o) => {
-        if (customerId && (o.customerId === customerId || o.customerId === `user-${customerId}`)) return true;
-        if (searchPhone && (
-          o.customerPhone === searchPhone ||
-          o.customerId === `user-${searchPhone}` ||
-          (o.shippingAddress && o.shippingAddress.phone === searchPhone)
-        )) return true;
-        return false;
-      });
+    const { customerId, memberId } = req.query;
+    const cleanCid = customerId ? String(customerId).trim() : '';
+    const cleanMid = memberId ? String(memberId).trim().toUpperCase() : '';
+
+    // Strictly isolate customer order history by authenticated Member ID / Customer ID — NEVER by mobile number!
+    if (cleanMid || cleanCid) {
+      const resolvedUser = cleanCid ? dbService.findUserById(cleanCid) : null;
+      const effectiveMemberId = cleanMid || (resolvedUser?.memberId ? String(resolvedUser.memberId).trim().toUpperCase() : '');
+      const orders = dbService.getOrders(cleanCid || null, effectiveMemberId || null);
+      return res.json({ success: true, count: orders.length, orders });
     }
+
+    const orders = dbService.getOrders();
     res.json({ success: true, count: orders.length, orders });
   } catch (err) {
     res.status(500).json({ error: 'Failed to retrieve orders.' });
@@ -1470,12 +1472,50 @@ apiRouter.post('/orders', (req, res) => {
       return res.status(400).json({ error: 'Order must contain at least one item.' });
     }
 
-    // Pre-assign stable orderId and orderNumber so atomic wallet debits & retries share exact order_id
+    // Pre-assign stable orderId, orderNumber, and idempotencyKey so atomic wallet debits & retries share exact order identity
     if (!orderData.id) {
       orderData.id = `ord-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
     }
     if (!orderData.orderNumber) {
       orderData.orderNumber = `MGZ-${Date.now().toString().slice(-6)}`;
+    }
+    const idempotencyKey = String(orderData.idempotencyKey || req.headers['x-idempotency-key'] || orderData.id).trim();
+    orderData.idempotencyKey = idempotencyKey;
+
+    // STRICT V6.3 MEMBER-ID TRANSACTION ISOLATION:
+    // Every order MUST belong to exactly ONE authenticated Member ID / Customer ID — NEVER looked up by mobile number!
+    const rawExplicitMemberId = String(orderData.memberId || orderData.member_id || '').trim().toUpperCase();
+    const rawCustomerId = String(orderData.customerId || '').trim();
+    if ((!rawCustomerId || rawCustomerId === 'guest' || rawCustomerId === 'cust-guest') && !rawExplicitMemberId) {
+      return res.status(401).json({ error: 'Authenticated Member ID or Customer account is required to place an order.' });
+    }
+
+    // Resolve authoritative single account (strictly by memberId or exact user ID — NEVER by mobile!)
+    let resolvedUser = rawCustomerId ? dbService.findUserById(rawCustomerId) : null;
+    let resolvedMgMember = rawExplicitMemberId ? mgMembershipService.getUserProfile(rawExplicitMemberId) : null;
+    if (!resolvedMgMember && resolvedUser) {
+      resolvedMgMember = mgMembershipService.getMemberByShoppingUser(resolvedUser.id);
+    }
+    if (!resolvedUser && resolvedMgMember?.shopping_user_id) {
+      resolvedUser = dbService.findUserById(resolvedMgMember.shopping_user_id);
+    }
+
+    // Enforce ownership consistency if both customerId and explicit memberId were sent
+    if (resolvedUser && resolvedMgMember && resolvedMgMember.shopping_user_id && String(resolvedMgMember.shopping_user_id) !== String(resolvedUser.id)) {
+      return res.status(403).json({
+        error: `Account isolation error: Member ID ${resolvedMgMember.member_id} does not belong to this authenticated session.`,
+      });
+    }
+
+    const authoritativeCustomerId = resolvedUser?.id || rawCustomerId;
+    const authoritativeMemberId = resolvedMgMember?.member_id || (resolvedUser?.memberId ? String(resolvedUser.memberId).trim().toUpperCase() : (rawExplicitMemberId || null));
+    orderData.customerId = authoritativeCustomerId;
+    orderData.memberId = authoritativeMemberId;
+
+    // Idempotency guard BEFORE any stock/wallet mutation: duplicate order ID or idempotencyKey returns existing order safely
+    const existingByIdem = dbService.getOrderByIdempotencyKey(idempotencyKey) || dbService.getOrderById(orderData.id);
+    if (existingByIdem) {
+      return res.status(200).json({ success: true, duplicatePrevented: true, order: existingByIdem });
     }
 
     // Completely disable Cash on Delivery (COD) - Enforce UPI / Wallet only
@@ -1518,9 +1558,9 @@ apiRouter.post('/orders', (req, res) => {
       });
     }
 
-    // Check if buyer is an authenticated MG Member (authoritative MG Unified Wallets)
-    const mgPreview = orderData.customerId
-      ? mgCommissionService.getCheckoutWalletPreview(orderData.customerId, eligibleMerchandiseAmount, deliveryCharge)
+    // Check if buyer is an authenticated MG Member (strictly by resolved Member ID / Customer ID — NEVER mobile!)
+    const mgPreview = (authoritativeMemberId || authoritativeCustomerId)
+      ? mgCommissionService.getCheckoutWalletPreview(authoritativeCustomerId, eligibleMerchandiseAmount, deliveryCharge, authoritativeMemberId)
       : { isMgMember: false };
 
     if (mgPreview.isMgMember) {
@@ -1612,7 +1652,8 @@ apiRouter.post('/orders', (req, res) => {
         mgWalletDebitResult = mgCommissionService.debitCheckoutWalletAtomic({
           orderId: orderData.id,
           orderNumber: orderData.orderNumber,
-          shoppingUserId: orderData.customerId,
+          shoppingUserId: authoritativeCustomerId,
+          memberId: mgPreview.memberId,
           walletType: 'SHOPPING_CASH',
           amount: shoppingCashUsed
         });
@@ -1621,7 +1662,8 @@ apiRouter.post('/orders', (req, res) => {
         mgWalletDebitResult = mgCommissionService.debitCheckoutWalletAtomic({
           orderId: orderData.id,
           orderNumber: orderData.orderNumber,
-          shoppingUserId: orderData.customerId,
+          shoppingUserId: authoritativeCustomerId,
+          memberId: mgPreview.memberId,
           walletType: 'MG_COIN',
           amount: coinsRedeemed
         });
@@ -2081,11 +2123,10 @@ apiRouter.get('/admin/customers', requireAdminAuth, (req, res) => {
 
 apiRouter.get('/admin/customers/:id/orders', requireAdminAuth, (req, res) => {
   try {
-    const allOrders = dbService.getOrders();
-    const customer = dbService.findUserById(req.params.id) || dbService.findUserByMobile(req.params.id);
-    const orders = allOrders.filter(
-      (o) => o.customerId === req.params.id || (customer && o.customerPhone === customer.mobile)
-    );
+    const cleanId = String(req.params.id || '').trim();
+    const customer = dbService.findUserById(cleanId);
+    const memberId = customer?.memberId ? String(customer.memberId).trim().toUpperCase() : (/^MG\d{5}$/i.test(cleanId) ? cleanId.toUpperCase() : null);
+    const orders = dbService.getOrders(customer ? customer.id : cleanId, memberId);
     res.json({ success: true, count: orders.length, orders });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch customer orders.' });

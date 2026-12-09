@@ -58,6 +58,12 @@ export function initMgMembershipSchema() {
     db.run(sql8);
   }
 
+  const migration009Path = path.join(__dirname, '..', '..', 'migrations', '009_v6_3_member_id_isolation_and_level_benefits.sql');
+  if (fs.existsSync(migration009Path)) {
+    const sql9 = fs.readFileSync(migration009Path, 'utf8');
+    db.run(sql9);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -542,6 +548,53 @@ function applyV4AdditiveColumnsAndMultiMobileSupport(db) {
   addColsIfMissing('mg_plan_five_level_config', [
     ['compliance_payout_mode', "TEXT NOT NULL DEFAULT 'STAGING_TEST'"],
   ]);
+
+  // V6.3: Member-ID Order Isolation & Atomic Idempotency columns on orders
+  addColsIfMissing('orders', [
+    ['member_id', 'TEXT DEFAULT NULL'],
+    ['idempotency_key', 'TEXT DEFAULT NULL'],
+  ]);
+  try {
+    db.run('CREATE INDEX IF NOT EXISTS idx_orders_member_id ON orders(member_id);');
+    db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency_key ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL;');
+    // Backfill orders.member_id strictly by exact customer_id = users.id (NEVER by phone!)
+    db.run(`
+      UPDATE orders
+      SET member_id = (
+        SELECT UPPER(COALESCE(m.member_id, u.member_id))
+        FROM users u
+        LEFT JOIN mg_members m ON m.shopping_user_id = u.id
+        WHERE u.id = orders.customer_id
+        LIMIT 1
+      )
+      WHERE member_id IS NULL AND customer_id IS NOT NULL
+    `);
+  } catch (_) {}
+
+  // V6.3: Plan-Wise Level Benefit Configuration columns (independently editable per Plan x Level)
+  addColsIfMissing('mg_plan_level_configurations', [
+    ['shopping_cash_percent', 'REAL NOT NULL DEFAULT 0.0'],
+    ['shopping_cash_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['mg_coin_percent', 'REAL NOT NULL DEFAULT 0.0'],
+    ['mg_coin_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['level_incentive_percent', 'REAL NOT NULL DEFAULT 0.0'],
+    ['round_total_incentive', 'REAL NOT NULL DEFAULT 0.0'],
+  ]);
+  try {
+    // Initialize round_total_incentive from total_level_incentive where not yet customized
+    db.run(`
+      UPDATE mg_plan_level_configurations
+      SET round_total_incentive = total_level_incentive
+      WHERE round_total_incentive = 0 AND total_level_incentive > 0
+    `);
+    // Initialize Level 1 Shopping Cash & MG Coin amounts from each plan's configured activation benefits where 0
+    db.run(`
+      UPDATE mg_plan_level_configurations
+      SET shopping_cash_amount = COALESCE((SELECT p.activation_shopping_cash FROM mg_membership_plans p WHERE p.plan_id = mg_plan_level_configurations.plan_id), 0),
+          mg_coin_amount = COALESCE((SELECT p.activation_mg_coins FROM mg_membership_plans p WHERE p.plan_id = mg_plan_level_configurations.plan_id), 0)
+      WHERE level_number = 1 AND shopping_cash_amount = 0 AND mg_coin_amount = 0
+    `);
+  } catch (_) {}
 }
 
 function seedDefaultAdditionalThreePlansIfMissing(db) {
