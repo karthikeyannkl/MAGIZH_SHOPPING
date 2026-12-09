@@ -152,7 +152,7 @@ export const mgWalletService = {
     };
   },
 
-  // 4. Submit Referral Income Withdrawal Request (Min ₹500, Bank Details)
+  // 4. Submit Referral Income Withdrawal Request (Min ₹1,000, Bank Details)
   submitReferralIncomeWithdrawal(memberId, amount, bankDetails = {}) {
     const db = getDb();
     if (!db) throw new Error('Database not initialized');
@@ -160,8 +160,8 @@ export const mgWalletService = {
     const cleanMemberId = memberId.trim().toUpperCase();
     const reqAmount = Number(amount);
 
-    if (isNaN(reqAmount) || reqAmount < 500) {
-      throw new Error('Minimum Referral Income withdrawal amount is ₹500.');
+    if (isNaN(reqAmount) || reqAmount < 1000) {
+      throw new Error('Minimum withdrawal amount is ₹1,000.');
     }
 
     const wallet = this.getWallets(cleanMemberId);

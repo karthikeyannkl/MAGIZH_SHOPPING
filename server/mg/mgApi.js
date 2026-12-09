@@ -13,6 +13,7 @@ import { memberBankService } from './services/memberBankService.js';
 import { mgCommissionService } from './services/mgCommissionService.js';
 import { mgMultiPlanService } from './services/mgMultiPlanService.js';
 import { mgEmailService, CUSTOMER_EMAIL_EVENTS, ADMIN_EMAIL_EVENTS } from './services/mgEmailService.js';
+import { mgCentralIncentiveService, CENTRAL_MIN_WITHDRAWAL } from './services/mgCentralIncentiveService.js';
 
 export const mgApiRouter = express.Router();
 
@@ -50,8 +51,8 @@ export function buildIncomeDisplaySummary(memberId, walletsObj = null) {
     levelIncentiveIncome,
     referralIncome,
     totalIncomeDisplay,
-    referralMinWithdrawal: 500,
-    referralWithdrawalEligible: referralIncome >= 500,
+    referralMinWithdrawal: CENTRAL_MIN_WITHDRAWAL,
+    referralWithdrawalEligible: referralIncome >= CENTRAL_MIN_WITHDRAWAL,
     levelWithdrawalEligible: Boolean(wdDash ? wdDash.levelProcessingSummary.availableForWithdrawal > 0 : currentLevelEligibility?.isEligible),
     statusBreakdown: wdDash?.statusBreakdown || null,
     referralSummary: wdDash?.referralSummary || null,
@@ -2166,6 +2167,9 @@ const SERVER_ROOT_DIR = path.resolve(__mgApiDirname, '..');
 const SCREENSHOTS_UPLOAD_DIR = path.join(SERVER_ROOT_DIR, 'uploads', 'screenshots');
 
 const CLEAN_RESET_FULL_CLEAR_TABLES = [
+  'mg_incentive_claims',
+  'mg_central_withdrawal_ledger',
+  'mg_central_withdrawal_requests',
   'mg_plan_slot_records',
   'mg_plan_seniority_queues',
   'mg_seniority_payout_ledger',
@@ -2502,5 +2506,81 @@ mgApiRouter.post('/admin/database/clean-test-data-reset', requireUnifiedAdminAut
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 17. V6.2 CENTRAL INCENTIVE DASHBOARD, INDIVIDUAL CLAIMS & UNIFIED WITHDRAWAL
+// ===========================================================================
+mgApiRouter.get('/incentives/dashboard/:memberId', (req, res) => {
+  try {
+    const cleanMemberId = String(req.params.memberId || '').trim().toUpperCase();
+    if (!cleanMemberId) return res.status(400).json({ success: false, error: 'Member ID is required.' });
+    const dashboard = mgCentralIncentiveService.getIncentiveDashboard(cleanMemberId);
+    res.json({ success: true, dashboard });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/incentives/claim', (req, res) => {
+  try {
+    const { memberId, sourceRefId, claimCategory, planId } = req.body || {};
+    if (!memberId) return res.status(400).json({ success: false, error: 'Member ID is required.' });
+    const result = mgCentralIncentiveService.claimIncentives({
+      memberId,
+      sourceRefId: sourceRefId || null,
+      claimCategory: claimCategory || null,
+      planId: planId || null,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/incentives/central-withdraw', (req, res) => {
+  try {
+    const { memberId, choiceType, withdrawalAmount, planId, bankDetails } = req.body || {};
+    if (!memberId || !choiceType) {
+      return res.status(400).json({ success: false, error: 'Member ID and Withdrawal Choice (Option A / B / C) are required.' });
+    }
+    const result = mgCentralIncentiveService.submitCentralWithdrawalChoice({
+      memberId,
+      choiceType,
+      withdrawalAmount,
+      planId: planId || null,
+      bankDetails: bankDetails || {},
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/central-withdrawals', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const status = String(req.query.status || 'ALL').trim().toUpperCase();
+    const requests = mgCentralIncentiveService.listAdminCentralWithdrawals(status);
+    res.json({ success: true, requests });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/central-withdrawals/:requestCode/action', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const { action, paymentUtr, remarks } = req.body || {};
+    const result = mgCentralIncentiveService.processAdminCentralWithdrawalAction({
+      requestCode: req.params.requestCode,
+      action,
+      paymentUtr,
+      adminId,
+      remarks,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });

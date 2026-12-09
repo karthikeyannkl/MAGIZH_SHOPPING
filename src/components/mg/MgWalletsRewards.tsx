@@ -1,8 +1,25 @@
 import React, { useState, useEffect } from 'react';
-import { Wallet, Coins, CreditCard, ArrowDownLeft, ArrowUpRight, Clock, RefreshCw, ShoppingBag, Send, AlertTriangle, CheckCircle2, X } from 'lucide-react';
-import { UserProfile, MemberWallet, WalletTransaction, IncomeDisplaySummary } from '../../types/mg';
-
-import { StorageService } from '../../services/storage';
+import {
+  Wallet,
+  Coins,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Clock,
+  RefreshCw,
+  ShoppingBag,
+  Send,
+  AlertTriangle,
+  CheckCircle2,
+  Award,
+  Sparkles,
+  TrendingUp,
+  Layers,
+  ShieldCheck,
+  History,
+  Check,
+  Lock,
+} from 'lucide-react';
+import { UserProfile, MemberWallet, WalletTransaction } from '../../types/mg';
 
 interface WalletsRewardsProps {
   user: UserProfile;
@@ -10,887 +27,1093 @@ interface WalletsRewardsProps {
 }
 
 export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFilter = 'ALL' }) => {
-  const [wallet, setWallet] = useState<MemberWallet | null>(null);
-  const [incomeSummary, setIncomeSummary] = useState<IncomeDisplaySummary | null>(null);
-  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
-  const [activeWalletFilter, setActiveWalletFilter] = useState<'ALL' | 'SHOPPING_CASH' | 'MG_COIN' | 'WITHDRAWAL_CASH'>(initialFilter);
-  const [selectedPlanFilter, setSelectedPlanFilter] = useState<string>('ALL');
-  const [availablePlans, setAvailablePlans] = useState<any[]>([]);
-  const [planWiseIncome, setPlanWiseIncome] = useState<any[]>([]);
-  const [withdrawalHistory, setWithdrawalHistory] = useState<any[]>([]);
-  const [withdrawalDashboard, setWithdrawalDashboard] = useState<any | null>(null);
+  const cleanMemberId = user.member_id || (user as any).memberId;
 
-  useEffect(() => {
-    if (initialFilter) {
-      setActiveWalletFilter(initialFilter);
-    }
-  }, [initialFilter]);
+  const [wallet, setWallet] = useState<MemberWallet | null>(null);
+  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [incentiveDash, setIncentiveDash] = useState<any | null>(null);
+  const [activeSection, setActiveSection] = useState<'INCENTIVE' | 'SHOPPING_CASH' | 'MG_COIN'>(() =>
+    initialFilter === 'SHOPPING_CASH'
+      ? 'SHOPPING_CASH'
+      : initialFilter === 'MG_COIN'
+      ? 'MG_COIN'
+      : 'INCENTIVE'
+  );
+  const [historyTab, setHistoryTab] = useState<'CLAIMS' | 'CENTRAL_LEDGER' | 'WITHDRAWALS'>('WITHDRAWALS');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Referral Income Withdrawal Modal State
-  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
-  const [withdrawAmount, setWithdrawAmount] = useState('');
+  // Claim & Central Withdrawal State
+  const [claimingKey, setClaimingKey] = useState<string | null>(null);
+  const [selectedChoice, setSelectedChoice] = useState<
+    'OPTION_A_FULL_WITHDRAWAL' | 'OPTION_B_NEXT_LEVEL_UPGRADE' | 'OPTION_C_UPGRADE_AND_WITHDRAW'
+  >('OPTION_A_FULL_WITHDRAWAL');
+  const [selectedUpgradePlanId, setSelectedUpgradePlanId] = useState<string>('');
+  const [withdrawAmountInput, setWithdrawAmountInput] = useState<string>('');
   const [accountHolder, setAccountHolder] = useState(user.bank_holder_name || user.name || '');
   const [bankName, setBankName] = useState(user.bank_name || '');
   const [accountNumber, setAccountNumber] = useState(user.bank_account_number || '');
   const [ifsc, setIfsc] = useState(user.bank_ifsc || '');
   const [upiId, setUpiId] = useState(user.upi_id || '');
-  const [isSubmittingWd, setIsSubmittingWd] = useState(false);
-  const [wdStatus, setWdStatus] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [isSubmittingChoice, setIsSubmittingChoice] = useState(false);
+  const [actionBanner, setActionBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  const fetchWalletData = async (planIdParam = selectedPlanFilter) => {
+  useEffect(() => {
+    if (initialFilter === 'SHOPPING_CASH') setActiveSection('SHOPPING_CASH');
+    else if (initialFilter === 'MG_COIN') setActiveSection('MG_COIN');
+    else setActiveSection('INCENTIVE');
+  }, [initialFilter]);
+
+  const fetchAllData = async () => {
+    if (!cleanMemberId) return;
     setIsLoading(true);
     try {
-      const cleanMemberId = user.member_id || (user as any).memberId;
-      const [res, planRes] = await Promise.all([
-        fetch(`/api/mg/wallets/${cleanMemberId}`),
-        fetch(`/api/mg/wallets-plan-aware/${encodeURIComponent(cleanMemberId)}?planId=${encodeURIComponent(planIdParam)}&_t=${Date.now()}`, { cache: 'no-store' })
+      const [wRes, incRes, bankRes] = await Promise.all([
+        fetch(`/api/mg/wallets/${encodeURIComponent(cleanMemberId)}?_t=${Date.now()}`, { cache: 'no-store' }),
+        fetch(`/api/mg/incentives/dashboard/${encodeURIComponent(cleanMemberId)}?_t=${Date.now()}`, { cache: 'no-store' }),
+        fetch(`/api/mg/user/bank-accounts/${encodeURIComponent(cleanMemberId)}?_t=${Date.now()}`, { cache: 'no-store' }).catch(() => null),
       ]);
-      const data = await res.json();
-      const planData = await planRes.json();
-      if (data.success) {
-        setWallet(data.wallets);
-        if (data.incomeSummary) {
-          setIncomeSummary(data.incomeSummary);
-        }
+      const wData = await wRes.json();
+      const incData = await incRes.json();
+
+      if (wData.success) {
+        setWallet(wData.wallets);
+        setTransactions(wData.transactions || []);
       }
-      if (planData.success) {
-        setTransactions(planData.transactions || []);
-        setAvailablePlans(planData.plans || []);
-        setPlanWiseIncome(planData.planWiseIncome || []);
-        setWithdrawalHistory(planData.withdrawalHistory || []);
-        if (planData.withdrawalDashboard) {
-          setWithdrawalDashboard(planData.withdrawalDashboard);
+      if (incData.success && incData.dashboard) {
+        setIncentiveDash(incData.dashboard);
+        const upgOpts = incData.dashboard.nextLevelUpgradeOptions || [];
+        if (upgOpts.length > 0 && !selectedUpgradePlanId) {
+          const preferred = upgOpts.find((o: any) => o.isEligible) || upgOpts[0];
+          setSelectedUpgradePlanId(preferred.planId);
         }
-        if (planData.incomeSummary) {
-          setIncomeSummary(planData.incomeSummary);
+        const avail = Number(incData.dashboard.summary?.availableWithdrawalBalance || 0);
+        setWithdrawAmountInput((prev) => (prev === '' && avail >= 1000 ? String(avail) : prev));
+      }
+      if (bankRes) {
+        const bData = await bankRes.json().catch(() => null);
+        if (bData?.success && Array.isArray(bData.bankAccounts) && bData.bankAccounts.length > 0) {
+          const primary = bData.bankAccounts.find((a: any) => a.is_primary) || bData.bankAccounts[0];
+          if (primary) {
+            setAccountHolder((v) => v || primary.account_holder_name || user.name || '');
+            setBankName((v) => v || primary.bank_name || '');
+            setAccountNumber((v) => v || primary.account_number || '');
+            setIfsc((v) => v || primary.ifsc_code || '');
+            setUpiId((v) => v || primary.upi_id || '');
+          }
         }
-      } else if (data.success) {
-        setTransactions(data.transactions || []);
       }
     } catch (err) {
-      console.error('Failed to load wallet data:', err);
+      console.error('Failed to load live incentive & wallet data:', err);
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchWalletData(selectedPlanFilter);
-  }, [user.member_id, (user as any).memberId, selectedPlanFilter]);
+    fetchAllData();
+  }, [cleanMemberId]);
 
-  const handleWithdrawalSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanMemberId = user.member_id || (user as any).memberId;
-    const amt = Number(withdrawAmount);
-
-    if (isNaN(amt) || amt < 500) {
-      setWdStatus({ text: 'Minimum withdrawal amount is ₹500.', type: 'error' });
-      return;
-    }
-
-    const eligibleReferralBal = withdrawalDashboard?.referralSummary?.availableForWithdrawal
-      ?? incomeSummary?.referralIncome
-      ?? (wallet?.withdrawalCashBalance || 0);
-
-    if (eligibleReferralBal < amt) {
-      setWdStatus({ text: `Insufficient eligible Referral Income for direct withdrawal. Available: ₹${eligibleReferralBal.toLocaleString('en-IN')}`, type: 'error' });
-      return;
-    }
-
-    setIsSubmittingWd(true);
-    setWdStatus(null);
+  const handleClaim = async (payload: { sourceRefId?: string; claimCategory?: string; planId?: string }) => {
+    const key = payload.sourceRefId || payload.claimCategory || 'ALL';
+    setClaimingKey(key);
+    setActionBanner(null);
     try {
-      const res = await fetch('/api/mg/wallets/withdraw-referral-income', {
+      const res = await fetch('/api/mg/incentives/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId: cleanMemberId, ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setActionBanner({ text: data.error || 'Could not claim incentive.', type: 'error' });
+        return;
+      }
+      setActionBanner({ text: data.message, type: 'success' });
+      if (data.dashboard) {
+        setIncentiveDash(data.dashboard);
+        const newAvail = Number(data.dashboard.summary?.availableWithdrawalBalance || 0);
+        if (newAvail >= 1000) setWithdrawAmountInput(String(newAvail));
+      } else {
+        fetchAllData();
+      }
+    } catch (err: any) {
+      setActionBanner({ text: err.message || 'Network error while claiming.', type: 'error' });
+    } finally {
+      setClaimingKey(null);
+    }
+  };
+
+  const summary = incentiveDash?.summary || {
+    totalEarned: 0,
+    pendingClaim: 0,
+    alreadyClaimed: 0,
+    alreadyClaimedOrAllocated: 0,
+    upgradeAllocated: 0,
+    pendingWithdrawal: 0,
+    paidAmount: 0,
+    availableWithdrawalBalance: 0,
+    canWithdrawNow: false,
+  };
+
+  const breakdown = incentiveDash?.centralBreakdown || {
+    referralIncomeClaimed: 0,
+    slotIncentiveClaimed: 0,
+    levelIncentiveClaimed: 0,
+    otherIncentivesClaimed: 0,
+    totalClaimedAmount: 0,
+    upgradeAllocatedAmount: 0,
+    pendingWithdrawalAmount: 0,
+    paidAmount: 0,
+    availableWithdrawalBalance: 0,
+  };
+
+  const byCat = incentiveDash?.byCategory || {
+    REFERRAL_INCOME: { earned: 0, claimed: 0, pendingClaim: 0, unclaimedCount: 0 },
+    SLOT_INCENTIVE: { earned: 0, claimed: 0, pendingClaim: 0, unclaimedCount: 0 },
+    LEVEL_INCENTIVE: { earned: 0, claimed: 0, pendingClaim: 0, unclaimedCount: 0 },
+    OTHER_INCENTIVE: { earned: 0, claimed: 0, pendingClaim: 0, unclaimedCount: 0 },
+  };
+
+  const claimableItems: any[] = incentiveDash?.claimableItems || [];
+  const claimedHistory: any[] = incentiveDash?.claimedHistory || [];
+  const centralLedger: any[] = incentiveDash?.centralLedger || [];
+  const withdrawalRequests: any[] = incentiveDash?.withdrawalRequests || [];
+  const upgradeOptions: any[] = incentiveDash?.nextLevelUpgradeOptions || [];
+  const activeUpgradeOpt =
+    upgradeOptions.find((o) => o.planId === selectedUpgradePlanId) || upgradeOptions[0] || null;
+
+  const availableBal = Number(summary.availableWithdrawalBalance || 0);
+  const remainingAfterUpgrade = activeUpgradeOpt
+    ? Math.max(0, Math.round((availableBal - Number(activeUpgradeOpt.requiredUpgradeAllocation || 0)) * 100) / 100)
+    : 0;
+
+  const handleCentralSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionBanner(null);
+
+    const needsBank =
+      selectedChoice === 'OPTION_A_FULL_WITHDRAWAL' || selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW';
+
+    let finalWithdrawalAmt: number | null = null;
+    if (selectedChoice === 'OPTION_A_FULL_WITHDRAWAL') {
+      finalWithdrawalAmt = withdrawAmountInput.trim() === '' ? availableBal : Number(withdrawAmountInput);
+      if (isNaN(finalWithdrawalAmt) || finalWithdrawalAmt < 1000) {
+        setActionBanner({ text: 'Minimum withdrawal amount is ₹1,000.', type: 'error' });
+        return;
+      }
+      if (finalWithdrawalAmt > availableBal) {
+        setActionBanner({
+          text: `Requested ₹${finalWithdrawalAmt.toLocaleString('en-IN')} exceeds Available Withdrawal Balance (₹${availableBal.toLocaleString('en-IN')}).`,
+          type: 'error',
+        });
+        return;
+      }
+    } else if (selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE') {
+      if (!activeUpgradeOpt?.isEligible) {
+        setActionBanner({
+          text: activeUpgradeOpt?.reason || 'Not eligible for Next Level Upgrade yet.',
+          type: 'error',
+        });
+        return;
+      }
+      finalWithdrawalAmt = 0;
+    } else if (selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW') {
+      if (!activeUpgradeOpt?.isEligible) {
+        setActionBanner({
+          text: activeUpgradeOpt?.reason || 'Not eligible for Next Level Upgrade yet.',
+          type: 'error',
+        });
+        return;
+      }
+      finalWithdrawalAmt = withdrawAmountInput.trim() === '' ? remainingAfterUpgrade : Number(withdrawAmountInput);
+      if (isNaN(finalWithdrawalAmt) || finalWithdrawalAmt < 1000) {
+        setActionBanner({
+          text: `Remaining withdrawal amount after upgrade must be at least ₹1,000 (Remaining available: ₹${remainingAfterUpgrade.toLocaleString('en-IN')}).`,
+          type: 'error',
+        });
+        return;
+      }
+      if (finalWithdrawalAmt > remainingAfterUpgrade) {
+        setActionBanner({
+          text: `Requested ₹${finalWithdrawalAmt.toLocaleString('en-IN')} exceeds remaining withdrawable balance after upgrade (₹${remainingAfterUpgrade.toLocaleString('en-IN')}).`,
+          type: 'error',
+        });
+        return;
+      }
+    }
+
+    if (needsBank && (!accountHolder.trim() || !accountNumber.trim() || !ifsc.trim())) {
+      setActionBanner({
+        text: 'Please provide complete Bank Details (Account Holder Name, Account Number, and IFSC Code).',
+        type: 'error',
+      });
+      return;
+    }
+
+    setIsSubmittingChoice(true);
+    try {
+      const res = await fetch('/api/mg/incentives/central-withdraw', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           memberId: cleanMemberId,
-          amount: amt,
-          bankDetails: {
-            accountHolder,
-            bankName,
-            accountNumber,
-            ifsc,
-            upiId
-          }
-        })
+          choiceType: selectedChoice,
+          withdrawalAmount: finalWithdrawalAmt,
+          planId: activeUpgradeOpt?.planId || null,
+          bankDetails: needsBank
+            ? { accountHolder, bankName, accountNumber, ifsc, upiId }
+            : {},
+        }),
       });
       const data = await res.json();
-      if (data.success) {
-        setWdStatus({ text: data.result.message || 'Withdrawal request submitted! Awaiting Admin payout approval.', type: 'success' });
-        fetchWalletData();
-        setTimeout(() => setShowWithdrawModal(false), 2000);
-      } else {
-        setWdStatus({ text: data.error || 'Failed to submit withdrawal.', type: 'error' });
+      if (!res.ok || !data.success) {
+        setActionBanner({ text: data.error || 'Could not process central withdrawal request.', type: 'error' });
+        return;
       }
+      setActionBanner({ text: data.message, type: 'success' });
+      if (data.dashboard) {
+        setIncentiveDash(data.dashboard);
+        const rem = Number(data.dashboard.summary?.availableWithdrawalBalance || 0);
+        setWithdrawAmountInput(rem >= 1000 ? String(rem) : '');
+      }
+      fetchAllData();
     } catch (err: any) {
-      setWdStatus({ text: err.message || 'Network error.', type: 'error' });
+      setActionBanner({ text: err.message || 'Network error.', type: 'error' });
     } finally {
-      setIsSubmittingWd(false);
+      setIsSubmittingChoice(false);
     }
   };
 
-  const filteredTx = transactions.filter((tx) =>
-    activeWalletFilter === 'ALL' ? true : tx.wallet_type === activeWalletFilter
+  const shoppingAndCoinTx = transactions.filter((tx) =>
+    activeSection === 'SHOPPING_CASH'
+      ? tx.wallet_type === 'SHOPPING_CASH'
+      : tx.wallet_type === 'MG_COIN'
   );
 
   return (
-    <div className="space-y-6">
-      {/* 3-WALLET BALANCES CARD GRID (CLICKABLE TO OPEN TRANSACTION HISTORY) */}
+    <div className="space-y-6" data-testid="unified-incentive-dashboard">
+      {/* TOP 3 DASHBOARD CARDS: SHOPPING CASH, MG COIN BALANCE, AND INCENTIVE (STANDALONE WITHDRAWAL CASH REMOVED!) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* WALLET 1: SHOPPING CASH */}
+        {/* CARD 1: SHOPPING CASH */}
         <div
-          onClick={() => setActiveWalletFilter('SHOPPING_CASH')}
-          className={`cursor-pointer transition-all p-6 rounded-3xl shadow-lg border space-y-3 ${
-            activeWalletFilter === 'SHOPPING_CASH'
-              ? 'bg-gradient-to-br from-magizh-900 to-black text-white ring-4 ring-amber-400 scale-[1.02]'
+          onClick={() => setActiveSection('SHOPPING_CASH')}
+          className={`cursor-pointer transition-all p-5 sm:p-6 rounded-3xl shadow-lg border space-y-2.5 ${
+            activeSection === 'SHOPPING_CASH'
+              ? 'bg-gradient-to-br from-magizh-900 to-black text-white ring-4 ring-amber-400 scale-[1.01]'
               : 'bg-gradient-to-br from-magizh-800 to-magizh-900 text-white border-magizh-600/30 hover:scale-[1.01]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-magizh-200 uppercase tracking-wider">
-              Shopping Cash
-            </span>
+            <span className="text-xs font-bold text-magizh-200 uppercase tracking-wider">Shopping Cash</span>
             <span className="p-2 rounded-xl bg-white/10 text-white">
               <ShoppingBag className="w-5 h-5" />
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-black text-white">
-            ₹{(wallet?.shoppingCashBalance || 0).toLocaleString()}
+            ₹{(wallet?.shoppingCashBalance || 0).toLocaleString('en-IN')}
           </div>
-          <div className="flex items-center justify-between pt-1">
-            <p className="text-[11px] text-magizh-200">
-              For retail store purchases, podi & health food products.
-            </p>
-          </div>
-          <span className="inline-block text-[10px] font-bold text-amber-300 underline pt-1">
-            {activeWalletFilter === 'SHOPPING_CASH' ? '✓ Showing Shopping Cash Ledger' : 'Click to view Shopping Cash history →'}
+          <p className="text-[11px] text-magizh-200">For retail store purchases, podi &amp; health food products.</p>
+          <span className="inline-block text-[10px] font-bold text-amber-300 underline">
+            {activeSection === 'SHOPPING_CASH' ? '✓ Viewing Shopping Cash Ledger' : 'View Shopping Cash history →'}
           </span>
         </div>
 
-        {/* WALLET 2: MG COIN */}
+        {/* CARD 2: MG COIN BALANCE */}
         <div
-          onClick={() => setActiveWalletFilter('MG_COIN')}
-          className={`cursor-pointer transition-all p-6 rounded-3xl shadow-lg border space-y-3 ${
-            activeWalletFilter === 'MG_COIN'
-              ? 'bg-gradient-to-br from-amber-700 to-amber-900 text-white ring-4 ring-amber-300 scale-[1.02]'
+          onClick={() => setActiveSection('MG_COIN')}
+          className={`cursor-pointer transition-all p-5 sm:p-6 rounded-3xl shadow-lg border space-y-2.5 ${
+            activeSection === 'MG_COIN'
+              ? 'bg-gradient-to-br from-amber-700 to-amber-900 text-white ring-4 ring-amber-300 scale-[1.01]'
               : 'bg-gradient-to-br from-amber-600 to-amber-700 text-white border-amber-500/30 hover:scale-[1.01]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-200 uppercase tracking-wider">
-              MG Coin Balance
-            </span>
+            <span className="text-xs font-bold text-amber-200 uppercase tracking-wider">MG Coin Balance</span>
             <span className="p-2 rounded-xl bg-white/10 text-white">
               <Coins className="w-5 h-5 text-amber-300" />
             </span>
           </div>
           <div className="text-2xl sm:text-3xl font-black text-white flex items-baseline gap-1">
-            <span>{(wallet?.mgCoinBalance || 0).toLocaleString()}</span>
+            <span>{(wallet?.mgCoinBalance || 0).toLocaleString('en-IN')}</span>
             <span className="text-xs text-amber-200 uppercase font-bold">Coins</span>
           </div>
-          <p className="text-[11px] text-amber-100">
-            Earned shopping & membership reward points. Redeemable at checkout.
-          </p>
-          <span className="inline-block text-[10px] font-bold text-amber-200 underline pt-1">
-            {activeWalletFilter === 'MG_COIN' ? '✓ Showing MG Coin Ledger' : 'Click to view MG Coin history →'}
+          <p className="text-[11px] text-amber-100">Earned shopping &amp; membership reward points. Redeemable at checkout.</p>
+          <span className="inline-block text-[10px] font-bold text-amber-200 underline">
+            {activeSection === 'MG_COIN' ? '✓ Viewing MG Coin Ledger' : 'View MG Coin history →'}
           </span>
         </div>
 
-        {/* WALLET 3: WITHDRAWAL CASH */}
+        {/* CARD 3: INCENTIVE (REPLACES STANDALONE WITHDRAWAL CASH!) */}
         <div
-          onClick={() => setActiveWalletFilter('WITHDRAWAL_CASH')}
-          className={`cursor-pointer transition-all p-6 rounded-3xl shadow-lg border space-y-3 ${
-            activeWalletFilter === 'WITHDRAWAL_CASH'
-              ? 'bg-gradient-to-br from-darkbrown-900 to-black text-white ring-4 ring-emerald-400 scale-[1.02]'
-              : 'bg-gradient-to-br from-darkbrown-800 to-darkbrown-900 text-white border-darkbrown-600/30 hover:scale-[1.01]'
+          onClick={() => setActiveSection('INCENTIVE')}
+          data-testid="dashboard-incentive-card"
+          className={`cursor-pointer transition-all p-5 sm:p-6 rounded-3xl shadow-lg border space-y-2.5 ${
+            activeSection === 'INCENTIVE'
+              ? 'bg-gradient-to-br from-emerald-900 via-darkbrown-900 to-black text-white ring-4 ring-emerald-400 scale-[1.01]'
+              : 'bg-gradient-to-br from-darkbrown-800 to-darkbrown-900 text-white border-emerald-500/30 hover:scale-[1.01]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-cream-300 uppercase tracking-wider">
-              Withdrawal Cash
-            </span>
-            <span className="p-2 rounded-xl bg-white/10 text-white">
-              <CreditCard className="w-5 h-5 text-emerald-400" />
+            <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">Incentive (Live Balance)</span>
+            <span className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300">
+              <Award className="w-5 h-5" />
             </span>
           </div>
-          <div className="text-2xl sm:text-3xl font-black text-white flex items-baseline justify-between">
-            <span>₹{(wallet?.withdrawalCashBalance || 0).toLocaleString()}</span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowWithdrawModal(true);
-              }}
-              className="text-xs font-bold px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center gap-1 transition-all"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Withdraw ₹</span>
-            </button>
+          <div className="text-2xl sm:text-3xl font-black text-white flex items-baseline justify-between gap-2">
+            <span>₹{Number(summary.availableWithdrawalBalance || 0).toLocaleString('en-IN')}</span>
+            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200">
+              Min ₹1,000
+            </span>
           </div>
           <p className="text-[11px] text-cream-200">
-            Referral commissions & approved incentives. Min withdrawal: ₹500.
+            Total Earned: <strong className="text-white">₹{Number(summary.totalEarned || 0).toLocaleString('en-IN')}</strong> • Pending Claim:{' '}
+            <strong className="text-amber-300">₹{Number(summary.pendingClaim || 0).toLocaleString('en-IN')}</strong>
           </p>
-          <span className="inline-block text-[10px] font-bold text-emerald-300 underline pt-1">
-            {activeWalletFilter === 'WITHDRAWAL_CASH' ? '✓ Showing Withdrawal Cash Ledger' : 'Click to view Withdrawal Cash history →'}
+          <span className="inline-block text-[10px] font-bold text-emerald-300 underline">
+            {activeSection === 'INCENTIVE' ? '✓ Viewing Incentive & Central Withdrawal' : 'Open Incentive & Central Withdrawal →'}
           </span>
         </div>
       </div>
 
-      {/* V6 WITHDRAWAL & INCOME BREAKDOWN DASHBOARD (REFERRAL + LEVEL/SENIORITY PROCESSING SEPARATE, ZERO DOUBLE-COUNTING) */}
-      {(() => {
-        const statusBd = withdrawalDashboard?.statusBreakdown || {
-          pending: 0,
-          approved: (incomeSummary?.referralIncome || 0) + (incomeSummary?.levelIncentiveIncome || 0),
-          availableForWithdrawal: incomeSummary?.referralIncome || 0,
-          paid: 0,
-          totalEarned: incomeSummary?.totalIncomeDisplay || 0,
-        };
-        const refSum = withdrawalDashboard?.referralSummary || {
-          pendingTracked: 0,
-          pendingCashout: 0,
-          totalCredited: incomeSummary?.referralIncome || 0,
-          availableForWithdrawal: incomeSummary?.referralIncome || 0,
-          paid: 0,
-          minWithdrawal: 500,
-          isEligible: (incomeSummary?.referralIncome || 0) >= 500,
-        };
-        const lvlSum = withdrawalDashboard?.levelProcessingSummary || {
-          pending: 0,
-          approvedLocked: incomeSummary?.levelIncentiveIncome || 0,
-          availableForWithdrawal: 0,
-          paid: 0,
-          totalEarned: incomeSummary?.levelIncentiveIncome || 0,
-          planLevelBreakdown: [],
-        };
-        const refAvailable = Number(refSum.availableForWithdrawal || 0);
-        const isReferralEligible = refAvailable >= 500;
-        const planWiseRows = withdrawalDashboard?.planWiseIncomeHistory || [];
-        const seniorityRows = withdrawalDashboard?.seniorityProcessingHistory || [];
-        const fiveLevelRows = withdrawalDashboard?.fiveLevelReferralHistory || [];
+      {/* STATUS NOTICE BANNER */}
+      {actionBanner && (
+        <div
+          data-testid="incentive-action-banner"
+          className={`p-4 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+            actionBanner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : 'bg-red-50 border-red-300 text-red-900'
+          }`}
+        >
+          {actionBanner.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+          )}
+          <span>{actionBanner.text}</span>
+        </div>
+      )}
 
-        return (
-          <div className="space-y-4" data-testid="v6-withdrawal-income-dashboard">
-            <div className="bg-white rounded-3xl border border-cream-200 p-5 sm:p-6 shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
-                <div>
-                  <h3 className="text-sm sm:text-base font-black text-darkbrown-900">
-                    Withdrawal &amp; Income Dashboard (Referral + Level / Seniority Processing)
-                  </h3>
-                  <p className="text-[11px] text-gray-500">
-                    Authoritative single-ledger breakdown of Pending, Approved, Available for Withdrawal, and Paid income across all 4 Plans.
-                  </p>
-                </div>
-                <span className="px-3 py-1 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto">
-                  Single Ledger • Zero Duplicate Credit
+      {/* MAIN VIEW: INCENTIVE DASHBOARD & CENTRAL WITHDRAWAL PAGE */}
+      {activeSection === 'INCENTIVE' ? (
+        <div className="space-y-6">
+          {/* SECTION 1: LIVE INCENTIVE SUMMARY — 3 DISTINCT LEDGER BALANCES */}
+          <div className="bg-white rounded-3xl border border-cream-200 p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-darkbrown-900 flex items-center gap-2">
+                  <Award className="w-5 h-5 text-emerald-700" />
+                  <span>Incentive Dashboard — Live Ledger Balance</span>
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Auto-updates on every Referral &amp; Slot Release event. Claim individual incentives into your Central Withdrawal Balance (never double-counted).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={fetchAllData}
+                disabled={isLoading}
+                className="px-3.5 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 text-darkbrown-900 text-xs font-black flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Live Balance</span>
+              </button>
+            </div>
+
+            {/* THREE PRIMARY BALANCES: TOTAL EARNED / ALREADY CLAIMED-ALLOCATED / AVAILABLE WITHDRAWAL */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="p-4 rounded-2xl bg-darkbrown-900 text-white border border-darkbrown-800 space-y-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+                  1. Total Earned
                 </span>
+                <div data-testid="balance-total-earned" className="text-2xl sm:text-3xl font-mono font-black text-white">
+                  ₹{Number(summary.totalEarned || 0).toLocaleString('en-IN')}
+                </div>
+                <p className="text-[11px] text-cream-200">
+                  Pending Claim (Unclaimed): <strong className="text-amber-300">₹{Number(summary.pendingClaim || 0).toLocaleString('en-IN')}</strong>
+                </p>
               </div>
 
-              {/* 4 REQUIRED STATUS CARDS: PENDING | APPROVED | AVAILABLE FOR WITHDRAWAL | PAID */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3" data-testid="withdrawal-status-cards">
-                <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200">
-                  <span className="text-[10px] font-black text-amber-800 uppercase tracking-wider block">Pending</span>
-                  <span className="text-xl font-mono font-black text-amber-950 mt-1 block">
-                    ₹{Number(statusBd.pending || 0).toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[10px] text-amber-800 block mt-0.5">Tracked / Awaiting Admin Approval</span>
+              <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-200 space-y-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">
+                  2. Already Claimed / Allocated
+                </span>
+                <div data-testid="balance-already-claimed" className="text-2xl sm:text-3xl font-mono font-black text-amber-950">
+                  ₹{Number(summary.alreadyClaimedOrAllocated || 0).toLocaleString('en-IN')}
                 </div>
-                <div className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200">
-                  <span className="text-[10px] font-black text-blue-800 uppercase tracking-wider block">Approved</span>
-                  <span className="text-xl font-mono font-black text-blue-950 mt-1 block">
-                    ₹{Number(statusBd.approved || 0).toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[10px] text-blue-800 block mt-0.5">Credited Referrals + Approved Slots</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300">
-                  <span className="text-[10px] font-black text-emerald-800 uppercase tracking-wider block">Available for Withdrawal</span>
-                  <span className="text-xl font-mono font-black text-emerald-950 mt-1 block">
-                    ₹{Number(statusBd.availableForWithdrawal || 0).toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[10px] text-emerald-800 font-bold block mt-0.5">Strictly Eligible Amount Only</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-cream-50 border border-cream-300">
-                  <span className="text-[10px] font-black text-darkbrown-700 uppercase tracking-wider block">Paid</span>
-                  <span className="text-xl font-mono font-black text-darkbrown-900 mt-1 block">
-                    ₹{Number(statusBd.paid || 0).toLocaleString('en-IN')}
-                  </span>
-                  <span className="text-[10px] text-gray-600 block mt-0.5">Settled Bank / Upgrade Payouts</span>
-                </div>
+                <p className="text-[11px] text-amber-900">
+                  Upgrade Alloc: <strong>₹{Number(summary.upgradeAllocated || 0).toLocaleString('en-IN')}</strong> • Pending WD:{' '}
+                  <strong>₹{Number(summary.pendingWithdrawal || 0).toLocaleString('en-IN')}</strong> • Paid:{' '}
+                  <strong>₹{Number(summary.paidAmount || 0).toLocaleString('en-IN')}</strong>
+                </p>
               </div>
 
-              {/* CLEAR SEPARATION: REFERRAL INCOME VS LEVEL / SENIORITY PROCESSING INCOME */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-2" data-testid="referral-income-panel">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-darkbrown-900 uppercase">1. Five-Level Referral Income (L1–L5)</span>
-                    <span className="text-base font-mono font-black text-emerald-800">₹{Number(refSum.totalCredited || 0).toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-[11px]">
-                    <div className="p-2 rounded-xl bg-white border border-cream-200">
-                      <span className="text-gray-500 block text-[10px]">Pending/Hold</span>
-                      <strong className="font-mono text-amber-800">₹{Number((refSum.pendingTracked || 0) + (refSum.pendingCashout || 0)).toLocaleString('en-IN')}</strong>
-                    </div>
-                    <div className="p-2 rounded-xl bg-white border border-emerald-200">
-                      <span className="text-gray-500 block text-[10px]">Available</span>
-                      <strong className="font-mono text-emerald-800">₹{refAvailable.toLocaleString('en-IN')}</strong>
-                    </div>
-                    <div className="p-2 rounded-xl bg-white border border-cream-200">
-                      <span className="text-gray-500 block text-[10px]">Paid</span>
-                      <strong className="font-mono text-darkbrown-900">₹{Number(refSum.paid || 0).toLocaleString('en-IN')}</strong>
-                    </div>
-                  </div>
-                  <span className={`text-[10px] font-bold block ${isReferralEligible ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    {isReferralEligible
-                      ? '✓ Eligible for direct Referral Bank Withdrawal (Min ₹500 met; Admin payout approval required).'
-                      : `Min ₹500 eligible Referral Income required (Need ₹${Math.max(0, 500 - refAvailable).toLocaleString('en-IN')} more).`}
-                  </span>
+              <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">
+                  3. Available Withdrawal
+                </span>
+                <div data-testid="balance-available-withdrawal" className="text-2xl sm:text-3xl font-mono font-black text-emerald-950">
+                  ₹{Number(summary.availableWithdrawalBalance || 0).toLocaleString('en-IN')}
                 </div>
-
-                <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2" data-testid="level-processing-income-panel">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black text-amber-950 uppercase">2. Level / Seniority Processing Income (L1–L7)</span>
-                    <span className="text-base font-mono font-black text-amber-900">₹{Number(lvlSum.totalEarned || 0).toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5 text-[11px]">
-                    <div className="p-2 rounded-xl bg-white border border-amber-200">
-                      <span className="text-gray-500 block text-[10px]">Pending</span>
-                      <strong className="font-mono text-amber-800">₹{Number(lvlSum.pending || 0).toLocaleString('en-IN')}</strong>
-                    </div>
-                    <div className="p-2 rounded-xl bg-white border border-blue-200">
-                      <span className="text-gray-500 block text-[10px]">Locked</span>
-                      <strong className="font-mono text-blue-900">₹{Number(lvlSum.approvedLocked || 0).toLocaleString('en-IN')}</strong>
-                    </div>
-                    <div className="p-2 rounded-xl bg-white border border-emerald-200">
-                      <span className="text-gray-500 block text-[10px]">Eligible</span>
-                      <strong className="font-mono text-emerald-800">₹{Number(lvlSum.availableForWithdrawal || 0).toLocaleString('en-IN')}</strong>
-                    </div>
-                    <div className="p-2 rounded-xl bg-white border border-cream-200">
-                      <span className="text-gray-500 block text-[10px]">Paid</span>
-                      <strong className="font-mono text-darkbrown-900">₹{Number(lvlSum.paid || 0).toLocaleString('en-IN')}</strong>
-                    </div>
-                  </div>
-                  <span className="text-[10px] text-amber-900 font-bold block">
-                    Level Processing incentives unlock for withdrawal after Plan Slot Completion + Direct Referral Qualification (Option A / B + Admin Approval).
-                  </span>
-                </div>
+                <p className="text-[11px] text-emerald-800">
+                  {availableBal >= 1000
+                    ? '✓ Ready for Central Withdrawal (Min ₹1,000 met)'
+                    : `Need ₹${Math.max(0, 1000 - availableBal).toLocaleString('en-IN')} more claimed to reach ₹1,000 minimum`}
+                </p>
               </div>
+            </div>
 
-              {/* WITHDRAWAL CASH ACTION BANNER */}
-              {isReferralEligible ? (
-                <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-emerald-900 font-bold">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                    <span>
-                      <strong>₹{refAvailable.toLocaleString('en-IN')}</strong> eligible Referral Income is ready for Bank Withdrawal (Min ₹500, subject to Admin approval).
-                    </span>
-                  </div>
+            {/* 4 SEPARATE INCOME CATEGORIES WITH INDIVIDUAL CLAIM BUTTONS */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-black uppercase tracking-wider text-darkbrown-900">
+                  Separate Incentive Sources — Claim to Central Withdrawal Balance
+                </h3>
+                {Number(summary.pendingClaim || 0) > 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowWithdrawModal(true)}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl shadow-xs shrink-0"
+                    data-testid="claim-all-pending-btn"
+                    disabled={Boolean(claimingKey)}
+                    onClick={() => handleClaim({ claimCategory: 'ALL' })}
+                    className="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5"
                   >
-                    Request Bank Withdrawal
-                  </button>
-                </div>
-              ) : (
-                <div className="p-3.5 bg-amber-50 rounded-2xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-900">
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5" />
                     <span>
-                      Direct Referral Withdrawal requires <strong>₹500</strong> minimum (Available Referral: <strong>₹{refAvailable.toLocaleString('en-IN')}</strong>). Level Processing Income (<strong>₹{Number(lvlSum.totalEarned || 0).toLocaleString('en-IN')}</strong>; Eligible: <strong>₹{Number(lvlSum.availableForWithdrawal || 0).toLocaleString('en-IN')}</strong>) is settled per Plan &amp; Level via Option A / Option B in Membership Plans.
+                      {claimingKey === 'ALL'
+                        ? 'Claiming All...'
+                        : `Claim All Pending (₹${Number(summary.pendingClaim || 0).toLocaleString('en-IN')})`}
                     </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled
-                    className="px-4 py-2 bg-gray-200 text-gray-500 font-black rounded-xl cursor-not-allowed shrink-0"
-                  >
-                    Withdrawal Locked
                   </button>
-                </div>
-              )}
+                )}
+              </div>
 
-              {/* LEVEL PROCESSING PER-PLAN & PER-LEVEL BREAKDOWN */}
-              {(lvlSum.planLevelBreakdown || []).length > 0 && (
-                <div className="pt-2 border-t border-cream-200 space-y-2">
-                  <h4 className="text-xs font-black text-darkbrown-900 uppercase">
-                    Plan-Wise Level Processing Breakdown (Which Plan &amp; Which Level Generated Income)
-                  </h4>
-                  <div className="overflow-x-auto rounded-2xl border border-cream-200">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-cream-100 text-darkbrown-900 font-black">
-                        <tr>
-                          <th className="p-2.5">Plan</th>
-                          <th className="p-2.5">Level</th>
-                          <th className="p-2.5">Slots / Refs</th>
-                          <th className="p-2.5 text-right">Locked</th>
-                          <th className="p-2.5 text-right">Available</th>
-                          <th className="p-2.5 text-right">Paid</th>
-                          <th className="p-2.5">Eligibility</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-cream-100">
-                        {lvlSum.planLevelBreakdown.map((r: any) => (
-                          <tr key={`${r.planId}-L${r.levelNumber}`} className="hover:bg-cream-50/50">
-                            <td className="p-2.5 font-black text-darkbrown-900">{r.planName}</td>
-                            <td className="p-2.5 font-bold text-amber-800">Level {r.levelNumber}</td>
-                            <td className="p-2.5 font-mono text-gray-700">{r.slotsEarned}/{r.requiredSlots} Slots • {r.completedReferrals}/{r.requiredReferrals} Refs</td>
-                            <td className="p-2.5 font-mono text-right text-blue-900">₹{Number(r.approvedLockedAmount || 0).toLocaleString('en-IN')}</td>
-                            <td className="p-2.5 font-mono font-black text-right text-emerald-700">₹{Number(r.availableForWithdrawal || 0).toLocaleString('en-IN')}</td>
-                            <td className="p-2.5 font-mono text-right text-gray-700">₹{Number(r.paidAmount || 0).toLocaleString('en-IN')}</td>
-                            <td className="p-2.5">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${r.isEligibleForWithdrawal ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-                                {r.isEligibleForWithdrawal ? 'ELIGIBLE' : r.paidAmount > 0 ? 'PAID' : 'IN PROGRESS'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* SENIORITY / LEVEL PROCESSING PAYOUT HISTORY */}
-              {seniorityRows.length > 0 && (
-                <div className="pt-2 border-t border-cream-200 space-y-2">
-                  <h4 className="text-xs font-black text-darkbrown-900 uppercase">
-                    Level / Seniority Processing Income History ({seniorityRows.length})
-                  </h4>
-                  <div className="overflow-x-auto rounded-2xl border border-cream-200 max-h-56 overflow-y-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-amber-50 text-amber-950 font-black">
-                        <tr>
-                          <th className="p-2.5">Plan</th>
-                          <th className="p-2.5">Level / Slot</th>
-                          <th className="p-2.5">Triggered By</th>
-                          <th className="p-2.5 text-right">Income</th>
-                          <th className="p-2.5">Status</th>
-                          <th className="p-2.5 text-right">Date</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-cream-100">
-                        {seniorityRows.map((s: any) => (
-                          <tr key={s.payout_id} className="hover:bg-cream-50">
-                            <td className="p-2.5 font-black text-darkbrown-900">{s.plan_name}</td>
-                            <td className="p-2.5 font-bold text-amber-800">Level {s.level_number} • Slot #{s.slot_number}</td>
-                            <td className="p-2.5 font-mono text-gray-700">{s.trigger_member_id}</td>
-                            <td className="p-2.5 font-mono font-black text-right text-emerald-700">+₹{Number(s.incentive_amount || 0).toLocaleString('en-IN')}</td>
-                            <td className="p-2.5"><span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">{s.status}</span></td>
-                            <td className="p-2.5 text-right text-[11px] text-gray-500 whitespace-nowrap">{new Date(s.created_at).toLocaleString('en-IN')}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* FIVE-LEVEL REFERRAL INCOME TRANSACTION HISTORY (L1-L5 WITH PLAN, LEVEL, %, BASE & CALCULATED INCOME) */}
-              {fiveLevelRows.length > 0 && (
-                <div className="pt-2 border-t border-cream-200 space-y-2" data-testid="five-level-referral-history-table">
-                  <h4 className="text-xs font-black text-darkbrown-900 uppercase">
-                    Five-Level Referral Income History (L1–L5 • {fiveLevelRows.length} Records)
-                  </h4>
-                  <div className="overflow-x-auto rounded-2xl border border-cream-200 max-h-60 overflow-y-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-emerald-50 text-emerald-950 font-black">
-                        <tr>
-                          <th className="p-2.5">Plan Name</th>
-                          <th className="p-2.5">Level</th>
-                          <th className="p-2.5">Source Member</th>
-                          <th className="p-2.5 text-right">Eligible Base</th>
-                          <th className="p-2.5 text-right">Rate %</th>
-                          <th className="p-2.5 text-right">Calculated Income</th>
-                          <th className="p-2.5">Status</th>
-                          <th className="p-2.5 text-right">Date</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-cream-100">
-                        {fiveLevelRows.map((r: any) => (
-                          <tr key={r.ledger_id} className="hover:bg-cream-50">
-                            <td className="p-2.5 font-black text-darkbrown-900">{r.plan_name}</td>
-                            <td className="p-2.5 font-black text-amber-800">Level {r.referral_level}</td>
-                            <td className="p-2.5 font-mono text-gray-700">{r.source_member_id}</td>
-                            <td className="p-2.5 font-mono text-right text-gray-700">₹{Number(r.base_amount || 0).toLocaleString('en-IN')}</td>
-                            <td className="p-2.5 font-mono text-right font-bold text-darkbrown-800">{Number(r.commission_rate_percent || 0)}%</td>
-                            <td className="p-2.5 font-mono font-black text-right text-emerald-700">₹{Number(r.commission_amount || 0).toLocaleString('en-IN')}</td>
-                            <td className="p-2.5">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                                r.commission_status === 'CREDITED' || r.commission_status === 'PAID'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : r.commission_status === 'TRACKED'
-                                  ? 'bg-amber-100 text-amber-900'
-                                  : 'bg-gray-100 text-gray-600'
-                              }`}>
-                                {r.commission_status}
-                              </span>
-                            </td>
-                            <td className="p-2.5 text-right text-[11px] text-gray-500 whitespace-nowrap">{new Date(r.created_at).toLocaleString('en-IN')}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* PLAN-WISE SUMMARY CARDS */}
-              {planWiseRows.length > 0 && (
-                <div className="pt-2 border-t border-cream-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-                  {planWiseRows.map((row: any) => (
-                    <div key={row.planId} className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-1">
-                      <span className="font-black text-darkbrown-900 block truncate">{row.planName}</span>
-                      <div className="text-[10px] text-gray-600 flex justify-between">
-                        <span>Referral Credited:</span>
-                        <strong className="font-mono text-emerald-800">₹{Number(row.referralIncomeCredited || 0).toLocaleString('en-IN')}</strong>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  { key: 'REFERRAL_INCOME', label: 'Referral Income', badge: '5-Level Referrals', color: 'emerald' },
+                  { key: 'SLOT_INCENTIVE', label: 'Slot Release Income', badge: 'Individual Slots', color: 'amber' },
+                  { key: 'LEVEL_INCENTIVE', label: 'Level Incentive', badge: 'Completed Levels', color: 'blue' },
+                  { key: 'OTHER_INCENTIVE', label: 'Other Eligible Incentives', badge: 'Bonuses / Rewards', color: 'purple' },
+                ].map((cat) => {
+                  const st = byCat[cat.key] || { earned: 0, claimed: 0, pendingClaim: 0, unclaimedCount: 0 };
+                  const hasPending = Number(st.pendingClaim || 0) > 0;
+                  return (
+                    <div
+                      key={cat.key}
+                      data-testid={`incentive-cat-${cat.key}`}
+                      className="p-4 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-black text-darkbrown-900">{cat.label}</span>
+                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-white border border-cream-300 text-gray-600">
+                            {cat.badge}
+                          </span>
+                        </div>
+                        <div className="text-xl font-mono font-black text-darkbrown-900">
+                          ₹{Number(st.earned || 0).toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-[11px] space-y-0.5 text-gray-600">
+                          <div className="flex justify-between">
+                            <span>Pending Claim:</span>
+                            <strong className={`font-mono ${hasPending ? 'text-amber-800' : 'text-gray-500'}`}>
+                              ₹{Number(st.pendingClaim || 0).toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Claimed to Central:</span>
+                            <strong className="font-mono text-emerald-700">
+                              ₹{Number(st.claimed || 0).toLocaleString('en-IN')}
+                            </strong>
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-gray-600 flex justify-between">
-                        <span>Level Processing:</span>
-                        <strong className="font-mono text-amber-900">₹{Number(row.levelProcessingTotal || 0).toLocaleString('en-IN')}</strong>
+
+                      <button
+                        type="button"
+                        data-testid={`claim-category-${cat.key}`}
+                        disabled={!hasPending || Boolean(claimingKey)}
+                        onClick={() => handleClaim({ claimCategory: cat.key })}
+                        className={`w-full py-2 px-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                          hasPending
+                            ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs'
+                            : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>
+                          {claimingKey === cat.key
+                            ? 'Claiming...'
+                            : hasPending
+                            ? `Claim ₹${Number(st.pendingClaim || 0).toLocaleString('en-IN')}`
+                            : 'Nothing to Claim'}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* INDIVIDUAL CLAIMABLE ITEMS LIST (ONE CLAIM BUTTON PER ELIGIBLE SLOT / LEVEL / REFERRAL EVENT) */}
+            {claimableItems.length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t border-cream-200">
+                <h4 className="text-xs font-black text-darkbrown-900 flex items-center justify-between">
+                  <span>Pending Individual Claims ({claimableItems.length})</span>
+                  <span className="text-[10px] font-semibold text-gray-500">
+                    Clicking Claim transfers to Central Main Withdrawal Balance (does not send to bank yet)
+                  </span>
+                </h4>
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {claimableItems.map((item) => (
+                    <div
+                      key={item.sourceRefId}
+                      data-testid={`claimable-item-${item.sourceRefId}`}
+                      className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white border border-amber-300 text-amber-900">
+                            {item.sourceType.replace(/_/g, ' ')}
+                          </span>
+                          <strong className="text-darkbrown-900">{item.description}</strong>
+                        </div>
+                        <span className="text-[10px] text-gray-500 block mt-0.5">
+                          Ref: <span className="font-mono">{item.sourceRefId}</span> •{' '}
+                          {item.createdAt ? new Date(item.createdAt).toLocaleString('en-IN') : ''}
+                        </span>
                       </div>
-                      <div className="text-[10px] text-gray-600 flex justify-between border-t border-cream-200 pt-1">
-                        <span>Available / Paid:</span>
-                        <strong className="font-mono text-darkbrown-900">₹{Number(row.levelProcessingAvailable || 0).toLocaleString('en-IN')} / ₹{Number(row.levelProcessingPaid || 0).toLocaleString('en-IN')}</strong>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="font-mono font-black text-sm text-emerald-800">
+                          ₹{Number(item.amount || 0).toLocaleString('en-IN')}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={claimingKey === item.sourceRefId}
+                          onClick={() => handleClaim({ sourceRefId: item.sourceRefId })}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-xs"
+                        >
+                          {claimingKey === item.sourceRefId ? 'Claiming...' : 'Claim'}
+                        </button>
                       </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* PLAN-WISE INCOME & SOURCE PLAN FILTER (PRESERVES SINGLE AUTHORITATIVE 3-WALLET LEDGER) */}
-      {availablePlans.length > 0 && (
-        <div className="bg-white rounded-3xl border border-cream-200 shadow-2xs p-5 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-black text-darkbrown-900">Plan-Wise Income &amp; Source Plan Filter</h3>
-              <p className="text-[11px] text-gray-500">
-                Single authoritative 3-wallet balance with clear source-plan attribution per transaction.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => setSelectedPlanFilter('ALL')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap border ${
-                  selectedPlanFilter === 'ALL'
-                    ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900'
-                    : 'bg-cream-50 text-darkbrown-800 border-cream-200'
-                }`}
-              >
-                All Plans
-              </button>
-              {availablePlans.map((p: any) => (
-                <button
-                  key={p.plan_id}
-                  type="button"
-                  onClick={() => setSelectedPlanFilter(p.plan_id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap border ${
-                    selectedPlanFilter === p.plan_id
-                      ? 'bg-amber-600 text-white border-amber-700'
-                      : 'bg-cream-50 text-darkbrown-800 border-cream-200'
-                  }`}
-                >
-                  {p.plan_name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {planWiseIncome.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-              {planWiseIncome
-                .filter((row: any) => selectedPlanFilter === 'ALL' || row.planId === selectedPlanFilter)
-                .map((row: any) => (
-                  <div key={row.planId} className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                    <span className="font-black text-darkbrown-900 block truncate">{row.planName}</span>
-                    <span className="text-[10px] text-gray-500 block">Ref: ₹{Number(row.referralIncome || 0).toLocaleString('en-IN')} • Lvl: ₹{Number(row.levelIncentiveApproved || 0).toLocaleString('en-IN')}</span>
-                    <span className="font-mono font-black text-emerald-700 block mt-0.5">
-                      Total: ₹{Number(row.totalPlanIncome || 0).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                ))}
-            </div>
-          )}
-
-          {withdrawalHistory.length > 0 && (
-            <div className="pt-2 border-t border-cream-200 space-y-1.5 text-xs">
-              <span className="text-[11px] font-black text-darkbrown-800 block">
-                Withdrawal Requests ({selectedPlanFilter === 'ALL' ? 'All Plans' : 'Selected Plan'}: {withdrawalHistory.length})
-              </span>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {withdrawalHistory.slice(0, 8).map((w: any) => (
-                  <div key={w.request_code} className="p-2 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold text-darkbrown-900">{w.request_code}</span>
-                      <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                        {w.plan_name || 'Starter'}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-mono font-black text-emerald-800 mr-2">₹{Number(w.requested_cash_withdrawal || 0).toLocaleString('en-IN')}</span>
-                      <span className="text-[10px] font-black text-gray-600">{w.cash_paid_status}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TRANSACTION HISTORY TABLE */}
-      <div className="bg-white rounded-3xl border border-cream-200 shadow-sm overflow-hidden p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
-          <div>
-            <h3 className="text-base font-black text-darkbrown-900">
-              {activeWalletFilter === 'ALL'
-                ? 'All Wallets Transaction History'
-                : activeWalletFilter === 'SHOPPING_CASH'
-                ? 'Shopping Cash Transaction History'
-                : activeWalletFilter === 'MG_COIN'
-                ? 'MG Coin Rewards & Redemption History'
-                : 'Withdrawal Cash & Payout History'}
-            </h3>
-            <p className="text-xs text-gray-500">
-              Full audit trail with credits, debits, transaction references and running balances.
-            </p>
-          </div>
-
-          {/* Filter Pills */}
-          <div className="flex items-center gap-1 bg-cream-100 p-1 rounded-2xl self-start">
-            <button
-              onClick={() => setActiveWalletFilter('ALL')}
-              className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
-                activeWalletFilter === 'ALL' ? 'bg-white text-darkbrown-900 shadow-2xs' : 'text-gray-500'
-              }`}
-            >
-              All
-            </button>
-            <button
-              onClick={() => setActiveWalletFilter('SHOPPING_CASH')}
-              className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
-                activeWalletFilter === 'SHOPPING_CASH' ? 'bg-white text-darkbrown-900 shadow-2xs' : 'text-gray-500'
-              }`}
-            >
-              Shopping
-            </button>
-            <button
-              onClick={() => setActiveWalletFilter('MG_COIN')}
-              className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
-                activeWalletFilter === 'MG_COIN' ? 'bg-white text-darkbrown-900 shadow-2xs' : 'text-gray-500'
-              }`}
-            >
-              MG Coin
-            </button>
-            <button
-              onClick={() => setActiveWalletFilter('WITHDRAWAL_CASH')}
-              className={`px-3 py-1 rounded-xl text-xs font-bold transition-all ${
-                activeWalletFilter === 'WITHDRAWAL_CASH' ? 'bg-white text-darkbrown-900 shadow-2xs' : 'text-gray-500'
-              }`}
-            >
-              Withdrawal Cash
-            </button>
-          </div>
-        </div>
-
-        {filteredTx.length === 0 ? (
-          <div className="p-8 text-center text-gray-400">
-            <Clock className="w-8 h-8 mx-auto mb-2 text-gray-300" />
-            <p className="text-xs font-bold">No transactions found for this wallet.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-cream-100 font-bold border-b border-cream-200">
-                <tr>
-                  <th className="p-3">Tx ID</th>
-                  <th className="p-3">Wallet</th>
-                  <th className="p-3">Category</th>
-                  <th className="p-3">Reason / Description</th>
-                  <th className="p-3 text-right">Amount</th>
-                  <th className="p-3 text-right">Balance After</th>
-                  <th className="p-3 text-right">Date & Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-cream-100">
-                {filteredTx.map((tx) => (
-                  <tr key={tx.tx_id} className="hover:bg-cream-50/50">
-                    <td className="p-3 font-mono font-bold text-gray-500">#TX-{tx.tx_id}</td>
-                    <td className="p-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                        tx.wallet_type === 'SHOPPING_CASH'
-                          ? 'bg-magizh-100 text-magizh-900'
-                          : tx.wallet_type === 'MG_COIN'
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-emerald-100 text-emerald-900'
-                      }`}>
-                        {tx.wallet_type.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="p-3 font-bold text-darkbrown-900">{tx.category}</td>
-                    <td className="p-3 text-gray-700">{tx.description}</td>
-                    <td className={`p-3 font-mono font-black text-right ${
-                      tx.type === 'CREDIT' ? 'text-emerald-700' : 'text-red-700'
-                    }`}>
-                      {tx.type === 'CREDIT' ? '+' : '-'}
-                      {tx.wallet_type === 'MG_COIN' ? `${tx.amount} Coins` : `₹${tx.amount.toLocaleString()}`}
-                    </td>
-                    <td className="p-3 font-mono text-gray-600 text-right">
-                      {tx.wallet_type === 'MG_COIN' ? `${tx.balance_after} Coins` : `₹${tx.balance_after.toLocaleString()}`}
-                    </td>
-                    <td className="p-3 text-gray-400 text-[11px] text-right whitespace-nowrap">
-                      {new Date(tx.created_at).toLocaleString()}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* WITHDRAWAL REQUEST MODAL */}
-      {showWithdrawModal && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl border border-cream-300 p-6 max-w-lg w-full shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-cream-200 pb-3">
-              <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-emerald-600" />
-                <span>Referral Income Bank Withdrawal Request</span>
-              </h3>
-              <button onClick={() => setShowWithdrawModal(false)}>
-                <X className="w-5 h-5 text-gray-400 hover:text-gray-600" />
-              </button>
-            </div>
-
-            {wdStatus && (
-              <div
-                className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 ${
-                  wdStatus.type === 'success'
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-red-50 text-red-800 border border-red-200'
-                }`}
-              >
-                {wdStatus.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 text-red-600" />}
-                <span>{wdStatus.text}</span>
               </div>
             )}
+          </div>
 
-            <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 text-xs space-y-2">
-              <div className="grid grid-cols-3 gap-2 pb-2 border-b border-emerald-200/70">
-                <div>
-                  <span className="text-[10px] text-gray-500 font-bold block uppercase">Total Income</span>
-                  <span className="text-sm font-black text-emerald-950">
-                    ₹{(incomeSummary?.totalIncomeDisplay ?? (wallet?.withdrawalCashBalance || 0)).toLocaleString()}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-amber-800 font-bold block uppercase">Level Incentive</span>
-                  <span className="text-sm font-black text-amber-900">
-                    ₹{(incomeSummary?.levelIncentiveIncome ?? 0).toLocaleString()}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-emerald-800 font-bold block uppercase">Referral Income</span>
-                  <span className="text-sm font-black text-emerald-800">
-                    ₹{(wallet?.withdrawalCashBalance || 0).toLocaleString()}
-                  </span>
-                </div>
+          {/* SECTION 2: CENTRAL MAIN WITHDRAWAL PAGE (SINGLE UNIFIED WITHDRAWAL — MIN ₹1,000 + OPTIONS A, B, C) */}
+          <div
+            id="central-withdrawal-section"
+            data-testid="central-withdrawal-page"
+            className="bg-white rounded-3xl border-2 border-emerald-200 p-5 sm:p-6 shadow-sm space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-darkbrown-900 flex items-center gap-2">
+                  <Send className="w-5 h-5 text-emerald-700" />
+                  <span>Central Main Withdrawal &amp; Level Upgrade Allocation</span>
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  All claimed Referral, Slot Release, Level, and Other Incentives pool here. Minimum Withdrawal Amount: <strong>₹1,000</strong>.
+                </p>
               </div>
-              <span className="text-[10px] text-gray-600 block leading-relaxed">
-                <strong>Referral Withdrawal Minimum: ₹500.</strong> Only Referral Income (₹{(wallet?.withdrawalCashBalance || 0).toLocaleString()}) can be withdrawn here. Level Incentive (₹{(incomeSummary?.levelIncentiveIncome ?? 0).toLocaleString()}) requires separate Level Slot &amp; 3-Referral eligibility under Level Tracking.
+              <span className="px-3 py-1 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black self-start sm:self-auto">
+                Minimum Withdrawal: ₹1,000
               </span>
             </div>
 
-            <form onSubmit={handleWithdrawalSubmit} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-darkbrown-900 mb-1">
-                  Withdrawal Amount (Min ₹500) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="500"
-                  max={wallet?.withdrawalCashBalance || 0}
-                  placeholder="e.g. 500"
-                  value={withdrawAmount}
-                  onChange={(e) => setWithdrawAmount(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 font-mono font-bold text-sm"
-                />
+            {/* FULL CENTRAL BREAKDOWN GRID */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Referral Income (Claimed)</span>
+                <strong className="text-base font-mono font-black text-emerald-800">₹{Number(breakdown.referralIncomeClaimed || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Slot Incentive (Claimed)</span>
+                <strong className="text-base font-mono font-black text-amber-800">₹{Number(breakdown.slotIncentiveClaimed || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Level Incentive (Claimed)</span>
+                <strong className="text-base font-mono font-black text-blue-800">₹{Number(breakdown.levelIncentiveClaimed || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Other Eligible Incentives</span>
+                <strong className="text-base font-mono font-black text-purple-800">₹{Number(breakdown.otherIncentivesClaimed || 0).toLocaleString('en-IN')}</strong>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-darkbrown-900 mb-1">Account Holder</label>
-                  <input
-                    type="text"
-                    required
-                    value={accountHolder}
-                    onChange={(e) => setAccountHolder(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cream-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-darkbrown-900 mb-1">Bank Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cream-300"
-                  />
-                </div>
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                <span className="text-[10px] font-bold text-amber-800 uppercase block">Total Claimed Amount</span>
+                <strong className="text-base font-mono font-black text-amber-950">₹{Number(breakdown.totalClaimedAmount || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-emerald-50 border-2 border-emerald-300">
+                <span className="text-[10px] font-bold text-emerald-800 uppercase block">Available Withdrawal Balance</span>
+                <strong className="text-base font-mono font-black text-emerald-950">₹{Number(breakdown.availableWithdrawalBalance || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200">
+                <span className="text-[10px] font-bold text-blue-800 uppercase block">Pending Withdrawal</span>
+                <strong data-testid="balance-pending-withdrawal" className="text-base font-mono font-black text-blue-950">₹{Number(breakdown.pendingWithdrawalAmount || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                <span className="text-[10px] font-bold text-slate-600 uppercase block">Paid Amount</span>
+                <strong data-testid="balance-paid-amount" className="text-base font-mono font-black text-slate-900">₹{Number(breakdown.paidAmount || 0).toLocaleString('en-IN')}</strong>
+              </div>
+            </div>
+
+            {/* NEXT LEVEL UPGRADE DETAILS PANEL (ALWAYS SHOWN BEFORE CHOICES!) */}
+            <div data-testid="next-level-details-panel" className="p-4 sm:p-5 rounded-2xl bg-cream-50 border border-cream-300 space-y-3 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-darkbrown-900 flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-amber-700" />
+                  <span>Next Level Details &amp; Upgrade Eligibility</span>
+                </h3>
+                {upgradeOptions.length > 1 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto">
+                    {upgradeOptions.map((opt) => (
+                      <button
+                        key={opt.planId}
+                        type="button"
+                        onClick={() => setSelectedUpgradePlanId(opt.planId)}
+                        className={`px-3 py-1 rounded-xl text-[11px] font-black border whitespace-nowrap ${
+                          activeUpgradeOpt?.planId === opt.planId
+                            ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900'
+                            : 'bg-white text-darkbrown-800 border-cream-300'
+                        }`}
+                      >
+                        {opt.planName} (L{opt.currentLevel})
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-darkbrown-900 mb-1">Account Number</label>
-                  <input
-                    type="text"
-                    required
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-darkbrown-900 mb-1">IFSC Code</label>
-                  <input
-                    type="text"
-                    required
-                    value={ifsc}
-                    onChange={(e) => setIfsc(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono uppercase"
-                  />
-                </div>
+              {activeUpgradeOpt ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Next Level</span>
+                      <strong className="text-darkbrown-900 block mt-0.5">
+                        {activeUpgradeOpt.nextLevel ? `Level ${activeUpgradeOpt.nextLevel}` : 'Max (L7)'}
+                      </strong>
+                      <span className="text-[10px] text-gray-500">{activeUpgradeOpt.planName}</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Required Slots</span>
+                      <strong className="font-mono text-sm text-darkbrown-900 block mt-0.5">{activeUpgradeOpt.requiredSlots}</strong>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Completed Slots</span>
+                      <strong className="font-mono text-sm text-emerald-700 block mt-0.5">{activeUpgradeOpt.completedSlots}</strong>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Remaining Slots</span>
+                      <strong className="font-mono text-sm text-amber-800 block mt-0.5">{activeUpgradeOpt.remainingSlots}</strong>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Upgrade Eligibility</span>
+                      <span
+                        data-testid="next-level-eligibility-badge"
+                        className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          activeUpgradeOpt.isEligible
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {activeUpgradeOpt.isEligible ? 'Eligible' : 'Not Eligible'}
+                      </span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Required Upgrade Alloc</span>
+                      <strong className="font-mono text-sm text-amber-900 block mt-0.5">
+                        ₹{Number(activeUpgradeOpt.requiredUpgradeAllocation || 0).toLocaleString('en-IN')}
+                      </strong>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                      <span className="text-[10px] text-gray-500 font-bold block">Remaining WD Balance</span>
+                      <strong className="font-mono text-sm text-emerald-800 block mt-0.5">
+                        ₹{remainingAfterUpgrade.toLocaleString('en-IN')}
+                      </strong>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-600">
+                    {activeUpgradeOpt.reason} (Direct Plan Referrals: <strong>{activeUpgradeOpt.completedReferrals}/{activeUpgradeOpt.requiredReferrals}</strong>)
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-gray-500">
+                  Activate a Membership Plan first to track Next Level Upgrade eligibility. You can still claim Referral Incentives and withdraw via Option A once Available Balance reaches ₹1,000.
+                </p>
+              )}
+            </div>
+
+            {/* THREE MAIN WITHDRAWAL CHOICES FORM */}
+            <form onSubmit={handleCentralSubmit} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* OPTION A */}
+                <button
+                  type="button"
+                  data-testid="choice-option-a"
+                  onClick={() => {
+                    setSelectedChoice('OPTION_A_FULL_WITHDRAWAL');
+                    setWithdrawAmountInput(availableBal >= 1000 ? String(availableBal) : '');
+                  }}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-1.5 ${
+                    selectedChoice === 'OPTION_A_FULL_WITHDRAWAL'
+                      ? 'bg-emerald-50 border-emerald-600 shadow-sm'
+                      : 'bg-white border-cream-300 hover:border-emerald-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase text-emerald-800">Option A</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Min ₹1,000</span>
+                  </div>
+                  <div className="text-sm font-black text-darkbrown-900">Full Withdrawal</div>
+                  <p className="text-[11px] text-gray-600">
+                    Withdraw your full Available Withdrawal Balance (or partial ≥ ₹1,000) directly to your bank account.
+                  </p>
+                </button>
+
+                {/* OPTION B */}
+                <button
+                  type="button"
+                  data-testid="choice-option-b"
+                  disabled={!activeUpgradeOpt?.isEligible}
+                  onClick={() => {
+                    if (!activeUpgradeOpt?.isEligible) return;
+                    setSelectedChoice('OPTION_B_NEXT_LEVEL_UPGRADE');
+                  }}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-1.5 ${
+                    !activeUpgradeOpt?.isEligible
+                      ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
+                      : selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE'
+                      ? 'bg-amber-50 border-amber-600 shadow-sm'
+                      : 'bg-white border-cream-300 hover:border-amber-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase text-amber-800">Option B</span>
+                    {!activeUpgradeOpt?.isEligible ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 flex items-center gap-0.5">
+                        <Lock className="w-3 h-3" /> Not Eligible
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">Eligible</span>
+                    )}
+                  </div>
+                  <div className="text-sm font-black text-darkbrown-900">Next Level Upgrade</div>
+                  <p className="text-[11px] text-gray-600">
+                    Allocate ₹{Number(activeUpgradeOpt?.requiredUpgradeAllocation || 0).toLocaleString('en-IN')} to upgrade to Level {activeUpgradeOpt?.nextLevel || '—'}. Remaining ₹{remainingAfterUpgrade.toLocaleString('en-IN')} stays in Main Balance.
+                  </p>
+                </button>
+
+                {/* OPTION C */}
+                <button
+                  type="button"
+                  data-testid="choice-option-c"
+                  disabled={!activeUpgradeOpt?.canUpgradeAndWithdraw}
+                  onClick={() => {
+                    if (!activeUpgradeOpt?.canUpgradeAndWithdraw) return;
+                    setSelectedChoice('OPTION_C_UPGRADE_AND_WITHDRAW');
+                    setWithdrawAmountInput(String(remainingAfterUpgrade));
+                  }}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-1.5 ${
+                    !activeUpgradeOpt?.canUpgradeAndWithdraw
+                      ? 'bg-slate-50 border-slate-200 opacity-60 cursor-not-allowed'
+                      : selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW'
+                      ? 'bg-blue-50 border-blue-600 shadow-sm'
+                      : 'bg-white border-cream-300 hover:border-blue-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase text-blue-800">Option C</span>
+                    {!activeUpgradeOpt?.canUpgradeAndWithdraw ? (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 flex items-center gap-0.5">
+                        <Lock className="w-3 h-3" /> Locked
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-900">Eligible</span>
+                    )}
+                  </div>
+                  <div className="text-sm font-black text-darkbrown-900">Upgrade + Withdraw Remaining</div>
+                  <p className="text-[11px] text-gray-600">
+                    Allocate ₹{Number(activeUpgradeOpt?.requiredUpgradeAllocation || 0).toLocaleString('en-IN')} for Upgrade &amp; request withdrawal of remaining ₹{remainingAfterUpgrade.toLocaleString('en-IN')} (Min ₹1,000).
+                  </p>
+                </button>
               </div>
 
-              <div>
-                <label className="block font-bold text-darkbrown-900 mb-1">UPI ID (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="name@upi"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono"
-                />
-              </div>
+              {/* AMOUNT & BANK DETAILS INPUTS (WHEN OPTION A OR OPTION C) */}
+              {(selectedChoice === 'OPTION_A_FULL_WITHDRAWAL' || selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW') && (
+                <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-black text-darkbrown-900 mb-1">
+                        Withdrawal Amount (₹) — Min ₹1,000 *
+                      </label>
+                      <input
+                        type="number"
+                        min={1000}
+                        max={selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW' ? remainingAfterUpgrade : availableBal}
+                        step="1"
+                        required
+                        data-testid="central-withdraw-amount-input"
+                        value={withdrawAmountInput}
+                        onChange={(e) => setWithdrawAmountInput(e.target.value)}
+                        placeholder="Min ₹1,000"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono font-black text-sm text-darkbrown-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-black text-darkbrown-900 mb-1">Account Holder Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={accountHolder}
+                        onChange={(e) => setAccountHolder(e.target.value)}
+                        placeholder="Account Holder Full Name"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-black text-darkbrown-900 mb-1">Bank Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        placeholder="e.g. State Bank of India"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-black text-darkbrown-900 mb-1">Account Number *</label>
+                      <input
+                        type="text"
+                        required
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                        placeholder="Bank Account Number"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-black text-darkbrown-900 mb-1">IFSC Code *</label>
+                      <input
+                        type="text"
+                        required
+                        value={ifsc}
+                        onChange={(e) => setIfsc(e.target.value.toUpperCase())}
+                        placeholder="e.g. SBIN0001234"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono uppercase"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-black text-darkbrown-900 mb-1">UPI ID (Optional)</label>
+                      <input
+                        type="text"
+                        value={upiId}
+                        onChange={(e) => setUpiId(e.target.value)}
+                        placeholder="name@upi"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
-              <button
-                type="submit"
-                disabled={isSubmittingWd || (wallet?.withdrawalCashBalance || 0) < 500}
-                className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black shadow-md transition-all disabled:opacity-50"
-              >
-                {isSubmittingWd ? 'Submitting Request...' : 'Submit Referral Income Withdrawal Request'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-[11px] text-gray-500">
+                  Admin approval is required for bank withdrawals. If rejected or cancelled, the exact withdrawal amount automatically returns to your Available Balance.
+                </p>
+                <button
+                  type="submit"
+                  data-testid="submit-central-withdrawal-btn"
+                  disabled={
+                    isSubmittingChoice ||
+                    (selectedChoice === 'OPTION_A_FULL_WITHDRAWAL' && availableBal < 1000) ||
+                    (selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE' && !activeUpgradeOpt?.isEligible) ||
+                    (selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW' && !activeUpgradeOpt?.canUpgradeAndWithdraw)
+                  }
+                  className="px-6 py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black text-xs sm:text-sm shadow-md flex items-center gap-2"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>
+                    {isSubmittingChoice
+                      ? 'Processing...'
+                      : selectedChoice === 'OPTION_A_FULL_WITHDRAWAL'
+                      ? 'Submit Central Withdrawal Request'
+                      : selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE'
+                      ? `Confirm Level ${activeUpgradeOpt?.nextLevel || ''} Upgrade Allocation`
+                      : `Confirm Upgrade + Submit Remaining Withdrawal`}
+                  </span>
+                </button>
+              </div>
             </form>
           </div>
+
+          {/* SECTION 3: IMMUTABLE LEDGER, CLAIM HISTORY & PAID/PENDING WITHDRAWAL HISTORY */}
+          <div className="bg-white rounded-3xl border border-cream-200 p-5 sm:p-6 shadow-sm space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
+              <h3 className="text-sm font-black text-darkbrown-900 flex items-center gap-2">
+                <History className="w-4 h-4 text-amber-600" />
+                <span>Incentive &amp; Central Withdrawal Ledger History</span>
+              </h3>
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: 'WITHDRAWALS', label: `Withdrawals & Paid (${withdrawalRequests.length})` },
+                  { id: 'CLAIMS', label: `Claim Txns (${claimedHistory.length})` },
+                  { id: 'CENTRAL_LEDGER', label: `Central Ledger (${centralLedger.length})` },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setHistoryTab(t.id as any)}
+                    className={`px-3 py-1.5 rounded-xl font-black text-[11px] border ${
+                      historyTab === t.id
+                        ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900'
+                        : 'bg-cream-50 text-darkbrown-800 border-cream-200 hover:bg-cream-100'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {historyTab === 'WITHDRAWALS' && (
+              withdrawalRequests.length === 0 ? (
+                <p className="text-center py-6 text-gray-400">No Central Withdrawal or Upgrade Allocation requests yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {withdrawalRequests.map((r) => (
+                    <div key={r.request_code} className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-black text-darkbrown-900">{r.request_code}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            r.status === 'PAID' ? 'bg-emerald-100 text-emerald-800'
+                              : r.status === 'REJECTED' || r.status === 'CANCELLED' ? 'bg-red-100 text-red-800'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}>
+                            {r.status}
+                          </span>
+                          <span className="text-[10px] font-bold text-gray-600">{r.choice_type.replace(/_/g, ' ')}</span>
+                        </div>
+                        <p className="text-[11px] text-gray-600 mt-0.5">
+                          {r.upgrade_allocation_amount > 0 ? `Upgrade Alloc: ₹${Number(r.upgrade_allocation_amount).toLocaleString('en-IN')} • ` : ''}
+                          {r.withdrawal_amount > 0 ? `Withdrawal: ₹${Number(r.withdrawal_amount).toLocaleString('en-IN')}` : ''}
+                          {r.payment_utr ? ` • UTR: ${r.payment_utr}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right text-[10px] text-gray-500">
+                        {r.created_at ? new Date(r.created_at).toLocaleString('en-IN') : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {historyTab === 'CLAIMS' && (
+              claimedHistory.length === 0 ? (
+                <p className="text-center py-6 text-gray-400">No claimed incentives recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {claimedHistory.map((c) => (
+                    <div key={c.claim_tx_id} className="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-black text-emerald-900">{c.claim_tx_id}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white border border-emerald-200 text-emerald-800">
+                            {c.source_type.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-gray-700 block mt-0.5">{c.description}</span>
+                      </div>
+                      <span className="font-mono font-black text-emerald-800 shrink-0">
+                        +₹{Number(c.amount || 0).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {historyTab === 'CENTRAL_LEDGER' && (
+              centralLedger.length === 0 ? (
+                <p className="text-center py-6 text-gray-400">No Central Pool ledger entries yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {centralLedger.map((l) => (
+                    <div key={l.tx_code} className="p-3 rounded-2xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-black text-darkbrown-900">{l.tx_code}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white border border-cream-300">
+                            {l.entry_type}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-gray-600 block mt-0.5">{l.description}</span>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className={`font-mono font-black block ${l.direction === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {l.direction === 'CREDIT' ? '+' : '-'}₹{Number(l.amount || 0).toLocaleString('en-IN')}
+                        </span>
+                        <span className="text-[10px] font-mono text-gray-500">Bal: ₹{Number(l.balance_after || 0).toLocaleString('en-IN')}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+        </div>
+      ) : (
+        /* SHOPPING CASH / MG COIN LEDGER VIEW */
+        <div className="bg-white rounded-3xl border border-cream-200 p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+            <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+              <Wallet className="w-5 h-5 text-amber-600" />
+              <span>{activeSection === 'SHOPPING_CASH' ? 'Shopping Cash Ledger' : 'MG Coin Ledger'}</span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => setActiveSection('INCENTIVE')}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-700 text-white text-xs font-black"
+            >
+              Back to Incentive Dashboard &rarr;
+            </button>
+          </div>
+          {shoppingAndCoinTx.length === 0 ? (
+            <p className="text-center py-8 text-xs text-gray-400">No transactions recorded in this wallet yet.</p>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {shoppingAndCoinTx.map((tx) => (
+                <div key={tx.tx_id} className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className={`p-2 rounded-xl ${tx.type === 'CREDIT' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                      {tx.type === 'CREDIT' ? <ArrowDownLeft className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-bold text-darkbrown-900 truncate">{tx.description}</div>
+                      <div className="text-[10px] text-gray-500 flex items-center gap-1.5">
+                        <Clock className="w-3 h-3" />
+                        <span>{tx.created_at ? new Date(tx.created_at).toLocaleString('en-IN') : ''}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className={`font-mono font-black ${tx.type === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {tx.type === 'CREDIT' ? '+' : '-'}
+                      {activeSection === 'MG_COIN' ? `${Number(tx.amount).toLocaleString('en-IN')} MG` : `₹${Number(tx.amount).toLocaleString('en-IN')}`}
+                    </div>
+                    <div className="text-[10px] font-mono text-gray-500">
+                      Bal: {activeSection === 'MG_COIN' ? `${Number(tx.balance_after).toLocaleString('en-IN')} MG` : `₹${Number(tx.balance_after).toLocaleString('en-IN')}`}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

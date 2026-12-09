@@ -12,7 +12,9 @@ import {
   Image as ImageIcon,
   X,
   Wallet,
-  Coins
+  Coins,
+  Copy,
+  Check
 } from 'lucide-react';
 import { UserProfile, PaymentConfig } from '../../types/mg';
 
@@ -30,8 +32,30 @@ export const MembershipActivation: React.FC<MembershipActivationProps> = ({ user
   const [screenshotSizeKb, setScreenshotSizeKb] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'NEFT' | 'IMPS'>('UPI');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleCopyField = async (label: string, val: string) => {
+    const text = String(val || '').trim();
+    if (!text) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedField(label);
+      window.setTimeout(() => setCopiedField((c) => (c === label ? null : c)), 2200);
+    } catch (_) {}
+  };
 
   const fetchConfig = async () => {
     try {
@@ -298,40 +322,60 @@ export const MembershipActivation: React.FC<MembershipActivationProps> = ({ user
       {/* Payment Details + Scannable Downloadable QR Card */}
       {config && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 bg-cream-50 p-5 rounded-2xl border border-cream-200">
-          {/* Left: Official Primary Bank & UPI Details */}
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
-                Official Bank Transfer Account
-              </span>
-              <div className="text-xs text-darkbrown-900 space-y-1 bg-white p-4 rounded-xl border border-cream-200">
-                <div><strong>Account Name:</strong> {config.account_holder_name}</div>
-                <div><strong>Bank:</strong> {config.bank_name}</div>
-                <div className="font-mono"><strong>Account Number:</strong> {config.account_number}</div>
-                <div className="font-mono"><strong>IFSC Code:</strong> {config.ifsc_code}</div>
-                <div><strong>Branch:</strong> {config.branch}</div>
+          {/* Left: Official Primary Bank & UPI Details with Individual Copy Buttons */}
+          <div className="space-y-3">
+            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
+              Official Bank Transfer &amp; UPI Account Details
+            </span>
+            {copiedField && (
+              <div className="p-2.5 rounded-xl bg-emerald-600 text-white font-black text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Copied Successfully ({copiedField})</span>
               </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
-                UPI Direct Payment ID
-              </span>
-              <div className="p-3 bg-white rounded-xl border border-cream-200 flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[10px] text-gray-400 block font-bold">Verified UPI ID</span>
-                  <span className="font-mono text-sm font-black text-amber-900 select-all block">
-                    {config.upi_id}
-                  </span>
+            )}
+            <div className="space-y-2 text-xs text-darkbrown-900">
+              {[
+                { label: 'Account Holder Name', val: config.account_holder_name || (config as any).merchant_name || '', mono: false },
+                { label: 'Bank Name', val: config.bank_name || '', mono: false },
+                { label: 'Account Number', val: config.account_number || '', mono: true },
+                { label: 'IFSC Code', val: config.ifsc_code || '', mono: true },
+                { label: 'UPI ID', val: config.upi_id || '', mono: true },
+              ].map((item) => (
+                <div key={item.label} className="p-2.5 bg-white rounded-xl border border-cream-200 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[10px] text-gray-500 font-bold uppercase block">{item.label}</span>
+                    <span className={`${item.mono ? 'font-mono' : ''} text-xs sm:text-sm font-black text-darkbrown-900 break-all block`}>
+                      {item.val || '—'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!item.val}
+                    onClick={() => handleCopyField(item.label, item.val)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-black flex items-center gap-1 shrink-0 border transition-all ${
+                      copiedField === item.label
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 disabled:opacity-40'
+                    }`}
+                  >
+                    {copiedField === item.label ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Copied Successfully</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 font-black text-xs">
-                  ₹1,100
-                </span>
-              </div>
-              <p className="text-[11px] text-gray-500 leading-relaxed">
-                Pay ₹1,100 using GPay, PhonePe, Paytm or BHIM. Download the QR Code to scan from your gallery, then note down the 12-digit UTR number and upload your payment screenshot below.
-              </p>
+              ))}
             </div>
+            <p className="text-[11px] text-gray-500 leading-relaxed">
+              Copy any bank detail or UPI ID above, pay ₹1,100 using GPay, PhonePe, Paytm or NetBanking, then return here to enter the UTR Number and upload your real Payment Screenshot file.
+            </p>
           </div>
 
           {/* Right: Scan & Download QR Code Box */}

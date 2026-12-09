@@ -16,8 +16,11 @@ import {
   X,
   Search,
   ShieldCheck,
+  ZoomIn,
+  Phone,
 } from 'lucide-react';
 import { StorageService } from '../../services/storage';
+import { AdminScreenshotLightbox } from './AdminScreenshotLightbox';
 
 export function getAdminAuthHeaders(): Record<string, string> {
   const token = StorageService.getAdminToken?.() || localStorage.getItem('magizh_admin_token') || '';
@@ -123,6 +126,8 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
   const [enrollments, setEnrollments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [reviewItem, setReviewItem] = useState<any | null>(null);
+  const [confirmApproveStep, setConfirmApproveStep] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string; subtitle: string } | null>(null);
   const [notes, setNotes] = useState('');
   const [processing, setProcessing] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -237,19 +242,21 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead className="bg-cream-100 text-darkbrown-900 font-black">
               <tr>
-                <th className="p-2.5">Plan Name</th>
-                <th className="p-2.5">Member</th>
+                <th className="p-2.5">Selected Plan</th>
+                <th className="p-2.5">Member ID &amp; Name</th>
+                <th className="p-2.5">Mobile Number</th>
                 <th className="p-2.5">Amount</th>
-                <th className="p-2.5">UTR / Ref</th>
+                <th className="p-2.5">UTR Number</th>
+                <th className="p-2.5">Screenshot</th>
                 <th className="p-2.5">Status</th>
                 <th className="p-2.5">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-cream-100">
               {loading ? (
-                <tr><td colSpan={6} className="p-6 text-center text-gray-400">Loading enrollments...</td></tr>
+                <tr><td colSpan={8} className="p-6 text-center text-gray-400">Loading enrollments...</td></tr>
               ) : enrollments.length === 0 ? (
-                <tr><td colSpan={6} className="p-6 text-center text-gray-400">No enrollments match this plan &amp; status filter.</td></tr>
+                <tr><td colSpan={8} className="p-6 text-center text-gray-400">No enrollments match this plan &amp; status filter.</td></tr>
               ) : (
                 enrollments.map((enr) => (
                   <tr key={enr.enrollment_id} className="hover:bg-cream-50">
@@ -260,10 +267,40 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
                     </td>
                     <td className="p-2.5">
                       <span className="font-mono font-black text-darkbrown-900 block">{enr.member_id}</span>
-                      <span className="text-[11px] text-gray-600">{enr.member_name}</span>
+                      <span className="text-[11px] text-gray-700 font-semibold">{enr.member_name || '—'}</span>
+                    </td>
+                    <td className="p-2.5 font-mono text-[11px] text-darkbrown-800 whitespace-nowrap">
+                      {enr.member_phone || '—'}
                     </td>
                     <td className="p-2.5 font-mono font-black">₹{Number(enr.joining_amount || 0).toLocaleString('en-IN')}</td>
                     <td className="p-2.5 font-mono text-[11px]">{enr.payment_utr || '—'}</td>
+                    <td className="p-2.5">
+                      {enr.payment_screenshot_url ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxImage({
+                              url: enr.payment_screenshot_url,
+                              title: `${enr.plan_name} Payment Proof — ${enr.member_id}`,
+                              subtitle: `${enr.member_name || ''} • Mobile: ${enr.member_phone || '—'} • ₹${Number(enr.joining_amount || 0).toLocaleString('en-IN')} • UTR: ${enr.payment_utr || '—'}`,
+                            })
+                          }
+                          className="group relative inline-block rounded-lg overflow-hidden border-2 border-amber-300 hover:border-amber-600 transition-all"
+                          title="Click to view Full-Screen Payment Screenshot"
+                        >
+                          <img
+                            src={enr.payment_screenshot_url}
+                            alt={`Proof ${enr.member_id}`}
+                            className="w-12 h-12 object-cover bg-cream-50"
+                          />
+                          <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <ZoomIn className="w-4 h-4 text-white" />
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-gray-400">No proof</span>
+                      )}
+                    </td>
                     <td className="p-2.5">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
                         enr.enrollment_status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : enr.enrollment_status === 'REJECTED' ? 'bg-red-100 text-red-800' : 'bg-blue-100 text-blue-800'
@@ -274,7 +311,7 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
                     <td className="p-2.5">
                       <button
                         type="button"
-                        onClick={() => { setReviewItem(enr); setNotes(''); }}
+                        onClick={() => { setReviewItem(enr); setConfirmApproveStep(false); setNotes(''); }}
                         className="px-3 py-1.5 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-[11px] inline-flex items-center gap-1"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -289,31 +326,92 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
         </div>
       </div>
 
-      {/* Explicit Confirmation Review Modal */}
+      {/* Explicit Confirmation Review Modal with Full-Screen Screenshot Preview */}
       {reviewItem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-cream-300 max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-3xl border border-cream-300 max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b border-cream-200 pb-3">
               <div>
-                <h4 className="text-base font-black text-darkbrown-900">Review {reviewItem.plan_name} Payment Proof</h4>
+                <h4 className="text-base font-black text-darkbrown-900">Membership Application Review — {reviewItem.plan_name}</h4>
                 <p className="text-[11px] text-gray-500">Enrollment ID: {reviewItem.enrollment_id}</p>
               </div>
-              <button type="button" onClick={() => setReviewItem(null)} className="p-1.5 rounded-full hover:bg-cream-100">
+              <button type="button" onClick={() => { setReviewItem(null); setConfirmApproveStep(false); }} className="p-1.5 rounded-full hover:bg-cream-100">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-2xl bg-cream-50 border border-cream-200">
-              <div><span className="text-[10px] text-gray-500 block">Selected Plan</span><strong className="text-amber-900">{reviewItem.plan_name}</strong></div>
-              <div><span className="text-[10px] text-gray-500 block">Amount Paid</span><strong className="font-mono">₹{Number(reviewItem.joining_amount || 0).toLocaleString('en-IN')}</strong></div>
-              <div><span className="text-[10px] text-gray-500 block">Member</span><strong>{reviewItem.member_name} ({reviewItem.member_id})</strong></div>
-              <div><span className="text-[10px] text-gray-500 block">UTR / Reference</span><strong className="font-mono">{reviewItem.payment_utr || '—'}</strong></div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-cream-50 border border-cream-200">
+              <div>
+                <span className="text-[10px] text-gray-500 block uppercase font-bold">Member ID</span>
+                <strong className="font-mono text-amber-900 text-sm">{reviewItem.member_id}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 block uppercase font-bold">Member Name</span>
+                <strong className="text-darkbrown-900">{reviewItem.member_name || '—'}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 block uppercase font-bold flex items-center gap-1">
+                  <Phone className="w-3 h-3" /> Mobile Number
+                </span>
+                <strong className="font-mono text-darkbrown-900">{reviewItem.member_phone || '—'}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 block uppercase font-bold">Selected Plan</span>
+                <strong className="text-amber-900">{reviewItem.plan_name}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 block uppercase font-bold">Payment Amount</span>
+                <strong className="font-mono text-emerald-800 text-sm">₹{Number(reviewItem.joining_amount || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-gray-500 block uppercase font-bold">UTR Number</span>
+                <strong className="font-mono text-darkbrown-900 break-all">{reviewItem.payment_utr || '—'}</strong>
+              </div>
             </div>
 
-            {reviewItem.payment_screenshot_url && (
-              <div className="space-y-1">
-                <span className="font-bold text-darkbrown-800 block">Uploaded Payment Screenshot:</span>
-                <img src={reviewItem.payment_screenshot_url} alt="Uploaded proof" className="max-h-60 rounded-2xl border border-cream-300 mx-auto object-contain" />
+            {reviewItem.payment_screenshot_url ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-darkbrown-800">Uploaded Payment Screenshot (Click for Full-Screen):</span>
+                  <button
+                    type="button"
+                    data-testid="open-fullscreen-screenshot-btn"
+                    onClick={() =>
+                      setLightboxImage({
+                        url: reviewItem.payment_screenshot_url,
+                        title: `${reviewItem.plan_name} Payment Proof — ${reviewItem.member_id}`,
+                        subtitle: `${reviewItem.member_name || ''} • Mobile: ${reviewItem.member_phone || '—'} • ₹${Number(reviewItem.joining_amount || 0).toLocaleString('en-IN')} • UTR: ${reviewItem.payment_utr || '—'}`,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-black text-[11px] inline-flex items-center gap-1"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>Open Full-Screen Viewer</span>
+                  </button>
+                </div>
+                <div
+                  onClick={() =>
+                    setLightboxImage({
+                      url: reviewItem.payment_screenshot_url,
+                      title: `${reviewItem.plan_name} Payment Proof — ${reviewItem.member_id}`,
+                      subtitle: `${reviewItem.member_name || ''} • Mobile: ${reviewItem.member_phone || '—'} • ₹${Number(reviewItem.joining_amount || 0).toLocaleString('en-IN')} • UTR: ${reviewItem.payment_utr || '—'}`,
+                    })
+                  }
+                  className="cursor-zoom-in rounded-2xl border-2 border-amber-200 hover:border-amber-500 bg-cream-50 p-2 text-center transition-all"
+                >
+                  <img
+                    src={reviewItem.payment_screenshot_url}
+                    alt="Uploaded payment proof preview"
+                    className="max-h-56 rounded-xl mx-auto object-contain"
+                  />
+                  <span className="text-[10px] font-bold text-amber-800 block mt-1.5">
+                    Click image to inspect in Full-Screen with Zoom In / Zoom Out
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold">
+                No payment screenshot uploaded with this application.
               </div>
             )}
 
@@ -329,15 +427,62 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
             </div>
 
             {reviewItem.enrollment_status !== 'ACTIVE' ? (
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-cream-200">
-                <button type="button" disabled={processing} onClick={handleReject} className="px-4 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-black">
-                  Reject Payment
-                </button>
-                <button type="button" disabled={processing} onClick={handleApprove} className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>{processing ? 'Processing...' : `Confirm & Activate ${reviewItem.plan_name} Only`}</span>
-                </button>
-              </div>
+              confirmApproveStep ? (
+                <div
+                  data-testid="admin-approval-confirmation-box"
+                  className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-400 space-y-3"
+                >
+                  <div className="flex items-start gap-2">
+                    <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-black text-emerald-950 text-xs">
+                        Final Approval Confirmation Required
+                      </p>
+                      <p className="text-[11px] text-emerald-900 mt-0.5">
+                        Confirm that you verified <strong>UTR {reviewItem.payment_utr || '—'}</strong> and Payment Screenshot for{' '}
+                        <strong>{reviewItem.member_name} ({reviewItem.member_id})</strong> —{' '}
+                        <strong>{reviewItem.plan_name} (₹{Number(reviewItem.joining_amount || 0).toLocaleString('en-IN')})</strong>?
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={processing}
+                      onClick={() => setConfirmApproveStep(false)}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-gray-300 text-darkbrown-900 font-bold"
+                    >
+                      Go Back
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="confirm-final-approve-btn"
+                      disabled={processing}
+                      onClick={handleApprove}
+                      className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black flex items-center gap-1.5 shadow-sm"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{processing ? 'Activating...' : `Yes, Confirm & Activate ${reviewItem.plan_name}`}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-cream-200">
+                  <button type="button" disabled={processing} onClick={handleReject} className="px-4 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-black">
+                    Reject Payment
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="request-approve-confirmation-btn"
+                    disabled={processing}
+                    onClick={() => setConfirmApproveStep(true)}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Approve {reviewItem.plan_name}</span>
+                  </button>
+                </div>
+              )
             ) : (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold text-center">
                 Already Approved &amp; Active (Duplicate credit protected).
@@ -346,6 +491,14 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Full-Screen Zoomable Screenshot Viewer */}
+      <AdminScreenshotLightbox
+        imageUrl={lightboxImage?.url || null}
+        title={lightboxImage?.title}
+        subtitle={lightboxImage?.subtitle}
+        onClose={() => setLightboxImage(null)}
+      />
     </div>
   );
 };
@@ -968,20 +1121,33 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
 }> = ({ onReviewPayout, onViewMemberDetails }) => {
   const { plans } = useActiveAdminPlans();
   const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
+  const [centralRequests, setCentralRequests] = useState<any[]>([]);
   const [planRequests, setPlanRequests] = useState<any[]>([]);
   const [legacyRequests, setLegacyRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeCentralReq, setActiveCentralReq] = useState<any | null>(null);
+  const [centralUtr, setCentralUtr] = useState('');
+  const [centralRemarks, setCentralRemarks] = useState('');
+  const [centralProcessing, setCentralProcessing] = useState(false);
+  const [centralNotice, setCentralNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadWithdrawals = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/mg/admin/unified-withdrawals?planId=${encodeURIComponent(selectedPlanId)}&_t=${Date.now()}`, {
-        headers: getAdminAuthHeaders(),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setPlanRequests(data.planRequests || []);
-        setLegacyRequests(data.legacyRequests || []);
+      const [uRes, cRes] = await Promise.all([
+        fetch(`/api/mg/admin/unified-withdrawals?planId=${encodeURIComponent(selectedPlanId)}&_t=${Date.now()}`, {
+          headers: getAdminAuthHeaders(),
+        }).then((r) => r.json()),
+        fetch(`/api/mg/admin/central-withdrawals?_t=${Date.now()}`, {
+          headers: getAdminAuthHeaders(),
+        }).then((r) => r.json()),
+      ]);
+      if (uRes.success) {
+        setPlanRequests(uRes.planRequests || []);
+        setLegacyRequests(uRes.legacyRequests || []);
+      }
+      if (cRes.success) {
+        setCentralRequests(cRes.requests || []);
       }
     } catch (_) {
     } finally {
@@ -993,17 +1159,223 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
     loadWithdrawals();
   }, [selectedPlanId]);
 
+  const handleCentralAction = async (requestCode: string, action: 'APPROVE' | 'PAY' | 'REJECT' | 'CANCEL') => {
+    setCentralProcessing(true);
+    setCentralNotice(null);
+    try {
+      const res = await fetch(`/api/mg/admin/central-withdrawals/${encodeURIComponent(requestCode)}/action`, {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({
+          action,
+          paymentUtr: centralUtr.trim(),
+          remarks: centralRemarks.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Action failed');
+      setCentralNotice({
+        type: 'success',
+        text:
+          action === 'PAY'
+            ? `Marked ${requestCode} PAID (UTR: ${centralUtr.trim()}). Recorded in Paid History!`
+            : action === 'REJECT' || action === 'CANCEL'
+            ? `Request ${requestCode} ${action === 'CANCEL' ? 'CANCELLED' : 'REJECTED'} — exact withdrawal amount restored to Member Available Balance!`
+            : `Approved ${requestCode} for bank transfer.`,
+      });
+      setActiveCentralReq(null);
+      setCentralUtr('');
+      setCentralRemarks('');
+      loadWithdrawals();
+    } catch (err: any) {
+      setCentralNotice({ type: 'error', text: err.message });
+    } finally {
+      setCentralProcessing(false);
+    }
+  };
+
   const combined = [...planRequests, ...legacyRequests];
 
   return (
-    <div className="space-y-4" data-testid="admin-unified-withdrawals">
-      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Withdrawals Plan Filter" />
+    <div className="space-y-5" data-testid="admin-unified-withdrawals">
+      {centralNotice && (
+        <div className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${centralNotice.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'}`}>
+          {centralNotice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+          <span>{centralNotice.text}</span>
+        </div>
+      )}
+
+      {/* V6.2 CENTRAL MAIN WITHDRAWAL REQUESTS */}
+      <div className="bg-white rounded-3xl border-2 border-emerald-200 p-5 shadow-sm space-y-4 text-xs">
+        <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+          <div>
+            <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
+              <Banknote className="w-5 h-5 text-emerald-700" />
+              <span>Central Main Withdrawal Requests ({centralRequests.length})</span>
+            </h3>
+            <p className="text-[11px] text-gray-500">
+              Unified Option A / B / C requests (Min ₹1,000). Reject/Cancel automatically refunds the withdrawal amount back to the Member&apos;s Available Balance.
+            </p>
+          </div>
+          <button type="button" onClick={loadWithdrawals} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border border-cream-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-cream-100 text-darkbrown-900 font-black">
+              <tr>
+                <th className="p-2.5">Request Code</th>
+                <th className="p-2.5">Member</th>
+                <th className="p-2.5">Choice</th>
+                <th className="p-2.5">Upgrade Alloc</th>
+                <th className="p-2.5">Withdrawal Amt</th>
+                <th className="p-2.5">Bank / UPI</th>
+                <th className="p-2.5">Status / UTR</th>
+                <th className="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-cream-100">
+              {centralRequests.length === 0 ? (
+                <tr><td colSpan={8} className="p-5 text-center text-gray-400">No Central Withdrawal requests submitted yet.</td></tr>
+              ) : (
+                centralRequests.map((r) => (
+                  <tr key={r.request_code} className="hover:bg-cream-50">
+                    <td className="p-2.5 font-mono font-black text-darkbrown-900">{r.request_code}</td>
+                    <td className="p-2.5">
+                      <span className="font-mono font-bold block">{r.member_id}</span>
+                      <span className="text-[10px] text-gray-500">{r.member_name} • {r.member_phone}</span>
+                    </td>
+                    <td className="p-2.5 text-[11px] font-bold">
+                      {r.choice_type === 'OPTION_A_FULL_WITHDRAWAL'
+                        ? 'Option A: Withdrawal'
+                        : r.choice_type === 'OPTION_B_NEXT_LEVEL_UPGRADE'
+                        ? `Option B: Upgrade L${r.from_level}→L${r.to_level}`
+                        : `Option C: Upgrade L${r.from_level}→L${r.to_level} + Withdraw`}
+                    </td>
+                    <td className="p-2.5 font-mono font-bold text-amber-800">₹{Number(r.upgrade_allocation_amount || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 font-mono font-black text-emerald-700">₹{Number(r.withdrawal_amount || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 text-[10px]">
+                      {r.bank_account_number ? (
+                        <div>
+                          <div className="font-bold">{r.bank_account_holder} ({r.bank_name})</div>
+                          <div className="font-mono">{r.bank_account_number} • {r.bank_ifsc}</div>
+                          {r.upi_id && <div className="font-mono text-amber-800">UPI: {r.upi_id}</div>}
+                        </div>
+                      ) : '—'}
+                    </td>
+                    <td className="p-2.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        r.status === 'PAID' ? 'bg-emerald-100 text-emerald-800'
+                          : r.status === 'REJECTED' || r.status === 'CANCELLED' ? 'bg-red-100 text-red-800'
+                          : r.status === 'APPROVED' ? 'bg-blue-100 text-blue-800'
+                          : 'bg-amber-100 text-amber-900'
+                      }`}>
+                        {r.status}
+                      </span>
+                      {r.payment_utr && <div className="font-mono text-[10px] text-gray-600 mt-0.5">UTR: {r.payment_utr}</div>}
+                    </td>
+                    <td className="p-2.5 text-right whitespace-nowrap">
+                      {(r.status === 'PENDING' || r.status === 'APPROVED') ? (
+                        <button
+                          type="button"
+                          onClick={() => { setActiveCentralReq(r); setCentralUtr(''); setCentralRemarks(''); }}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[11px]"
+                        >
+                          Manage Payout
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-gray-400 font-bold">Settled</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Central Withdrawal Action Modal */}
+      {activeCentralReq && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-cream-300 max-w-lg w-full p-6 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+              <div>
+                <h4 className="text-base font-black text-darkbrown-900">Process Central Withdrawal — {activeCentralReq.request_code}</h4>
+                <p className="text-[11px] text-gray-500">Member: {activeCentralReq.member_name} ({activeCentralReq.member_id})</p>
+              </div>
+              <button type="button" onClick={() => setActiveCentralReq(null)} className="p-1.5 rounded-full hover:bg-cream-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 p-3 rounded-2xl bg-cream-50 border border-cream-200">
+              <div><span className="text-[10px] text-gray-500 block">Withdrawal Payout</span><strong className="font-mono text-base text-emerald-700">₹{Number(activeCentralReq.withdrawal_amount || 0).toLocaleString('en-IN')}</strong></div>
+              <div><span className="text-[10px] text-gray-500 block">Account Holder</span><strong>{activeCentralReq.bank_account_holder || '—'}</strong></div>
+              <div><span className="text-[10px] text-gray-500 block">Bank &amp; IFSC</span><strong className="font-mono">{activeCentralReq.bank_name} • {activeCentralReq.bank_ifsc}</strong></div>
+              <div><span className="text-[10px] text-gray-500 block">Account / UPI</span><strong className="font-mono break-all">{activeCentralReq.bank_account_number} {activeCentralReq.upi_id ? `(${activeCentralReq.upi_id})` : ''}</strong></div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block font-bold text-darkbrown-800">Bank Transfer UTR / Reference Number (required for Mark Paid)</label>
+              <input
+                type="text"
+                value={centralUtr}
+                onChange={(e) => setCentralUtr(e.target.value)}
+                placeholder="Enter Bank UTR / IMPS / NEFT Reference"
+                className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono"
+              />
+              <label className="block font-bold text-darkbrown-800">Admin Remarks</label>
+              <input
+                type="text"
+                value={centralRemarks}
+                onChange={(e) => setCentralRemarks(e.target.value)}
+                placeholder="Payment note or rejection reason"
+                className="w-full px-3 py-2 rounded-xl border border-cream-300"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-cream-200">
+              <button
+                type="button"
+                disabled={centralProcessing}
+                onClick={() => handleCentralAction(activeCentralReq.request_code, 'REJECT')}
+                className="px-3.5 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-black"
+              >
+                Reject &amp; Refund Balance
+              </button>
+              {activeCentralReq.status === 'PENDING' && (
+                <button
+                  type="button"
+                  disabled={centralProcessing}
+                  onClick={() => handleCentralAction(activeCentralReq.request_code, 'APPROVE')}
+                  className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black"
+                >
+                  Approve
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={centralProcessing || !centralUtr.trim()}
+                onClick={() => handleCentralAction(activeCentralReq.request_code, 'PAY')}
+                className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black"
+              >
+                {centralProcessing ? 'Saving...' : 'Mark Paid (UTR)'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Legacy Withdrawals Filter" />
 
       <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
         <div className="flex items-center justify-between border-b border-cream-200 pb-3">
           <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
             <Banknote className="w-5 h-5 text-emerald-700" />
-            <span>Plan-Wise Withdrawal &amp; Upgrade Payout Requests ({combined.length})</span>
+            <span>Historical Plan-Wise Payout Records ({combined.length})</span>
           </h3>
           <button type="button" onClick={loadWithdrawals} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
             <RefreshCw className="w-3.5 h-3.5" />

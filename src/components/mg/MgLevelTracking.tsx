@@ -12,17 +12,31 @@ import { UserProfile } from '../../types/mg';
 
 interface MgLevelTrackingProps {
   user: UserProfile;
+  onOpenIncentive?: () => void;
 }
 
-export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
+export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user, onOpenIncentive }) => {
   const memberId = user.member_id || (user as any).memberId;
   const [plans, setPlans] = useState<any[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [planDashboard, setPlanDashboard] = useState<any | null>(null);
   const [selectedLevel, setSelectedLevel] = useState<number>(1);
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [claimingRef, setClaimingRef] = useState<string | null>(null);
+  const [claimsByRef, setClaimsByRef] = useState<Record<string, any>>({});
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadClaimsMap = async () => {
+    try {
+      const res = await fetch(`/api/mg/incentives/dashboard/${encodeURIComponent(memberId)}?_t=${Date.now()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success && data.dashboard) {
+        const m: Record<string, any> = {};
+        for (const c of data.dashboard.claimedHistory || []) m[String(c.source_ref_id)] = c;
+        setClaimsByRef(m);
+      }
+    } catch (_) {}
+  };
 
   const loadPlans = async () => {
     setLoading(true);
@@ -66,7 +80,10 @@ export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
   };
 
   useEffect(() => {
-    if (memberId) loadPlans();
+    if (memberId) {
+      loadPlans();
+      loadClaimsMap();
+    }
   }, [memberId]);
 
   useEffect(() => {
@@ -88,33 +105,25 @@ export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
     }
   }, []);
 
-  const handleSubmitOption = async (chosenOption: 'OPTION_A_UPGRADE' | 'OPTION_B_CLOSE') => {
-    if (!planDashboard?.enrollment?.enrollment_id || !selectedPlanId) return;
-    setSubmitting(true);
+  const handleClaimIncentive = async (payload: { sourceRefId?: string; claimCategory?: string; planId?: string }) => {
+    const key = payload.sourceRefId || payload.claimCategory || 'ALL';
+    setClaimingRef(key);
     setNotice(null);
     try {
-      const res = await fetch('/api/mg/plans/upgrade-withdrawal/submit', {
+      const res = await fetch('/api/mg/incentives/claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          planId: selectedPlanId,
-          enrollmentId: planDashboard.enrollment.enrollment_id,
-          memberId,
-          currentLevel: selectedLevel,
-          chosenOption,
-        }),
+        body: JSON.stringify({ memberId, ...payload }),
       });
       const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Submission failed');
-      setNotice({
-        type: 'success',
-        text: `Submitted ${chosenOption === 'OPTION_A_UPGRADE' ? 'Option A (Upgrade)' : 'Option B (Withdraw & Close)'} for ${planDashboard.planInfo.planName} Level ${selectedLevel}. Ref: ${data.requestCode}`,
-      });
-      loadSelectedPlanTracking(selectedPlanId);
+      if (!res.ok || !data.success) throw new Error(data.error || 'Claim failed');
+      setNotice({ type: 'success', text: data.message || 'Claimed into your Central Withdrawal Balance!' });
+      await loadClaimsMap();
+      if (selectedPlanId) loadSelectedPlanTracking(selectedPlanId);
     } catch (err: any) {
       setNotice({ type: 'error', text: err.message });
     } finally {
-      setSubmitting(false);
+      setClaimingRef(null);
     }
   };
 
@@ -275,17 +284,20 @@ export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
                 </div>
               </div>
 
-              {/* Slot Cards */}
+              {/* Slot Cards (With Individual Claim Buttons — NO Plan-Wise Withdrawal!) */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {Array.from({ length: Number(activeLvl.maxSlotsPerMember || 5) }, (_, idx) => {
                   const slotNum = idx + 1;
                   const rec = slotRecs.find((s: any) => Number(s.slot_number) === slotNum);
                   const earned = Boolean(rec);
+                  const slotRefId = rec ? `PLAN_SLOT:${rec.slot_id}` : '';
+                  const isClaimed = Boolean(slotRefId && claimsByRef[slotRefId]);
+                  const isLegacyPaid = Boolean(rec && rec.payment_status === 'CASH_PAID' && !isClaimed);
                   const inProg = !earned && slotNum === Number(activeLvl.activeSlotsEarned || 0) + 1 && activeLvl.stageStatus === 'IN_PROGRESS';
                   return (
                     <div
                       key={slotNum}
-                      className={`p-3 rounded-2xl border text-center ${
+                      className={`p-3 rounded-2xl border text-center flex flex-col justify-between gap-1.5 ${
                         earned
                           ? 'bg-emerald-50 border-emerald-300'
                           : inProg
@@ -293,49 +305,77 @@ export const MgLevelTracking: React.FC<MgLevelTrackingProps> = ({ user }) => {
                           : 'bg-gray-50 border-gray-200'
                       }`}
                     >
-                      <span className="text-[10px] font-black uppercase text-gray-500 block">Slot {slotNum}</span>
-                      <span className="font-mono font-black text-darkbrown-900 block mt-0.5">
-                        ₹{Number(activeLvl.incentivePerSlot || 0).toLocaleString('en-IN')}
-                      </span>
-                      <span className="text-[10px] font-bold block mt-1">
-                        {earned ? (rec.payment_status === 'CASH_PAID' ? 'Completed • Paid' : 'Completed') : inProg ? 'In Progress' : 'Pending'}
-                      </span>
+                      <div>
+                        <span className="text-[10px] font-black uppercase text-gray-500 block">Slot {slotNum}</span>
+                        <span className="font-mono font-black text-darkbrown-900 block mt-0.5">
+                          ₹{Number(activeLvl.incentivePerSlot || 0).toLocaleString('en-IN')}
+                        </span>
+                        <span className="text-[10px] font-bold block mt-1">
+                          {earned
+                            ? isClaimed
+                              ? 'Claimed to Central'
+                              : isLegacyPaid
+                              ? 'Completed • Settled'
+                              : 'Completed • Ready'
+                            : inProg
+                            ? 'In Progress'
+                            : 'Pending'}
+                        </span>
+                      </div>
+                      {earned && !isClaimed && !isLegacyPaid && (
+                        <button
+                          type="button"
+                          disabled={claimingRef === slotRefId}
+                          onClick={() => handleClaimIncentive({ sourceRefId: slotRefId })}
+                          className="w-full py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-[10px]"
+                        >
+                          {claimingRef === slotRefId ? 'Claiming...' : 'Claim'}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
               </div>
 
-              {/* Option A / B Eligibility */}
+              {/* Claim & Central Withdrawal Redirect (NO Plan-wise Withdrawal Buttons!) */}
               {isActive && planDashboard.currentLevelEligibility && selectedLevel === Number(planDashboard.currentLevel || 1) && (
                 <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <p className="font-black text-darkbrown-900 flex items-center gap-1.5">
                       <Layers className="w-4 h-4 text-amber-600" />
-                      <span>{pInfo.planName} Level {selectedLevel} Payout &amp; Upgrade</span>
+                      <span>{pInfo.planName} Level {selectedLevel} Eligibility &amp; Claim</span>
                     </p>
                     <p className="text-[11px] text-gray-600 mt-0.5">
-                      Status: <strong>{planDashboard.currentLevelEligibility.isEligible ? 'Eligible' : 'In Progress'}</strong> • Slots:{' '}
+                      Upgrade Eligibility:{' '}
+                      <strong className={planDashboard.currentLevelEligibility.isEligible ? 'text-emerald-700' : 'text-amber-700'}>
+                        {planDashboard.currentLevelEligibility.isEligible ? 'Eligible for Next Level' : 'In Progress'}
+                      </strong>{' '}
+                      • Slots:{' '}
                       <strong>{planDashboard.currentLevelEligibility.completedSlots}/{planDashboard.currentLevelEligibility.requiredSlots}</strong> • Plan Referrals:{' '}
                       <strong>{planDashboard.currentLevelEligibility.completedReferrals}/{planDashboard.currentLevelEligibility.requiredReferrals}</strong>
+                    </p>
+                    <p className="text-[10px] text-gray-500 mt-0.5">
+                      Claim earned slot/level incentives into your Central Balance. Withdrawals &amp; Next Level Upgrades are processed only on the Main Incentive &amp; Withdrawal page.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      disabled={!planDashboard.currentLevelEligibility.isEligible || submitting}
-                      onClick={() => handleSubmitOption('OPTION_A_UPGRADE')}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white font-black"
+                      disabled={Boolean(claimingRef)}
+                      onClick={() => handleClaimIncentive({ claimCategory: 'ALL', planId: pInfo.planId })}
+                      className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black"
                     >
-                      Option A: Upgrade to L{selectedLevel + 1}
+                      {claimingRef === 'ALL' ? 'Claiming...' : 'Claim Plan Incentives'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={!planDashboard.currentLevelEligibility.isEligible || submitting}
-                      onClick={() => handleSubmitOption('OPTION_B_CLOSE')}
-                      className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-black disabled:bg-gray-300 text-amber-300 font-black"
-                    >
-                      Option B: Withdraw &amp; Close
-                    </button>
+                    {onOpenIncentive && (
+                      <button
+                        type="button"
+                        onClick={onOpenIncentive}
+                        className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black"
+                      >
+                        Go to Incentive &amp; Central Withdrawal &rarr;
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

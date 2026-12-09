@@ -52,6 +52,12 @@ export function initMgMembershipSchema() {
     db.run(sql7);
   }
 
+  const migration008Path = path.join(__dirname, '..', '..', 'migrations', '008_central_incentive_claims_and_withdrawal.sql');
+  if (fs.existsSync(migration008Path)) {
+    const sql8 = fs.readFileSync(migration008Path, 'utf8');
+    db.run(sql8);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);

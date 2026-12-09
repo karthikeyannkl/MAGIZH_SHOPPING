@@ -4,9 +4,10 @@ import { UserProfile } from '../../types/mg';
 
 interface ReferralHubProps {
   user: UserProfile;
+  onOpenIncentive?: () => void;
 }
 
-export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
+export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive }) => {
   const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
   const [plans, setPlans] = useState<any[]>([]);
   const [referralData, setReferralData] = useState<any | null>(null);
@@ -15,6 +16,47 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [activeTierTab, setActiveTierTab] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [refClaimStats, setRefClaimStats] = useState<{ earned: number; claimed: number; pendingClaim: number }>({ earned: 0, claimed: 0, pendingClaim: 0 });
+  const [claimingRef, setClaimingRef] = useState(false);
+  const [claimMsg, setClaimMsg] = useState<string | null>(null);
+
+  const loadRefClaimStats = async () => {
+    try {
+      const res = await fetch(`/api/mg/incentives/dashboard/${encodeURIComponent(user.member_id)}?_t=${Date.now()}`, { cache: 'no-store' });
+      const data = await res.json();
+      const cat = data?.dashboard?.byCategory?.REFERRAL_INCOME;
+      if (cat) {
+        setRefClaimStats({
+          earned: Number(cat.earned || 0),
+          claimed: Number(cat.claimed || 0),
+          pendingClaim: Number(cat.pendingClaim || 0),
+        });
+      }
+    } catch (_) {}
+  };
+
+  const handleClaimReferralToCentral = async () => {
+    setClaimingRef(true);
+    setClaimMsg(null);
+    try {
+      const res = await fetch('/api/mg/incentives/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId: user.member_id, claimCategory: 'REFERRAL_INCOME' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setClaimMsg(data.message || 'Referral income claimed to Central Withdrawal Balance!');
+        loadRefClaimStats();
+      } else {
+        setClaimMsg(data.error || 'Nothing pending to claim.');
+      }
+    } catch (err: any) {
+      setClaimMsg(err.message || 'Claim failed.');
+    } finally {
+      setClaimingRef(false);
+    }
+  };
 
   // Authoritative primary referral link format: /register?ref=MGxxxxx
   const deployedOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://magizhgroups.in';
@@ -47,6 +89,7 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
 
   useEffect(() => {
     fetchReferralData(selectedPlanId);
+    loadRefClaimStats();
   }, [user.member_id, selectedPlanId]);
 
   const handleCopyLink = () => {
@@ -121,6 +164,39 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user }) => {
               <span>WhatsApp</span>
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* REFERRAL INCOME CLAIM BAR -> CENTRAL WITHDRAWAL BALANCE */}
+      <div className="bg-emerald-50 border border-emerald-200 rounded-3xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+        <div>
+          <div className="font-black text-emerald-950 text-sm">
+            Available Referral Income to Claim: <span className="font-mono">₹{refClaimStats.pendingClaim.toLocaleString('en-IN')}</span>
+          </div>
+          <p className="text-[11px] text-emerald-800 mt-0.5">
+            Total Earned: <strong>₹{refClaimStats.earned.toLocaleString('en-IN')}</strong> • Already Claimed to Central Balance:{' '}
+            <strong>₹{refClaimStats.claimed.toLocaleString('en-IN')}</strong>
+          </p>
+          {claimMsg && <p className="text-[11px] font-bold text-emerald-900 mt-1">{claimMsg}</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={refClaimStats.pendingClaim <= 0 || claimingRef}
+            onClick={handleClaimReferralToCentral}
+            className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black text-xs"
+          >
+            {claimingRef ? 'Claiming...' : `Claim Referral Income (₹${refClaimStats.pendingClaim.toLocaleString('en-IN')})`}
+          </button>
+          {onOpenIncentive && (
+            <button
+              type="button"
+              onClick={onOpenIncentive}
+              className="px-3.5 py-2 rounded-xl bg-darkbrown-900 text-amber-300 font-black text-xs"
+            >
+              Open Central Withdrawal &rarr;
+            </button>
+          )}
         </div>
       </div>
 

@@ -51,7 +51,7 @@ app.get(['/healthz', '/health', '/api/health'], (req, res) => {
     database: 'connected',
     dbResetEpoch,
     modules: ['shopping', 'mg-membership'],
-    version: '6.1.0',
+    version: '6.2.0',
   });
 });
 

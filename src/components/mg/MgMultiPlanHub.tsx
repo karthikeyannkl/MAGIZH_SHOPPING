@@ -19,6 +19,8 @@ import {
   CreditCard,
   Coins,
   FileText,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { User as ShoppingUser } from '../../types';
 
@@ -74,8 +76,70 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const [screenshotData, setScreenshotData] = useState('');
   const [screenshotName, setScreenshotName] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [submittingUpgrade, setSubmittingUpgrade] = useState(false);
+  const [claimingRef, setClaimingRef] = useState<string | null>(null);
+  const [incentiveClaimsByRef, setIncentiveClaimsByRef] = useState<Record<string, any>>({});
+  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  const handleCopyBankField = async (fieldKey: string, value: string) => {
+    const text = String(value || '').trim();
+    if (!text) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedField(fieldKey);
+      window.setTimeout(() => {
+        setCopiedField((cur) => (cur === fieldKey ? null : cur));
+      }, 2200);
+    } catch (_) {}
+  };
+
+  const loadMemberClaimMap = async () => {
+    try {
+      const res = await fetch(`/api/mg/incentives/dashboard/${encodeURIComponent(memberId)}?_t=${Date.now()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success && data.dashboard) {
+        const map: Record<string, any> = {};
+        for (const c of data.dashboard.claimedHistory || []) {
+          map[String(c.source_ref_id)] = c;
+        }
+        setIncentiveClaimsByRef(map);
+      }
+    } catch (_) {}
+  };
+
+  const handleClaimSlotOrPlanIncentive = async (payload: { sourceRefId?: string; claimCategory?: string; planId?: string }) => {
+    const key = payload.sourceRefId || payload.claimCategory || 'ALL';
+    setClaimingRef(key);
+    setStatusBanner(null);
+    try {
+      const res = await fetch('/api/mg/incentives/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId, ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to claim incentive.');
+      setStatusBanner({ text: data.message || 'Claimed into your Central Withdrawal Balance!', type: 'success' });
+      await loadMemberClaimMap();
+      if (selectedPlanId) await loadSelectedPlanDetail(selectedPlanId);
+      if (onRefreshParent) onRefreshParent();
+    } catch (err: any) {
+      setStatusBanner({ text: err.message || 'Claim failed.', type: 'error' });
+    } finally {
+      setClaimingRef(null);
+    }
+  };
 
   const loadDashboard = async () => {
     setLoading(true);
@@ -136,7 +200,10 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   };
 
   useEffect(() => {
-    if (memberId) loadDashboard();
+    if (memberId) {
+      loadDashboard();
+      loadMemberClaimMap();
+    }
   }, [memberId]);
 
   // On mobile (<1024px), position directly at the Membership Plans heading when the 4-plan list renders
@@ -211,6 +278,10 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPlanId || !planDetail || !utr.trim()) return;
+    if (!screenshotData) {
+      setStatusBanner({ text: 'Please upload your Payment Screenshot image file (PNG/JPG) before submitting.', type: 'error' });
+      return;
+    }
     setSubmitting(true);
     setStatusBanner(null);
     try {
@@ -227,6 +298,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
             phone: shoppingUser.mobile,
             paymentUtr: utr.trim(),
             paymentScreenshotData: screenshotData,
+            paymentScreenshotFilename: screenshotName,
             paymentMethod: 'UPI',
           }),
         });
@@ -245,6 +317,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
             body: JSON.stringify({
               paymentUtr: utr.trim(),
               paymentScreenshotData: screenshotData,
+              paymentScreenshotFilename: screenshotName,
               paymentMethod: 'UPI',
             }),
           }
@@ -263,36 +336,6 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
       setStatusBanner({ text: err.message || 'Payment submission failed.', type: 'error' });
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handlePlanUpgradeOption = async (chosenOption: 'OPTION_A_UPGRADE' | 'OPTION_B_CLOSE') => {
-    if (!planDetail?.enrollment?.enrollment_id || !selectedPlanId) return;
-    setSubmittingUpgrade(true);
-    setStatusBanner(null);
-    try {
-      const res = await fetch('/api/mg/plans/upgrade-withdrawal/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          planId: selectedPlanId,
-          enrollmentId: planDetail.enrollment.enrollment_id,
-          memberId,
-          currentLevel: selectedLevelNum,
-          chosenOption,
-        }),
-      });
-      const data = await res.json();
-      if (!data.success) throw new Error(data.error || 'Failed to submit upgrade/withdrawal request.');
-      setStatusBanner({
-        text: `Submitted ${chosenOption === 'OPTION_A_UPGRADE' ? 'Option A (Upgrade & Balance Payout)' : 'Option B (Withdraw & Close)'} for ${planDetail.planInfo.planName} Level ${selectedLevelNum}. Ref: ${data.requestCode}`,
-        type: 'success',
-      });
-      await Promise.all([loadDashboard(), loadSelectedPlanDetail(selectedPlanId)]);
-    } catch (err: any) {
-      setStatusBanner({ text: err.message, type: 'error' });
-    } finally {
-      setSubmittingUpgrade(false);
     }
   };
 
@@ -420,49 +463,103 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
               </h3>
 
               {paymentConfig ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-                  <div className="space-y-2 text-xs text-darkbrown-900">
-                    <div className="p-2.5 rounded-xl bg-white border border-amber-200">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase block">Account Holder / Merchant Name</span>
-                      <strong className="text-sm">{paymentConfig.merchant_name || 'Magizh Shopping'}</strong>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="p-2.5 rounded-xl bg-white border border-amber-200">
-                        <span className="text-[10px] font-bold text-gray-500 uppercase block">Bank Account Number</span>
-                        <strong className="font-mono break-all">{paymentConfig.account_number || '—'}</strong>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                  <div className="space-y-2.5 text-xs text-darkbrown-900">
+                    {copiedField && (
+                      <div
+                        data-testid="bank-copy-toast"
+                        className="p-2.5 rounded-xl bg-emerald-600 text-white font-black text-xs flex items-center gap-2 shadow-sm animate-in fade-in"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>Copied Successfully ({copiedField})</span>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-white border border-amber-200">
-                        <span className="text-[10px] font-bold text-gray-500 uppercase block">IFSC Code</span>
-                        <strong className="font-mono">{paymentConfig.ifsc_code || '—'}</strong>
+                    )}
+
+                    {[
+                      {
+                        key: 'Account Holder Name',
+                        label: 'Account Holder Name',
+                        val: paymentConfig.account_holder_name || paymentConfig.merchant_name || 'Magizh Shopping',
+                        mono: false,
+                      },
+                      {
+                        key: 'Bank Name',
+                        label: 'Bank Name',
+                        val: paymentConfig.bank_name || '',
+                        mono: false,
+                      },
+                      {
+                        key: 'Account Number',
+                        label: 'Account Number',
+                        val: paymentConfig.account_number || '',
+                        mono: true,
+                      },
+                      {
+                        key: 'IFSC Code',
+                        label: 'IFSC Code',
+                        val: paymentConfig.ifsc_code || '',
+                        mono: true,
+                      },
+                      {
+                        key: 'UPI ID',
+                        label: 'UPI ID',
+                        val: paymentConfig.upi_id || '',
+                        mono: true,
+                      },
+                    ].map((field) => (
+                      <div
+                        key={field.key}
+                        className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] font-bold text-gray-500 uppercase block">{field.label}</span>
+                          <strong className={`${field.mono ? 'font-mono' : ''} text-xs sm:text-sm text-darkbrown-900 break-all block`}>
+                            {field.val || '—'}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!field.val}
+                          data-testid={`copy-bank-${field.key.toLowerCase().replace(/\s+/g, '-')}`}
+                          onClick={() => handleCopyBankField(field.key, field.val)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-black flex items-center gap-1 shrink-0 transition-all border ${
+                            copiedField === field.key
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 disabled:opacity-40'
+                          }`}
+                        >
+                          {copiedField === field.key ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Copied Successfully</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
                       </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="p-2.5 rounded-xl bg-white border border-amber-200">
-                        <span className="text-[10px] font-bold text-gray-500 uppercase block">Bank &amp; Branch</span>
-                        <strong>{paymentConfig.bank_name || '—'}</strong>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white border border-amber-200">
-                        <span className="text-[10px] font-bold text-gray-500 uppercase block">UPI ID</span>
-                        <strong className="font-mono break-all">{paymentConfig.upi_id || '—'}</strong>
-                      </div>
-                    </div>
+                    ))}
+
                     <div className="p-2.5 rounded-xl bg-amber-100/70 border border-amber-200 text-[11px] text-amber-950">
-                      <strong>Payment Instructions:</strong> Pay exactly{' '}
-                      <strong>₹{Number(pInfo.price || 0).toLocaleString('en-IN')}</strong> via UPI/Bank Transfer, upload your payment screenshot below, and enter your 12-digit UTR / Reference Number.
+                      <strong>Payment Instructions:</strong> Copy the Bank Details or UPI ID above, complete your{' '}
+                      <strong>₹{Number(pInfo.price || 0).toLocaleString('en-IN')}</strong> transfer in your banking/UPI app, then return here to enter the UTR Number and upload the real Payment Screenshot file.
                     </div>
                   </div>
 
                   <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl border border-amber-200 space-y-2">
                     <span className="text-[11px] font-black text-darkbrown-900 uppercase">Scan &amp; Pay QR Code</span>
-                    {paymentConfig.qr_image_url ? (
+                    {(paymentConfig.qr_image_url || paymentConfig.qr_code_url) ? (
                       <>
                         <img
-                          src={paymentConfig.qr_image_url}
+                          src={paymentConfig.qr_image_url || paymentConfig.qr_code_url}
                           alt="Company Payment QR"
                           className="w-44 h-44 rounded-xl border border-cream-300 object-contain p-1 bg-white"
                         />
                         <a
-                          href={paymentConfig.qr_image_url}
+                          href={paymentConfig.qr_image_url || paymentConfig.qr_code_url}
                           download={`Magizh_${pInfo.planCode}_QR.png`}
                           className="inline-flex items-center gap-1 text-xs font-black text-amber-800 hover:underline"
                         >
@@ -471,7 +568,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                         </a>
                       </>
                     ) : (
-                      <p className="text-[11px] text-gray-500 text-center py-6">Use Bank Transfer / UPI ID shown on the left.</p>
+                      <p className="text-[11px] text-gray-500 text-center py-6">Copy Bank Transfer details or UPI ID on the left to complete payment.</p>
                     )}
                   </div>
                 </div>
@@ -902,17 +999,20 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                   </div>
                 </div>
 
-                {/* Slot Cards */}
+                {/* Slot Cards (With Individual Claim Buttons — NO Plan-Wise Withdrawal!) */}
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   {Array.from({ length: Number(activeLvlRow.maxSlotsPerMember || 5) }, (_, idx) => {
                     const slotNum = idx + 1;
                     const slotRec = selectedLevelSlots.find((s: any) => Number(s.slot_number) === slotNum);
                     const isEarned = Boolean(slotRec);
+                    const slotRefId = slotRec ? `PLAN_SLOT:${slotRec.slot_id}` : '';
+                    const isClaimed = Boolean(slotRefId && incentiveClaimsByRef[slotRefId]);
+                    const isLegacyPaid = Boolean(slotRec && slotRec.payment_status === 'CASH_PAID' && !isClaimed);
                     const isNextInProg = !isEarned && slotNum === Number(activeLvlRow.activeSlotsEarned || 0) + 1 && activeLvlRow.stageStatus === 'IN_PROGRESS';
                     return (
                       <div
                         key={slotNum}
-                        className={`p-3 rounded-2xl border text-center ${
+                        className={`p-3 rounded-2xl border text-center flex flex-col justify-between gap-1.5 ${
                           isEarned
                             ? 'bg-emerald-50 border-emerald-300'
                             : isNextInProg
@@ -920,57 +1020,75 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                             : 'bg-gray-50 border-gray-200'
                         }`}
                       >
-                        <span className="text-[10px] font-black uppercase text-gray-500 block">Slot {slotNum}</span>
-                        <span className="font-mono font-black text-darkbrown-900 block mt-0.5">
-                          ₹{Number(activeLvlRow.incentivePerSlot || 0).toLocaleString('en-IN')}
-                        </span>
-                        <span className="text-[10px] font-bold block mt-1">
-                          {isEarned
-                            ? slotRec.payment_status === 'CASH_PAID'
-                              ? 'Completed • Paid'
-                              : 'Completed'
-                            : isNextInProg
-                            ? `In Progress (${activeLvlRow.currentSlotProgress}/${activeLvlRow.requiredQualifyingCount})`
-                            : 'Pending'}
-                        </span>
+                        <div>
+                          <span className="text-[10px] font-black uppercase text-gray-500 block">Slot {slotNum}</span>
+                          <span className="font-mono font-black text-darkbrown-900 block mt-0.5">
+                            ₹{Number(activeLvlRow.incentivePerSlot || 0).toLocaleString('en-IN')}
+                          </span>
+                          <span className="text-[10px] font-bold block mt-1">
+                            {isEarned
+                              ? isClaimed
+                                ? 'Claimed to Central Pool'
+                                : isLegacyPaid
+                                ? 'Completed • Settled'
+                                : 'Completed • Ready to Claim'
+                              : isNextInProg
+                              ? `In Progress (${activeLvlRow.currentSlotProgress}/${activeLvlRow.requiredQualifyingCount})`
+                              : 'Pending'}
+                          </span>
+                        </div>
+                        {isEarned && !isClaimed && !isLegacyPaid && (
+                          <button
+                            type="button"
+                            disabled={claimingRef === slotRefId}
+                            onClick={() => handleClaimSlotOrPlanIncentive({ sourceRefId: slotRefId })}
+                            className="w-full py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-[10px]"
+                          >
+                            {claimingRef === slotRefId ? 'Claiming...' : 'Claim to Central'}
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Option A / Option B Upgrade Eligibility Bar */}
+                {/* V6.2 Claim & Central Withdrawal Guidance Bar (NO Plan-wise Withdrawal Buttons!) */}
                 {planDetail.currentLevelEligibility && selectedLevelNum === Number(planDetail.currentLevel || 1) && isActive && (
                   <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <p className="font-black text-darkbrown-900">
-                        {pInfo.planName} Level {selectedLevelNum} Upgrade &amp; Payout Eligibility
+                        {pInfo.planName} Level {selectedLevelNum} Progress &amp; Central Incentive Claim
                       </p>
                       <p className="text-[11px] text-gray-600 mt-0.5">
-                        Status:{' '}
+                        Upgrade Eligibility:{' '}
                         <strong className={planDetail.currentLevelEligibility.isEligible ? 'text-emerald-700' : 'text-amber-700'}>
-                          {planDetail.currentLevelEligibility.isEligible ? 'Eligible' : 'In Progress'}
+                          {planDetail.currentLevelEligibility.isEligible ? 'Eligible for Next Level' : 'In Progress'}
                         </strong>{' '}
                         • Slots: <strong>{planDetail.currentLevelEligibility.completedSlots}/{planDetail.currentLevelEligibility.requiredSlots}</strong> • Plan Referrals:{' '}
                         <strong>{planDetail.currentLevelEligibility.completedReferrals}/{planDetail.currentLevelEligibility.requiredReferrals}</strong>
+                      </p>
+                      <p className="text-[10px] text-gray-500 mt-0.5">
+                        Claim completed slot/level incentives here into your Central Balance. All withdrawals &amp; upgrades happen on the single Main Incentive &amp; Withdrawal page.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        disabled={!planDetail.currentLevelEligibility.isEligible || statusCode === 'EXPIRED' || submittingUpgrade}
-                        onClick={() => handlePlanUpgradeOption('OPTION_A_UPGRADE')}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white font-black text-xs"
+                        disabled={Boolean(claimingRef)}
+                        onClick={() => handleClaimSlotOrPlanIncentive({ claimCategory: 'ALL', planId: pInfo.planId })}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black text-xs"
                       >
-                        Option A: Upgrade to L{selectedLevelNum + 1}
+                        {claimingRef === 'ALL' ? 'Claiming...' : `Claim ${pInfo.planName} Pending Incentives`}
                       </button>
-                      <button
-                        type="button"
-                        disabled={!planDetail.currentLevelEligibility.isEligible || submittingUpgrade}
-                        onClick={() => handlePlanUpgradeOption('OPTION_B_CLOSE')}
-                        className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-black disabled:bg-gray-300 text-amber-300 font-black text-xs"
-                      >
-                        Option B: Withdraw &amp; Close
-                      </button>
+                      {onOpenWallets && (
+                        <button
+                          type="button"
+                          onClick={onOpenWallets}
+                          className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-xs"
+                        >
+                          Open Incentive &amp; Central Withdrawal &rarr;
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}

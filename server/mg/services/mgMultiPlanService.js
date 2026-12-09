@@ -3006,8 +3006,8 @@ export const mgMultiPlanService = {
         totalCredited: totalRefCreditedGlobal,
         availableForWithdrawal: availableReferralForWithdrawal,
         paid: Math.round(refWdPaid * 100) / 100,
-        minWithdrawal: 500,
-        isEligible: availableReferralForWithdrawal >= 500
+        minWithdrawal: 1000,
+        isEligible: availableReferralForWithdrawal >= 1000
       },
       levelProcessingSummary: {
         pending: Math.round(lvlPendingTotal * 100) / 100,

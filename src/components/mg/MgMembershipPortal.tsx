@@ -487,40 +487,40 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         </div>
       </div>
 
-      {/* MEMBER DASHBOARD: TOTAL INCOME SUMMARY STRIP (DISPLAY-ONLY) */}
+      {/* MEMBER DASHBOARD: LIVE INCENTIVE SUMMARY STRIP */}
       {incomeSummary && (
         <div className="bg-white rounded-3xl border border-cream-200 p-4 sm:p-5 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="grid grid-cols-3 gap-2.5 sm:gap-3 flex-1">
             <div className="bg-cream-50 rounded-2xl p-3 border border-cream-200">
-              <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Level Incentive</span>
+              <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Level / Slot Incentive</span>
               <span className="text-sm sm:text-lg font-black text-amber-800 mt-0.5 block">
-                ₹{incomeSummary.levelIncentiveIncome.toLocaleString()}
+                ₹{incomeSummary.levelIncentiveIncome.toLocaleString('en-IN')}
               </span>
             </div>
             <div className="bg-cream-50 rounded-2xl p-3 border border-cream-200">
               <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Referral Income</span>
               <span className="text-sm sm:text-lg font-black text-emerald-700 mt-0.5 block">
-                ₹{incomeSummary.referralIncome.toLocaleString()}
+                ₹{incomeSummary.referralIncome.toLocaleString('en-IN')}
               </span>
             </div>
             <div className="bg-emerald-50 rounded-2xl p-3 border border-emerald-200">
-              <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Total Income</span>
+              <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Total Incentive</span>
               <span className="text-sm sm:text-lg font-black text-emerald-950 mt-0.5 block">
-                ₹{incomeSummary.totalIncomeDisplay.toLocaleString()}
+                ₹{incomeSummary.totalIncomeDisplay.toLocaleString('en-IN')}
               </span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setActiveTab('wallets')}
-            className="px-4 py-2.5 rounded-2xl bg-darkbrown-900 hover:bg-black text-amber-300 text-xs font-black transition-all shrink-0 self-start md:self-center"
+            className="px-4 py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black transition-all shrink-0 self-start md:self-center shadow-sm"
           >
-            Open Withdrawal →
+            Open Incentive &amp; Claim →
           </button>
         </div>
       )}
 
-      {/* 4 MAIN MG MEMBERSHIP SUB-TABS (MULTI-PLAN + PRESERVED STARTER TABS) */}
+      {/* 4 MAIN MG MEMBERSHIP SUB-TABS (MULTI-PLAN + REFERRALS + INCENTIVE + LEVEL TRACKING) */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-cream-200 pb-3">
         <button
           type="button"
@@ -550,15 +550,16 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
 
         <button
           type="button"
+          data-testid="tab-incentive-main"
           onClick={() => setActiveTab('wallets')}
           className={`flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-black whitespace-nowrap transition-all ${
             activeTab === 'wallets'
-              ? 'bg-darkbrown-900 text-amber-400 shadow-md'
+              ? 'bg-emerald-800 text-white shadow-md'
               : 'bg-white text-darkbrown-800 hover:bg-cream-100 border border-cream-200'
           }`}
         >
-          <Wallet className="w-4 h-4 text-amber-400" />
-          <span>3. Wallet Withdrawal</span>
+          <Wallet className="w-4 h-4 text-emerald-300" />
+          <span>3. Incentive</span>
         </button>
 
         <button
@@ -585,18 +586,20 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         />
       )}
 
-      {/* SUB-TAB 2: PLAN-WISE & 5-LEVEL REFERRAL HUB (NO HARDCODED STARTER ACTIVATION BANNER) */}
+      {/* SUB-TAB 2: PLAN-WISE & 5-LEVEL REFERRAL HUB (WITH INDIVIDUAL CLAIM TO CENTRAL BALANCE) */}
       {activeTab === 'membership' && (
         <div className="space-y-6">
-          <ReferralHub user={mgMember} />
+          <ReferralHub user={mgMember} onOpenIncentive={() => setActiveTab('wallets')} />
         </div>
       )}
 
-      {/* SUB-TAB 3: SEPARATE 3-WALLET LEDGERS + PLAN-WISE INCOME & WITHDRAWAL */}
+      {/* SUB-TAB 3: LIVE INCENTIVE DASHBOARD, CLAIMS & CENTRAL MAIN WITHDRAWAL (MIN ₹1,000) */}
       {activeTab === 'wallets' && <WalletsRewards user={mgMember} initialFilter={initialWalletFilter} />}
 
-      {/* SUB-TAB 4: PLAN-WISE LEVEL TRACKING (L1-L7, ZERO SENIORITY NUMBERS) */}
-      {activeTab === 'leveltracking' && <MgLevelTracking user={mgMember} />}
+      {/* SUB-TAB 4: PLAN-WISE LEVEL TRACKING (CLAIM ONLY — NO PLAN-WISE WITHDRAWAL!) */}
+      {activeTab === 'leveltracking' && (
+        <MgLevelTracking user={mgMember} onOpenIncentive={() => setActiveTab('wallets')} />
+      )}
     </div>
   );
 };
