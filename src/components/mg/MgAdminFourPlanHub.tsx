@@ -1284,14 +1284,31 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
   const [centralProcessing, setCentralProcessing] = useState(false);
   const [centralNotice, setCentralNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  // V6.4 Admin Central Withdrawal Methods Configuration State
+  const [wdCfg, setWdCfg] = useState({
+    shoppingCashBonusPercent: 20,
+    bankSplitPercent: 70,
+    shoppingCashSplitPercent: 30,
+    option1Enabled: true,
+    option2Enabled: true,
+    minWithdrawalAmount: 1000,
+    autoApproveEnabled: false,
+  });
+  const [wdCfgReason, setWdCfgReason] = useState('');
+  const [savingWdCfg, setSavingWdCfg] = useState(false);
+  const [wdCfgNotice, setWdCfgNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   const loadWithdrawals = async () => {
     setLoading(true);
     try {
-      const [uRes, cRes] = await Promise.all([
+      const [uRes, cRes, cfgRes] = await Promise.all([
         fetch(`/api/mg/admin/unified-withdrawals?planId=${encodeURIComponent(selectedPlanId)}&_t=${Date.now()}`, {
           headers: getAdminAuthHeaders(),
         }).then((r) => r.json()),
         fetch(`/api/mg/admin/central-withdrawals?_t=${Date.now()}`, {
+          headers: getAdminAuthHeaders(),
+        }).then((r) => r.json()),
+        fetch(`/api/mg/admin/withdrawal-config?_t=${Date.now()}`, {
           headers: getAdminAuthHeaders(),
         }).then((r) => r.json()),
       ]);
@@ -1302,9 +1319,44 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
       if (cRes.success) {
         setCentralRequests(cRes.requests || []);
       }
+      if (cfgRes.success && cfgRes.config) {
+        setWdCfg({
+          shoppingCashBonusPercent: Number(cfgRes.config.shoppingCashBonusPercent ?? 20),
+          bankSplitPercent: Number(cfgRes.config.bankSplitPercent ?? 70),
+          shoppingCashSplitPercent: Number(cfgRes.config.shoppingCashSplitPercent ?? 30),
+          option1Enabled: Boolean(cfgRes.config.option1Enabled),
+          option2Enabled: Boolean(cfgRes.config.option2Enabled),
+          minWithdrawalAmount: Number(cfgRes.config.minWithdrawalAmount ?? 1000),
+          autoApproveEnabled: Boolean(cfgRes.config.autoApproveEnabled),
+        });
+      }
     } catch (_) {
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveWithdrawalConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWdCfg(true);
+    setWdCfgNotice(null);
+    try {
+      const res = await fetch('/api/mg/admin/withdrawal-config', {
+        method: 'PUT',
+        headers: getAdminAuthHeaders(),
+        body: JSON.stringify({
+          ...wdCfg,
+          reason: wdCfgReason.trim() || 'Admin Central Withdrawal Methods Configuration Update',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not save withdrawal configuration.');
+      setWdCfgNotice({ type: 'success', text: data.message || 'Central withdrawal settings saved! Applies to new transactions only.' });
+      setWdCfgReason('');
+    } catch (err: any) {
+      setWdCfgNotice({ type: 'error', text: err.message });
+    } finally {
+      setSavingWdCfg(false);
     }
   };
 
@@ -1358,7 +1410,148 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
         </div>
       )}
 
-      {/* V6.2 CENTRAL MAIN WITHDRAWAL REQUESTS */}
+      {/* V6.4 ADMIN CENTRAL WITHDRAWAL METHODS CONFIGURATION (APPLIES TO NEW TRANSACTIONS ONLY) */}
+      <form
+        onSubmit={handleSaveWithdrawalConfig}
+        data-testid="admin-withdrawal-config-panel"
+        className="bg-white rounded-3xl border-2 border-amber-200 p-5 shadow-sm space-y-4 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
+          <div>
+            <h3 className="text-base font-black text-darkbrown-900">
+              Central Withdrawal Methods Configuration (Option 1 &amp; Option 2)
+            </h3>
+            <p className="text-[11px] text-gray-500">
+              Configure Shopping Cash Conversion Bonus %, Bank + Shopping Cash Split % (must total 100%), and method availability. Changes apply only to new transactions — historical records remain untouched.
+            </p>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-full text-[11px] font-black ${
+              Math.abs(wdCfg.bankSplitPercent + wdCfg.shoppingCashSplitPercent - 100) < 0.001
+                ? 'bg-emerald-100 text-emerald-900'
+                : 'bg-red-100 text-red-900'
+            }`}
+          >
+            Option 2 Split Sum: {Math.round((wdCfg.bankSplitPercent + wdCfg.shoppingCashSplitPercent) * 100) / 100}% (Must = 100%)
+          </span>
+        </div>
+
+        {wdCfgNotice && (
+          <div className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${wdCfgNotice.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'}`}>
+            {wdCfgNotice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+            <span>{wdCfgNotice.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+            <label className="block font-black text-emerald-950">Option 1: Shopping Cash Bonus %</label>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              max="500"
+              data-testid="cfg-bonus-percent"
+              value={wdCfg.shoppingCashBonusPercent}
+              onChange={(e) => setWdCfg((p) => ({ ...p, shoppingCashBonusPercent: Number(e.target.value) }))}
+              className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white font-mono font-black text-sm"
+            />
+            <span className="text-[10px] text-emerald-800 block">
+              Example: ₹1,000 → ₹{(1000 * (1 + (wdCfg.shoppingCashBonusPercent || 0) / 100)).toLocaleString('en-IN')} Shopping Cash
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-1">
+            <label className="block font-black text-blue-950">Option 2: Bank Withdrawal %</label>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              max="100"
+              data-testid="cfg-bank-split-percent"
+              value={wdCfg.bankSplitPercent}
+              onChange={(e) => setWdCfg((p) => ({ ...p, bankSplitPercent: Number(e.target.value) }))}
+              className="w-full px-3 py-2 rounded-xl border border-blue-300 bg-white font-mono font-black text-sm"
+            />
+            <span className="text-[10px] text-blue-800 block">
+              Example: ₹1,000 → ₹{Math.round(1000 * ((wdCfg.bankSplitPercent || 0) / 100)).toLocaleString('en-IN')} Bank Payout
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1">
+            <label className="block font-black text-amber-950">Option 2: Shopping Cash Split %</label>
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              max="100"
+              data-testid="cfg-sc-split-percent"
+              value={wdCfg.shoppingCashSplitPercent}
+              onChange={(e) => setWdCfg((p) => ({ ...p, shoppingCashSplitPercent: Number(e.target.value) }))}
+              className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white font-mono font-black text-sm"
+            />
+            <span className="text-[10px] text-amber-800 block">
+              Example: ₹1,000 → ₹{Math.round(1000 * ((wdCfg.shoppingCashSplitPercent || 0) / 100)).toLocaleString('en-IN')} Shopping Cash
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200 space-y-1">
+            <label className="block font-black text-darkbrown-900">Minimum Withdrawal (₹)</label>
+            <input
+              type="number"
+              step="50"
+              min="1"
+              data-testid="cfg-min-withdrawal"
+              value={wdCfg.minWithdrawalAmount}
+              onChange={(e) => setWdCfg((p) => ({ ...p, minWithdrawalAmount: Number(e.target.value) }))}
+              className="w-full px-3 py-2 rounded-xl border border-cream-300 bg-white font-mono font-black text-sm"
+            />
+            <span className="text-[10px] text-gray-500 block">Applies to Option 1 &amp; Option 2</span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 font-bold text-darkbrown-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={wdCfg.option1Enabled}
+                onChange={(e) => setWdCfg((p) => ({ ...p, option1Enabled: e.target.checked }))}
+                className="w-4 h-4 accent-emerald-700"
+              />
+              <span>Enable Option 1 (Shopping Cash Conversion)</span>
+            </label>
+            <label className="inline-flex items-center gap-2 font-bold text-darkbrown-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={wdCfg.option2Enabled}
+                onChange={(e) => setWdCfg((p) => ({ ...p, option2Enabled: e.target.checked }))}
+                className="w-4 h-4 accent-blue-700"
+              />
+              <span>Enable Option 2 (Bank + Shopping Cash Split)</span>
+            </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={wdCfgReason}
+              onChange={(e) => setWdCfgReason(e.target.value)}
+              placeholder="Audit reason (optional)"
+              className="px-3 py-2 rounded-xl border border-cream-300 bg-cream-50 text-xs w-48"
+            />
+            <button
+              type="submit"
+              data-testid="save-withdrawal-config-btn"
+              disabled={savingWdCfg}
+              className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-xs"
+            >
+              {savingWdCfg ? 'Saving...' : 'Save Withdrawal Settings'}
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* V6.4 CENTRAL MAIN WITHDRAWAL REQUESTS */}
       <div className="bg-white rounded-3xl border-2 border-emerald-200 p-5 shadow-sm space-y-4 text-xs">
         <div className="flex items-center justify-between border-b border-cream-200 pb-3">
           <div>
@@ -1367,7 +1560,7 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
               <span>Central Main Withdrawal Requests ({centralRequests.length})</span>
             </h3>
             <p className="text-[11px] text-gray-500">
-              Unified Option A / B / C requests (Min ₹1,000). Reject/Cancel automatically refunds the withdrawal amount back to the Member&apos;s Available Balance.
+              Option 1 (Shopping Cash Conversion) &amp; Option 2 (Bank Payout + Shopping Cash Split). Bank transfers require Admin Approval and actual Bank UTR confirmation before marking PAID.
             </p>
           </div>
           <button type="button" onClick={loadWithdrawals} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
@@ -1381,9 +1574,9 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
               <tr>
                 <th className="p-2.5">Request Code</th>
                 <th className="p-2.5">Member</th>
-                <th className="p-2.5">Choice</th>
-                <th className="p-2.5">Upgrade Alloc</th>
-                <th className="p-2.5">Withdrawal Amt</th>
+                <th className="p-2.5">Method / Base</th>
+                <th className="p-2.5">Shopping Cash Credit</th>
+                <th className="p-2.5">Bank Payout Amt</th>
                 <th className="p-2.5">Bank / UPI</th>
                 <th className="p-2.5">Status / UTR</th>
                 <th className="p-2.5 text-right">Action</th>
@@ -1401,14 +1594,31 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
                       <span className="text-[10px] text-gray-500">{r.member_name} • {r.member_phone}</span>
                     </td>
                     <td className="p-2.5 text-[11px] font-bold">
-                      {r.choice_type === 'OPTION_A_FULL_WITHDRAWAL'
-                        ? 'Option A: Withdrawal'
-                        : r.choice_type === 'OPTION_B_NEXT_LEVEL_UPGRADE'
-                        ? `Option B: Upgrade L${r.from_level}→L${r.to_level}`
-                        : `Option C: Upgrade L${r.from_level}→L${r.to_level} + Withdraw`}
+                      {r.withdrawal_method === 'SHOPPING_CASH_CONVERSION' ? (
+                        <div>
+                          <span className="text-emerald-800 block">Option 1: Shopping Cash (+{r.bonus_percent_applied}%)</span>
+                          <span className="text-[10px] text-gray-500 font-mono">Base: ₹{Number(r.eligible_base_amount || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      ) : r.withdrawal_method === 'BANK_PLUS_SHOPPING_CASH' ? (
+                        <div>
+                          <span className="text-blue-800 block">Option 2: {r.bank_split_percent_applied}% Bank + {r.shopping_cash_split_percent_applied}% Shop Cash</span>
+                          <span className="text-[10px] text-gray-500 font-mono">Base: ₹{Number(r.eligible_base_amount || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      ) : r.choice_type === 'OPTION_A_FULL_WITHDRAWAL' ? (
+                        'Legacy: Full Withdrawal'
+                      ) : r.choice_type === 'OPTION_B_NEXT_LEVEL_UPGRADE' ? (
+                        `Legacy: Upgrade L${r.from_level}→L${r.to_level}`
+                      ) : (
+                        `Legacy: Upgrade + Withdraw`
+                      )}
                     </td>
-                    <td className="p-2.5 font-mono font-bold text-amber-800">₹{Number(r.upgrade_allocation_amount || 0).toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 font-mono font-black text-emerald-700">₹{Number(r.withdrawal_amount || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 font-mono font-bold text-amber-800">
+                      ₹{Number(r.shopping_cash_credit_amount || 0).toLocaleString('en-IN')}
+                      {Number(r.bonus_amount || 0) > 0 && (
+                        <span className="block text-[10px] text-emerald-700">(incl. +₹{Number(r.bonus_amount).toLocaleString('en-IN')} bonus)</span>
+                      )}
+                    </td>
+                    <td className="p-2.5 font-mono font-black text-emerald-700">₹{Number(r.bank_payout_amount || r.withdrawal_amount || 0).toLocaleString('en-IN')}</td>
                     <td className="p-2.5 text-[10px]">
                       {r.bank_account_number ? (
                         <div>

@@ -76,10 +76,116 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const [screenshotData, setScreenshotData] = useState('');
   const [screenshotName, setScreenshotName] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [claimingRef, setClaimingRef] = useState<string | null>(null);
   const [incentiveClaimsByRef, setIncentiveClaimsByRef] = useState<Record<string, any>>({});
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  // V6.4 Plan-Specific Level Claim & Upgrade Confirmation Modal State
+  const [levelClaimModal, setLevelClaimModal] = useState<{
+    open: boolean;
+    loading: boolean;
+    summary: any | null;
+    chosenDecision: 'UPGRADE_NEXT_LEVEL' | 'CLAIM_TO_CENTRAL' | null;
+    confirmed: boolean;
+    submitting: boolean;
+    idempotencyKey: string;
+    error: string | null;
+  }>({
+    open: false,
+    loading: false,
+    summary: null,
+    chosenDecision: null,
+    confirmed: false,
+    submitting: false,
+    idempotencyKey: '',
+    error: null,
+  });
+
+  const handleOpenLevelClaimModal = async (planId: string, levelNumber: number) => {
+    const idemKey = `UI-PLD-${planId}-L${levelNumber}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setLevelClaimModal({
+      open: true,
+      loading: true,
+      summary: null,
+      chosenDecision: null,
+      confirmed: false,
+      submitting: false,
+      idempotencyKey: idemKey,
+      error: null,
+    });
+    try {
+      const res = await fetch(
+        `/api/mg/plans/${encodeURIComponent(planId)}/levels/${encodeURIComponent(String(levelNumber))}/claim-summary/${encodeURIComponent(memberId)}?_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not load Level claim details.');
+      setLevelClaimModal((prev) => ({
+        ...prev,
+        loading: false,
+        summary: data.summary,
+        chosenDecision: data.summary?.canChooseUpgrade ? 'UPGRADE_NEXT_LEVEL' : 'CLAIM_TO_CENTRAL',
+      }));
+    } catch (err: any) {
+      setLevelClaimModal((prev) => ({
+        ...prev,
+        loading: false,
+        error: err.message || 'Failed to load Level claim details.',
+      }));
+    }
+  };
+
+  const handleConfirmLevelDecision = async () => {
+    const s = levelClaimModal.summary;
+    if (!s || !levelClaimModal.chosenDecision) return;
+    if (!levelClaimModal.confirmed) {
+      setLevelClaimModal((prev) => ({
+        ...prev,
+        error: 'Please tick the explicit confirmation checkbox before proceeding.',
+      }));
+      return;
+    }
+    setLevelClaimModal((prev) => ({ ...prev, submitting: true, error: null }));
+    try {
+      const res = await fetch(
+        `/api/mg/plans/${encodeURIComponent(s.planId)}/levels/${encodeURIComponent(String(s.levelNumber))}/claim-decision`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            memberId,
+            decision: levelClaimModal.chosenDecision,
+            confirmed: true,
+            idempotencyKey: levelClaimModal.idempotencyKey,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Could not complete Level claim decision.');
+      }
+      setStatusBanner({ text: data.message, type: 'success' });
+      setLevelClaimModal({
+        open: false,
+        loading: false,
+        summary: null,
+        chosenDecision: null,
+        confirmed: false,
+        submitting: false,
+        idempotencyKey: '',
+        error: null,
+      });
+      await loadMemberClaimMap();
+      if (selectedPlanId) await loadSelectedPlanDetail(selectedPlanId);
+      if (onRefreshParent) onRefreshParent();
+    } catch (err: any) {
+      setLevelClaimModal((prev) => ({
+        ...prev,
+        submitting: false,
+        error: err.message || 'Level claim decision failed.',
+      }));
+    }
+  };
 
   const handleCopyBankField = async (fieldKey: string, value: string) => {
     const text = String(value || '').trim();
@@ -116,29 +222,6 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
         setIncentiveClaimsByRef(map);
       }
     } catch (_) {}
-  };
-
-  const handleClaimSlotOrPlanIncentive = async (payload: { sourceRefId?: string; claimCategory?: string; planId?: string }) => {
-    const key = payload.sourceRefId || payload.claimCategory || 'ALL';
-    setClaimingRef(key);
-    setStatusBanner(null);
-    try {
-      const res = await fetch('/api/mg/incentives/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ memberId, ...payload }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to claim incentive.');
-      setStatusBanner({ text: data.message || 'Claimed into your Central Withdrawal Balance!', type: 'success' });
-      await loadMemberClaimMap();
-      if (selectedPlanId) await loadSelectedPlanDetail(selectedPlanId);
-      if (onRefreshParent) onRefreshParent();
-    } catch (err: any) {
-      setStatusBanner({ text: err.message || 'Claim failed.', type: 'error' });
-    } finally {
-      setClaimingRef(null);
-    }
   };
 
   const loadDashboard = async () => {
@@ -917,8 +1000,8 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                     : isPending
                     ? 'Your payment proof is under Admin review. Activation will unlock Level 1 Tracking and configured credits.'
                     : planDetail.currentLevelEligibility?.isEligible
-                    ? `You are Eligible for Level ${planDetail.currentLevel} payout or upgrade! Open the Level Tracking tab to choose Option A or Option B.`
-                    : `Track your Level ${planDetail.currentLevel || 1} slot completion and plan-specific referrals inside the tabs above.`}
+                    ? `You are eligible to Claim Level ${planDetail.currentLevel} in ${pInfo.planName}! Open the Level Tracking tab to choose Option 1 (Upgrade to Next Level) or Option 2 (Claim to Central Incentive Balance).`
+                    : `Track your Level ${planDetail.currentLevel || 1} (5 Slots) and ${pInfo.planName}-specific referrals inside the Level Tracking tab above.`}
                 </p>
               </div>
             </div>
@@ -963,44 +1046,62 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
 
             {activeLvlRow && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {/* LEVEL METRICS & BENEFITS GRID (STRICTLY THIS PLAN & LEVEL ONLY) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                   <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Level &amp; Upgrade Fee</span>
+                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Level &amp; Upgrade Amt</span>
                     <span className="font-black text-darkbrown-900 block mt-0.5">{activeLvlRow.levelName}</span>
                     <span className="font-mono text-amber-800 font-bold">₹{Number(activeLvlRow.upgradeAmount || 0).toLocaleString('en-IN')}</span>
                   </div>
                   <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Level Status</span>
-                    <span className="text-sm font-black text-emerald-800 block mt-1">
-                      {activeLvlRow.stageStatus === 'COMPLETED'
-                        ? 'Completed'
-                        : activeLvlRow.stageStatus === 'IN_PROGRESS'
-                        ? 'In Progress'
-                        : 'Pending'}
-                    </span>
-                  </div>
-                  <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Slot Progress</span>
+                    <span className="text-[10px] font-bold text-gray-500 uppercase block">5-Slot Completion</span>
                     <span className="text-sm font-black text-darkbrown-900 block mt-1">
-                      {activeLvlRow.activeSlotsEarned} / {activeLvlRow.maxSlotsPerMember} Slots
+                      {activeLvlRow.approvedSlots ?? activeLvlRow.activeSlotsEarned} / {activeLvlRow.maxSlotsPerMember || 5} Slots
                     </span>
                     <span className="text-[10px] text-gray-500">
-                      Counter: {activeLvlRow.currentSlotProgress}/{activeLvlRow.requiredQualifyingCount}
+                      {activeLvlRow.allSlotsCompleted ? 'All 5 Slots Completed' : `Progress: ${activeLvlRow.currentSlotProgress}/${activeLvlRow.requiredQualifyingCount}`}
                     </span>
                   </div>
                   <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Slot Incentive</span>
-                    <span className="text-sm font-mono font-black text-emerald-700 block mt-1">
-                      ₹{Number(activeLvlRow.incentivePerSlot || 0).toLocaleString('en-IN')} / slot
+                    <span className="text-[10px] font-bold text-gray-500 uppercase block">Active Direct Referrals</span>
+                    <span className={`text-sm font-black block mt-1 ${activeLvlRow.isReferralEligible ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {activeLvlRow.completedReferrals ?? 0} / {activeLvlRow.referralQualificationRequired}
                     </span>
                     <span className="text-[10px] text-gray-500">
-                      Req Referrals: {activeLvlRow.referralQualificationRequired}
+                      {activeLvlRow.isReferralEligible ? 'Requirement Met' : `${activeLvlRow.missingReferrals} more needed`}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                    <span className="text-[10px] font-bold text-emerald-800 uppercase block">Shopping Cash Benefit</span>
+                    <span className="text-sm font-mono font-black text-emerald-900 block mt-1">
+                      ₹{Number(activeLvlRow.shoppingCashBenefit || 0).toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[10px] text-emerald-700">
+                      {Number(activeLvlRow.shoppingCashPercent || 0) > 0 ? `${activeLvlRow.shoppingCashPercent}% benefit` : 'Level Benefit'}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200">
+                    <span className="text-[10px] font-bold text-amber-900 uppercase block">MG Coin Benefit</span>
+                    <span className="text-sm font-mono font-black text-amber-950 block mt-1">
+                      {Number(activeLvlRow.mgCoinBenefit || 0).toLocaleString('en-IN')} Coins
+                    </span>
+                    <span className="text-[10px] text-amber-800">
+                      {Number(activeLvlRow.mgCoinPercent || 0) > 0 ? `${activeLvlRow.mgCoinPercent}% benefit` : 'Level Benefit'}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-blue-50/70 border border-blue-200">
+                    <span className="text-[10px] font-bold text-blue-900 uppercase block">Round Incentive</span>
+                    <span className="text-sm font-mono font-black text-blue-950 block mt-1">
+                      ₹{Number(activeLvlRow.roundTotalIncentive || activeLvlRow.totalLevelIncentive || 0).toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-[10px] text-blue-800">
+                      ₹{Number(activeLvlRow.incentivePerSlot || 0).toLocaleString('en-IN')} × {activeLvlRow.maxSlotsPerMember || 5} Slots
                     </span>
                   </div>
                 </div>
 
-                {/* Slot Cards (With Individual Claim Buttons — NO Plan-Wise Withdrawal!) */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {/* 5 SLOT CARDS (STATUS ONLY — SINGLE LEVEL CLAIM BELOW WHEN ALL 5 SLOTS + REFERRALS ARE COMPLETE) */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5" data-testid="plan-level-five-slots">
                   {Array.from({ length: Number(activeLvlRow.maxSlotsPerMember || 5) }, (_, idx) => {
                     const slotNum = idx + 1;
                     const slotRec = selectedLevelSlots.find((s: any) => Number(s.slot_number) === slotNum);
@@ -1008,10 +1109,11 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                     const slotRefId = slotRec ? `PLAN_SLOT:${slotRec.slot_id}` : '';
                     const isClaimed = Boolean(slotRefId && incentiveClaimsByRef[slotRefId]);
                     const isLegacyPaid = Boolean(slotRec && slotRec.payment_status === 'CASH_PAID' && !isClaimed);
-                    const isNextInProg = !isEarned && slotNum === Number(activeLvlRow.activeSlotsEarned || 0) + 1 && activeLvlRow.stageStatus === 'IN_PROGRESS';
+                    const isNextInProg = !isEarned && slotNum === Number(activeLvlRow.approvedSlots ?? activeLvlRow.activeSlotsEarned ?? 0) + 1 && activeLvlRow.stageStatus === 'IN_PROGRESS';
                     return (
                       <div
                         key={slotNum}
+                        data-testid={`plan-slot-card-${slotNum}`}
                         className={`p-3 rounded-2xl border text-center flex flex-col justify-between gap-1.5 ${
                           isEarned
                             ? 'bg-emerald-50 border-emerald-300'
@@ -1025,73 +1127,346 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                           <span className="font-mono font-black text-darkbrown-900 block mt-0.5">
                             ₹{Number(activeLvlRow.incentivePerSlot || 0).toLocaleString('en-IN')}
                           </span>
-                          <span className="text-[10px] font-bold block mt-1">
+                          <span className={`text-[10px] font-bold block mt-1 ${isEarned ? 'text-emerald-800' : isNextInProg ? 'text-amber-800' : 'text-gray-500'}`}>
                             {isEarned
-                              ? isClaimed
-                                ? 'Claimed to Central Pool'
+                              ? isClaimed || activeLvlRow.alreadyDecided
+                                ? 'Completed • Processed'
                                 : isLegacyPaid
                                 ? 'Completed • Settled'
-                                : 'Completed • Ready to Claim'
+                                : 'Completed'
                               : isNextInProg
                               ? `In Progress (${activeLvlRow.currentSlotProgress}/${activeLvlRow.requiredQualifyingCount})`
                               : 'Pending'}
                           </span>
                         </div>
-                        {isEarned && !isClaimed && !isLegacyPaid && (
-                          <button
-                            type="button"
-                            disabled={claimingRef === slotRefId}
-                            onClick={() => handleClaimSlotOrPlanIncentive({ sourceRefId: slotRefId })}
-                            className="w-full py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-black text-[10px]"
-                          >
-                            {claimingRef === slotRefId ? 'Claiming...' : 'Claim to Central'}
-                          </button>
-                        )}
                       </div>
                     );
                   })}
                 </div>
 
-                {/* V6.2 Claim & Central Withdrawal Guidance Bar (NO Plan-wise Withdrawal Buttons!) */}
-                {planDetail.currentLevelEligibility && selectedLevelNum === Number(planDetail.currentLevel || 1) && isActive && (
-                  <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="font-black text-darkbrown-900">
-                        {pInfo.planName} Level {selectedLevelNum} Progress &amp; Central Incentive Claim
+                {/* NEXT LEVEL PREVIEW + SINGLE LEVEL CLAIM ACTION (RULES A, B, C) */}
+                <div
+                  data-testid="plan-level-claim-panel"
+                  className="p-4 rounded-2xl bg-gradient-to-br from-cream-50 to-amber-50/50 border-2 border-amber-200 space-y-3"
+                >
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-black text-darkbrown-900">
+                          {pInfo.planName} — {activeLvlRow.levelName} Claim &amp; Upgrade Eligibility
+                        </span>
+                        <span
+                          data-testid="plan-level-eligibility-badge"
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
+                            activeLvlRow.alreadyDecided
+                              ? 'bg-blue-100 text-blue-900'
+                              : activeLvlRow.canClaimLevel
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {activeLvlRow.alreadyDecided
+                            ? 'Level Already Processed'
+                            : activeLvlRow.canClaimLevel
+                            ? 'Eligible to Claim Level'
+                            : 'Not Yet Claimable'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-700">
+                        All <strong>{activeLvlRow.maxSlotsPerMember || 5} Slots</strong> must be completed AND{' '}
+                        <strong>{activeLvlRow.referralQualificationRequired} active direct referrals</strong> in {pInfo.planName} are required for Level {activeLvlRow.levelNumber} (same referral requirement across all 5 Slots).
                       </p>
-                      <p className="text-[11px] text-gray-600 mt-0.5">
-                        Upgrade Eligibility:{' '}
-                        <strong className={planDetail.currentLevelEligibility.isEligible ? 'text-emerald-700' : 'text-amber-700'}>
-                          {planDetail.currentLevelEligibility.isEligible ? 'Eligible for Next Level' : 'In Progress'}
-                        </strong>{' '}
-                        • Slots: <strong>{planDetail.currentLevelEligibility.completedSlots}/{planDetail.currentLevelEligibility.requiredSlots}</strong> • Plan Referrals:{' '}
-                        <strong>{planDetail.currentLevelEligibility.completedReferrals}/{planDetail.currentLevelEligibility.requiredReferrals}</strong>
-                      </p>
-                      <p className="text-[10px] text-gray-500 mt-0.5">
-                        Claim completed slot/level incentives here into your Central Balance. All withdrawals &amp; upgrades happen on the single Main Incentive &amp; Withdrawal page.
-                      </p>
+                      {!activeLvlRow.canClaimLevel && (activeLvlRow.claimIneligibleReasons || []).length > 0 && (
+                        <div className="text-[11px] font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 space-y-0.5" data-testid="plan-level-ineligible-reasons">
+                          {activeLvlRow.claimIneligibleReasons.map((r: string, idx: number) => (
+                            <div key={idx}>• {r}</div>
+                          ))}
+                        </div>
+                      )}
+                      {activeLvlRow.decisionRecord && (
+                        <div className="text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                          Processed via{' '}
+                          <strong>
+                            {activeLvlRow.decisionRecord.decision_type === 'UPGRADE_NEXT_LEVEL'
+                              ? `Option 1: Upgraded to Level ${activeLvlRow.decisionRecord.next_level_number} (₹${Number(activeLvlRow.decisionRecord.upgrade_amount_allocated || 0).toLocaleString('en-IN')} allocated)`
+                              : `Option 2: Claimed ₹${Number(activeLvlRow.decisionRecord.remaining_to_central_amount || 0).toLocaleString('en-IN')} to Central Incentive Balance`}
+                          </strong>{' '}
+                          • Ref: <span className="font-mono">{activeLvlRow.decisionRecord.decision_tx_id}</span>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex flex-wrap gap-2">
+
+                    <div className="flex flex-col sm:items-end gap-2 shrink-0">
                       <button
                         type="button"
-                        disabled={Boolean(claimingRef)}
-                        onClick={() => handleClaimSlotOrPlanIncentive({ claimCategory: 'ALL', planId: pInfo.planId })}
-                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black text-xs"
+                        data-testid={`claim-plan-level-${activeLvlRow.levelNumber}-btn`}
+                        disabled={!activeLvlRow.canClaimLevel}
+                        onClick={() => handleOpenLevelClaimModal(pInfo.planId, activeLvlRow.levelNumber)}
+                        className={`px-5 py-2.5 rounded-xl font-black text-xs shadow-sm transition-all flex items-center gap-1.5 ${
+                          activeLvlRow.canClaimLevel
+                            ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                            : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                        }`}
                       >
-                        {claimingRef === 'ALL' ? 'Claiming...' : `Claim ${pInfo.planName} Pending Incentives`}
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>
+                          {activeLvlRow.alreadyDecided
+                            ? `Level ${activeLvlRow.levelNumber} Claimed`
+                            : `Claim Level ${activeLvlRow.levelNumber} (₹${Number(activeLvlRow.eligibleIncentiveAmount || 0).toLocaleString('en-IN')})`}
+                        </span>
                       </button>
                       {onOpenWallets && (
                         <button
                           type="button"
                           onClick={onOpenWallets}
-                          className="px-4 py-2 rounded-xl bg-darkbrown-900 hover:bg-black text-amber-300 font-black text-xs"
+                          className="text-[11px] font-black text-darkbrown-800 hover:underline"
                         >
-                          Open Incentive &amp; Central Withdrawal &rarr;
+                          Go to Central Incentive &amp; Withdrawal &rarr;
                         </button>
                       )}
                     </div>
                   </div>
-                )}
+
+                  {/* NEXT LEVEL SUMMARY INSIDE THIS PLAN */}
+                  {activeLvlRow.nextLevelSummary?.hasNextLevel && (
+                    <div className="pt-3 border-t border-amber-200/70">
+                      <span className="text-[10px] font-black uppercase text-amber-900 block mb-2">
+                        Next Level Details ({pInfo.planName} Only)
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                        <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                          <span className="text-[10px] text-gray-500 block">Next Level</span>
+                          <strong className="text-darkbrown-900">{activeLvlRow.nextLevelSummary.nextLevelName}</strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                          <span className="text-[10px] text-gray-500 block">Upgrade Amount</span>
+                          <strong className="font-mono text-amber-900">
+                            ₹{Number(activeLvlRow.nextLevelSummary.upgradeAmount || 0).toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-emerald-200">
+                          <span className="text-[10px] text-emerald-700 block">Shopping Cash Benefit</span>
+                          <strong className="font-mono text-emerald-900">
+                            ₹{Number(activeLvlRow.nextLevelSummary.shoppingCashBenefit || 0).toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-amber-200">
+                          <span className="text-[10px] text-amber-800 block">MG Coin Benefit</span>
+                          <strong className="font-mono text-amber-900">
+                            {Number(activeLvlRow.nextLevelSummary.mgCoinBenefit || 0).toLocaleString('en-IN')} Coins
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-blue-200">
+                          <span className="text-[10px] text-blue-800 block">Next Level Referrals</span>
+                          <strong className="text-blue-900">
+                            {activeLvlRow.nextLevelSummary.referralRequirement} Direct Active
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* V6.4 LEVEL CLAIM CONFIRMATION MODAL (ALL 8 DETAILS + EXACTLY TWO DECISIONS) */}
+            {levelClaimModal.open && (
+              <div
+                data-testid="plan-level-claim-modal"
+                className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+              >
+                <div className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-cream-200 space-y-4 my-auto text-xs">
+                  <div className="flex items-start justify-between gap-3 border-b border-cream-200 pb-3">
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-emerald-800">
+                        Plan-Specific Level Claim Confirmation
+                      </span>
+                      <h3 className="text-base sm:text-lg font-black text-darkbrown-900">
+                        {levelClaimModal.summary
+                          ? `${levelClaimModal.summary.planName} — ${levelClaimModal.summary.levelName}`
+                          : 'Loading Level Claim Summary...'}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLevelClaimModal((p) => ({ ...p, open: false }))}
+                      className="px-3 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 font-black text-darkbrown-800"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {levelClaimModal.loading ? (
+                    <div className="py-10 text-center text-gray-500 font-bold">Loading live Plan &amp; Level details...</div>
+                  ) : levelClaimModal.summary ? (
+                    <>
+                      {/* ALL 8 REQUIRED CONFIRMATION DETAILS */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="p-2.5 rounded-xl bg-cream-50 border border-cream-200">
+                          <span className="text-[10px] text-gray-500 block">1. Completed Level &amp; Plan</span>
+                          <strong className="text-darkbrown-900 block">
+                            {levelClaimModal.summary.levelName} ({levelClaimModal.summary.planName})
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-cream-50 border border-cream-200">
+                          <span className="text-[10px] text-gray-500 block">2. Total Completed Slots</span>
+                          <strong className="text-emerald-800 block">
+                            {levelClaimModal.summary.completedSlots} / {levelClaimModal.summary.requiredSlots} Slots
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                          <span className="text-[10px] text-emerald-800 block">3. Eligible Incentive Amount</span>
+                          <strong className="font-mono text-sm font-black text-emerald-950 block">
+                            ₹{Number(levelClaimModal.summary.eligibleIncentiveAmount || 0).toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                          <span className="text-[10px] text-amber-800 block">4. Next Level</span>
+                          <strong className="text-amber-950 block">
+                            {levelClaimModal.summary.nextLevelName}
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-cream-200">
+                          <span className="text-[10px] text-gray-500 block">5. Next Level Upgrade Amt</span>
+                          <strong className="font-mono text-amber-900 block">
+                            ₹{Number(levelClaimModal.summary.nextLevelUpgradeAmount || 0).toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-emerald-200">
+                          <span className="text-[10px] text-emerald-700 block">6. Next Level Shopping Cash</span>
+                          <strong className="font-mono text-emerald-900 block">
+                            ₹{Number(levelClaimModal.summary.nextLevelShoppingCashBenefit || 0).toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-amber-200">
+                          <span className="text-[10px] text-amber-800 block">7. Next Level MG Coin Benefit</span>
+                          <strong className="font-mono text-amber-900 block">
+                            {Number(levelClaimModal.summary.nextLevelMgCoinBenefit || 0).toLocaleString('en-IN')} Coins
+                          </strong>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-blue-200">
+                          <span className="text-[10px] text-blue-800 block">8. Next Level Referral Req.</span>
+                          <strong className="text-blue-950 block">
+                            {levelClaimModal.summary.hasNextLevel
+                              ? `${levelClaimModal.summary.nextLevelReferralRequirement} Active Direct Referrals`
+                              : 'Max Level (L7)'}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {/* EXACTLY TWO PRIMARY DECISIONS */}
+                      <div className="space-y-2.5 pt-1">
+                        <span className="text-[11px] font-black text-darkbrown-900 uppercase block">
+                          Choose Your Decision for {levelClaimModal.summary.planName} Level {levelClaimModal.summary.levelNumber}
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {/* OPTION 1: UPGRADE TO NEXT LEVEL */}
+                          <button
+                            type="button"
+                            data-testid="modal-option-upgrade"
+                            disabled={!levelClaimModal.summary.canChooseUpgrade}
+                            onClick={() => setLevelClaimModal((p) => ({ ...p, chosenDecision: 'UPGRADE_NEXT_LEVEL', error: null }))}
+                            className={`p-4 rounded-2xl border-2 text-left space-y-1.5 transition-all ${
+                              levelClaimModal.chosenDecision === 'UPGRADE_NEXT_LEVEL'
+                                ? 'bg-amber-50 border-amber-600 shadow-sm'
+                                : levelClaimModal.summary.canChooseUpgrade
+                                ? 'bg-white border-cream-300 hover:border-amber-400'
+                                : 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-black uppercase text-amber-800">Option 1</span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                                ₹{Number(levelClaimModal.summary.nextLevelUpgradeAmount || 0).toLocaleString('en-IN')} Allocation
+                              </span>
+                            </div>
+                            <div className="text-sm font-black text-darkbrown-900">Upgrade to Next Level</div>
+                            <p className="text-[11px] text-gray-600">
+                              Allocate ₹{Number(levelClaimModal.summary.nextLevelUpgradeAmount || 0).toLocaleString('en-IN')} strictly from this Level to enter{' '}
+                              <strong>{levelClaimModal.summary.nextLevelName}</strong> in {levelClaimModal.summary.planName}.
+                              {Number(levelClaimModal.summary.upgradeRemainingToCentral || 0) > 0 && (
+                                <> Remaining <strong>₹{Number(levelClaimModal.summary.upgradeRemainingToCentral).toLocaleString('en-IN')}</strong> moves to Central Incentive Balance.</>
+                              )}
+                            </p>
+                          </button>
+
+                          {/* OPTION 2: CLAIM AMOUNT TO CENTRAL INCENTIVE BALANCE */}
+                          <button
+                            type="button"
+                            data-testid="modal-option-claim-central"
+                            onClick={() => setLevelClaimModal((p) => ({ ...p, chosenDecision: 'CLAIM_TO_CENTRAL', error: null }))}
+                            className={`p-4 rounded-2xl border-2 text-left space-y-1.5 transition-all ${
+                              levelClaimModal.chosenDecision === 'CLAIM_TO_CENTRAL'
+                                ? 'bg-emerald-50 border-emerald-600 shadow-sm'
+                                : 'bg-white border-cream-300 hover:border-emerald-400'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-black uppercase text-emerald-800">Option 2</span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                                Full ₹{Number(levelClaimModal.summary.eligibleIncentiveAmount || 0).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                            <div className="text-sm font-black text-darkbrown-900">Claim Amount to Central Incentive Balance</div>
+                            <p className="text-[11px] text-gray-600">
+                              Move the full ₹{Number(levelClaimModal.summary.eligibleIncentiveAmount || 0).toLocaleString('en-IN')} into your Central Incentive Balance with full Plan, Level &amp; Slot traceability. No bank payment is made at this stage.
+                            </p>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* EXPLICIT CONFIRMATION CHECKBOX */}
+                      <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-cream-50 border border-cream-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="modal-explicit-confirm-checkbox"
+                          checked={levelClaimModal.confirmed}
+                          onChange={(e) => setLevelClaimModal((p) => ({ ...p, confirmed: e.target.checked, error: null }))}
+                          className="mt-0.5 w-4 h-4 accent-emerald-700"
+                        />
+                        <span className="text-[11px] font-bold text-darkbrown-900">
+                          I explicitly confirm{' '}
+                          {levelClaimModal.chosenDecision === 'UPGRADE_NEXT_LEVEL'
+                            ? `allocating ₹${Number(levelClaimModal.summary.nextLevelUpgradeAmount || 0).toLocaleString('en-IN')} from ${levelClaimModal.summary.planName} Level ${levelClaimModal.summary.levelNumber} to upgrade to ${levelClaimModal.summary.nextLevelName}.`
+                            : `moving ₹${Number(levelClaimModal.summary.eligibleIncentiveAmount || 0).toLocaleString('en-IN')} from ${levelClaimModal.summary.planName} Level ${levelClaimModal.summary.levelNumber} to my Central Incentive Balance.`}
+                        </span>
+                      </label>
+
+                      {levelClaimModal.error && (
+                        <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-900 font-bold text-[11px]">
+                          {levelClaimModal.error}
+                        </div>
+                      )}
+
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setLevelClaimModal((p) => ({ ...p, open: false }))}
+                          className="px-4 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 font-black text-darkbrown-800"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="modal-confirm-submit-btn"
+                          disabled={levelClaimModal.submitting || !levelClaimModal.chosenDecision}
+                          onClick={handleConfirmLevelDecision}
+                          className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 text-white font-black shadow-md"
+                        >
+                          {levelClaimModal.submitting
+                            ? 'Processing...'
+                            : levelClaimModal.chosenDecision === 'UPGRADE_NEXT_LEVEL'
+                            ? 'Confirm Upgrade to Next Level'
+                            : 'Confirm Claim to Central Balance'}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="p-4 rounded-xl bg-red-50 text-red-800 font-bold">
+                      {levelClaimModal.error || 'Could not load Level claim summary.'}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

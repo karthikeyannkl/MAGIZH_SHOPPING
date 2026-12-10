@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   History,
   Check,
-  Lock,
 } from 'lucide-react';
 import { UserProfile, MemberWallet, WalletTransaction } from '../../types/mg';
 
@@ -42,12 +41,11 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const [historyTab, setHistoryTab] = useState<'CLAIMS' | 'CENTRAL_LEDGER' | 'WITHDRAWALS'>('WITHDRAWALS');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Claim & Central Withdrawal State
+  // Claim & Two-Method Central Withdrawal State (V6.4 — NO Plan/Level Upgrade logic here!)
   const [claimingKey, setClaimingKey] = useState<string | null>(null);
-  const [selectedChoice, setSelectedChoice] = useState<
-    'OPTION_A_FULL_WITHDRAWAL' | 'OPTION_B_NEXT_LEVEL_UPGRADE' | 'OPTION_C_UPGRADE_AND_WITHDRAW'
-  >('OPTION_A_FULL_WITHDRAWAL');
-  const [selectedUpgradePlanId, setSelectedUpgradePlanId] = useState<string>('');
+  const [selectedMethod, setSelectedMethod] = useState<'SHOPPING_CASH_CONVERSION' | 'BANK_PLUS_SHOPPING_CASH'>(
+    'SHOPPING_CASH_CONVERSION'
+  );
   const [withdrawAmountInput, setWithdrawAmountInput] = useState<string>('');
   const [accountHolder, setAccountHolder] = useState(user.bank_holder_name || user.name || '');
   const [bankName, setBankName] = useState(user.bank_name || '');
@@ -81,13 +79,14 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
       }
       if (incData.success && incData.dashboard) {
         setIncentiveDash(incData.dashboard);
-        const upgOpts = incData.dashboard.nextLevelUpgradeOptions || [];
-        if (upgOpts.length > 0 && !selectedUpgradePlanId) {
-          const preferred = upgOpts.find((o: any) => o.isEligible) || upgOpts[0];
-          setSelectedUpgradePlanId(preferred.planId);
+        const cfg = incData.dashboard.withdrawalConfig;
+        if (cfg) {
+          if (!cfg.option1Enabled && cfg.option2Enabled) setSelectedMethod('BANK_PLUS_SHOPPING_CASH');
+          else if (cfg.option1Enabled && !cfg.option2Enabled) setSelectedMethod('SHOPPING_CASH_CONVERSION');
         }
+        const minWd = Number(incData.dashboard.minWithdrawalAmount || 1000);
         const avail = Number(incData.dashboard.summary?.availableWithdrawalBalance || 0);
-        setWithdrawAmountInput((prev) => (prev === '' && avail >= 1000 ? String(avail) : prev));
+        setWithdrawAmountInput((prev) => (prev === '' && avail >= minWd ? String(avail) : prev));
       }
       if (bankRes) {
         const bData = await bankRes.json().catch(() => null);
@@ -178,45 +177,45 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const claimedHistory: any[] = incentiveDash?.claimedHistory || [];
   const centralLedger: any[] = incentiveDash?.centralLedger || [];
   const withdrawalRequests: any[] = incentiveDash?.withdrawalRequests || [];
-  const upgradeOptions: any[] = incentiveDash?.nextLevelUpgradeOptions || [];
-  const activeUpgradeOpt =
-    upgradeOptions.find((o) => o.planId === selectedUpgradePlanId) || upgradeOptions[0] || null;
+  const withdrawalConfig = incentiveDash?.withdrawalConfig || {
+    shoppingCashBonusPercent: 20,
+    bankSplitPercent: 70,
+    shoppingCashSplitPercent: 30,
+    option1Enabled: true,
+    option2Enabled: true,
+    minWithdrawalAmount: 1000,
+    autoApproveEnabled: false,
+  };
 
+  const minWithdrawalAmt = Number(withdrawalConfig.minWithdrawalAmount || incentiveDash?.minWithdrawalAmount || 1000);
   const availableBal = Number(summary.availableWithdrawalBalance || 0);
-  const remainingAfterUpgrade = activeUpgradeOpt
-    ? Math.max(0, Math.round((availableBal - Number(activeUpgradeOpt.requiredUpgradeAllocation || 0)) * 100) / 100)
-    : 0;
+  const previewBaseAmt = Math.max(0, Number(withdrawAmountInput.trim() === '' ? availableBal : withdrawAmountInput) || 0);
+  const previewBonusAmt = Math.round(((previewBaseAmt * Number(withdrawalConfig.shoppingCashBonusPercent || 0)) / 100) * 100) / 100;
+  const previewOpt1ShoppingCash = Math.round((previewBaseAmt + previewBonusAmt) * 100) / 100;
+  const previewOpt2Bank = Math.round(((previewBaseAmt * Number(withdrawalConfig.bankSplitPercent || 0)) / 100) * 100) / 100;
+  const previewOpt2ShoppingCash = Math.round((previewBaseAmt - previewOpt2Bank) * 100) / 100;
 
   const handleCentralSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionBanner(null);
 
-    const needsBank =
-      selectedChoice === 'OPTION_A_FULL_WITHDRAWAL' || selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW';
+    const requestedAmt = withdrawAmountInput.trim() === '' ? availableBal : Number(withdrawAmountInput);
+    const idemKey = `CWM-${cleanMemberId}-${selectedMethod}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-    let finalWithdrawalAmt: number | null = null;
-    if (selectedChoice === 'OPTION_A_FULL_WITHDRAWAL') {
-      finalWithdrawalAmt = withdrawAmountInput.trim() === '' ? availableBal : Number(withdrawAmountInput);
-    } else if (selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE') {
-      finalWithdrawalAmt = 0;
-    } else if (selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW') {
-      finalWithdrawalAmt = withdrawAmountInput.trim() === '' ? remainingAfterUpgrade : Number(withdrawAmountInput);
-    }
-
-    // Validate actual eligibility & available balance directly through backend rules (returns exact missing condition!)
     setIsSubmittingChoice(true);
     try {
-      const res = await fetch('/api/mg/incentives/central-withdraw', {
+      const res = await fetch('/api/mg/incentives/central-withdraw-method', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           memberId: cleanMemberId,
-          choiceType: selectedChoice,
-          withdrawalAmount: finalWithdrawalAmt,
-          planId: activeUpgradeOpt?.planId || null,
-          bankDetails: needsBank
-            ? { accountHolder, bankName, accountNumber, ifsc, upiId }
-            : {},
+          method: selectedMethod,
+          amount: requestedAmt,
+          idempotencyKey: idemKey,
+          bankDetails:
+            selectedMethod === 'BANK_PLUS_SHOPPING_CASH'
+              ? { accountHolder, bankName, accountNumber, ifsc, upiId }
+              : {},
         }),
       });
       const data = await res.json();
@@ -228,7 +227,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
       if (data.dashboard) {
         setIncentiveDash(data.dashboard);
         const rem = Number(data.dashboard.summary?.availableWithdrawalBalance || 0);
-        setWithdrawAmountInput(rem >= 1000 ? String(rem) : '');
+        setWithdrawAmountInput(rem >= minWithdrawalAmt ? String(rem) : '');
       }
       fetchAllData();
     } catch (err: any) {
@@ -547,18 +546,24 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
                           <span className="font-mono font-black text-sm text-emerald-800">
                             ₹{Number(item.amount || 0).toLocaleString('en-IN')}
                           </span>
-                          <button
-                            type="button"
-                            disabled={claimingKey === item.sourceRefId}
-                            onClick={() => handleClaim({ sourceRefId: item.sourceRefId })}
-                            className={`px-3.5 py-1.5 rounded-xl font-black text-xs transition-all ${
-                              isEligibleNow
-                                ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                                : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300'
-                            } disabled:opacity-50`}
-                          >
-                            {claimingKey === item.sourceRefId ? 'Claiming...' : 'Claim'}
-                          </button>
+                          {item.requiresPlanLevelDecision ? (
+                            <span className="px-3 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-950 font-black text-[10px] whitespace-nowrap">
+                              Claim inside {item.planName} Plan
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={claimingKey === item.sourceRefId}
+                              onClick={() => handleClaim({ sourceRefId: item.sourceRefId })}
+                              className={`px-3.5 py-1.5 rounded-xl font-black text-xs transition-all ${
+                                isEligibleNow
+                                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                                  : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300'
+                              } disabled:opacity-50`}
+                            >
+                              {claimingKey === item.sourceRefId ? 'Claiming...' : 'Claim'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -568,7 +573,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
             )}
           </div>
 
-          {/* SECTION 2: CENTRAL MAIN WITHDRAWAL PAGE (SINGLE UNIFIED WITHDRAWAL — MIN ₹1,000 + OPTIONS A, B, C) */}
+          {/* SECTION 2: CENTRAL WITHDRAWAL METHODS (V6.4 — PAYOUT METHOD ONLY; PLAN/LEVEL UPGRADES LIVE INSIDE EACH MEMBERSHIP PLAN!) */}
           <div
             id="central-withdrawal-section"
             data-testid="central-withdrawal-page"
@@ -578,43 +583,46 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
               <div>
                 <h2 className="text-base sm:text-lg font-black text-darkbrown-900 flex items-center gap-2">
                   <Send className="w-5 h-5 text-emerald-700" />
-                  <span>Central Main Withdrawal &amp; Level Upgrade Allocation</span>
+                  <span>Central Incentive Withdrawal Methods</span>
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  All claimed Referral, Slot Release, Level, and Other Incentives pool here. Minimum Withdrawal Amount: <strong>₹1,000</strong>.
+                  Choose how to receive your claimed Central Incentive Balance. Plan-wise Level Claim &amp; Next Level Upgrade decisions are handled inside{' '}
+                  <strong>My Membership &rarr; Membership Plans &rarr; Select a Plan</strong>.
                 </p>
               </div>
               <span className="px-3 py-1 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black self-start sm:self-auto">
-                Minimum Withdrawal: ₹1,000
+                Minimum Withdrawal: ₹{minWithdrawalAmt.toLocaleString('en-IN')}
               </span>
             </div>
 
             {/* FULL CENTRAL BREAKDOWN GRID */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                <span className="text-[10px] font-bold text-gray-500 uppercase block">Referral Income (Claimed)</span>
-                <strong className="text-base font-mono font-black text-emerald-800">₹{Number(breakdown.referralIncomeClaimed || 0).toLocaleString('en-IN')}</strong>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Total Earnings</span>
+                <strong className="text-base font-mono font-black text-darkbrown-900">₹{Number(summary.totalEarned || 0).toLocaleString('en-IN')}</strong>
               </div>
               <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                <span className="text-[10px] font-bold text-gray-500 uppercase block">Slot Incentive (Claimed)</span>
-                <strong className="text-base font-mono font-black text-amber-800">₹{Number(breakdown.slotIncentiveClaimed || 0).toLocaleString('en-IN')}</strong>
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Pending Claim</span>
+                <strong className="text-base font-mono font-black text-amber-800">₹{Number(summary.pendingClaim || 0).toLocaleString('en-IN')}</strong>
               </div>
-              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                <span className="text-[10px] font-bold text-gray-500 uppercase block">Level Incentive (Claimed)</span>
-                <strong className="text-base font-mono font-black text-blue-800">₹{Number(breakdown.levelIncentiveClaimed || 0).toLocaleString('en-IN')}</strong>
-              </div>
-              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
-                <span className="text-[10px] font-bold text-gray-500 uppercase block">Other Eligible Incentives</span>
-                <strong className="text-base font-mono font-black text-purple-800">₹{Number(breakdown.otherIncentivesClaimed || 0).toLocaleString('en-IN')}</strong>
-              </div>
-
               <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
-                <span className="text-[10px] font-bold text-amber-800 uppercase block">Total Claimed Amount</span>
+                <span className="text-[10px] font-bold text-amber-800 uppercase block">Claimed to Central Balance</span>
                 <strong className="text-base font-mono font-black text-amber-950">₹{Number(breakdown.totalClaimedAmount || 0).toLocaleString('en-IN')}</strong>
               </div>
               <div className="p-3 rounded-2xl bg-emerald-50 border-2 border-emerald-300">
                 <span className="text-[10px] font-bold text-emerald-800 uppercase block">Available Withdrawal Balance</span>
                 <strong className="text-base font-mono font-black text-emerald-950">₹{Number(breakdown.availableWithdrawalBalance || 0).toLocaleString('en-IN')}</strong>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Referral Income (Claimed)</span>
+                <strong className="text-sm font-mono font-black text-emerald-800">₹{Number(breakdown.referralIncomeClaimed || 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
+                <span className="text-[10px] font-bold text-gray-500 uppercase block">Level / Slot Claimed</span>
+                <strong className="text-sm font-mono font-black text-blue-800">
+                  ₹{Number((breakdown.slotIncentiveClaimed || 0) + (breakdown.levelIncentiveClaimed || 0)).toLocaleString('en-IN')}
+                </strong>
               </div>
               <div className="p-3 rounded-2xl bg-blue-50 border border-blue-200">
                 <span className="text-[10px] font-bold text-blue-800 uppercase block">Pending Withdrawal</span>
@@ -626,249 +634,199 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
               </div>
             </div>
 
-            {/* V6.3 MEMBER-FRIENDLY NEXT LEVEL DETAILS (ADMIN-CONFIGURED PER PLAN & LEVEL — ZERO HARDCODING!) */}
-            <div data-testid="next-level-details-panel" className="p-4 sm:p-5 rounded-2xl bg-cream-50 border border-cream-300 space-y-3 text-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <h3 className="text-sm font-black text-darkbrown-900 flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-amber-700" />
-                  <span>Next Level Details</span>
-                </h3>
-                {upgradeOptions.length > 1 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto">
-                    {upgradeOptions.map((opt) => (
-                      <button
-                        key={opt.planId}
-                        type="button"
-                        onClick={() => setSelectedUpgradePlanId(opt.planId)}
-                        className={`px-3 py-1 rounded-xl text-[11px] font-black border whitespace-nowrap ${
-                          activeUpgradeOpt?.planId === opt.planId
-                            ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900'
-                            : 'bg-white text-darkbrown-800 border-cream-300'
-                        }`}
-                      >
-                        {opt.planName} (L{opt.currentLevel})
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {activeUpgradeOpt ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-                  <div className="p-3 rounded-xl bg-white border border-cream-200" data-testid="next-level-name-card">
-                    <span className="text-[10px] text-gray-500 font-bold uppercase block">1. Next Level</span>
-                    <strong className="text-sm text-darkbrown-900 block mt-0.5">
-                      {activeUpgradeOpt.nextLevel ? `${activeUpgradeOpt.nextLevelName || `Level ${activeUpgradeOpt.nextLevel}`}` : 'Max Level (L7)'}
-                    </strong>
-                    <span className="text-[11px] font-bold text-amber-800">{activeUpgradeOpt.planName} Plan</span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-white border border-cream-200" data-testid="next-level-upgrade-amount-card">
-                    <span className="text-[10px] text-gray-500 font-bold uppercase block">2. Required Upgrade Amount</span>
-                    <strong className="font-mono text-base font-black text-amber-900 block mt-0.5">
-                      ₹{Number(activeUpgradeOpt.requiredUpgradeAmount ?? activeUpgradeOpt.requiredUpgradeAllocation ?? 0).toLocaleString('en-IN')}
-                    </strong>
-                    <span className="text-[10px] text-gray-500">For Level {activeUpgradeOpt.nextLevel || 7}</span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200" data-testid="next-level-shopping-cash-card">
-                    <span className="text-[10px] text-emerald-800 font-bold uppercase block">3. Shopping Cash Benefit</span>
-                    <strong className="font-mono text-base font-black text-emerald-950 block mt-0.5">
-                      ₹{Number(activeUpgradeOpt.shoppingCashBenefitAmount || 0).toLocaleString('en-IN')}
-                    </strong>
-                    <span className="text-[10px] text-emerald-700">
-                      {Number(activeUpgradeOpt.shoppingCashBenefitPercent || 0) > 0
-                        ? `${activeUpgradeOpt.shoppingCashBenefitPercent}% benefit`
-                        : 'Applicable Level Benefit'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200" data-testid="next-level-mg-coin-card">
-                    <span className="text-[10px] text-amber-900 font-bold uppercase block">4. MG Coin Benefit</span>
-                    <strong className="font-mono text-base font-black text-amber-950 block mt-0.5">
-                      {Number(activeUpgradeOpt.mgCoinBenefitAmount || 0).toLocaleString('en-IN')} MG Coins
-                    </strong>
-                    <span className="text-[10px] text-amber-800">
-                      {Number(activeUpgradeOpt.mgCoinBenefitPercent || 0) > 0
-                        ? `${activeUpgradeOpt.mgCoinBenefitPercent}% benefit`
-                        : 'Applicable Level Benefit'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200" data-testid="next-level-total-incentive-card">
-                    <span className="text-[10px] text-blue-900 font-bold uppercase block">5. Total Incentive</span>
-                    <strong className="font-mono text-base font-black text-blue-950 block mt-0.5">
-                      ₹{Number(activeUpgradeOpt.totalRoundIncentive || 0).toLocaleString('en-IN')}
-                    </strong>
-                    <span className="text-[10px] text-blue-800">
-                      {Number(activeUpgradeOpt.levelIncentivePercent || 0) > 0
-                        ? `${activeUpgradeOpt.levelIncentivePercent}% Round Incentive`
-                        : `Level ${activeUpgradeOpt.nextLevel || 7} Round Total`}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-xs text-gray-500">
-                  Activate a Membership Plan first to view your Next Level benefits. You can still claim Referral Incentives and withdraw once Available Balance reaches ₹1,000.
-                </p>
-              )}
-            </div>
-
-            {/* THREE MAIN WITHDRAWAL CHOICES — ALL VISIBLE & SELECTABLE (NO UNNECESSARY UI LOCKS; STRICT BACKEND VALIDATION!) */}
+            {/* TWO ADMIN-CONFIGURED CENTRAL WITHDRAWAL METHODS */}
             <form onSubmit={handleCentralSubmit} noValidate className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* OPTION 1: FULL AMOUNT WITHDRAWAL */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* OPTION 1: CONVERT ENTIRE AMOUNT TO SHOPPING CASH (+ ADMIN BONUS %) */}
                 <button
                   type="button"
-                  data-testid="choice-option-a"
+                  data-testid="method-option-1-shopping-cash"
+                  disabled={!withdrawalConfig.option1Enabled}
                   onClick={() => {
-                    setSelectedChoice('OPTION_A_FULL_WITHDRAWAL');
+                    setSelectedMethod('SHOPPING_CASH_CONVERSION');
                     setActionBanner(null);
-                    setWithdrawAmountInput(availableBal > 0 ? String(availableBal) : '');
                   }}
-                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-1.5 ${
-                    selectedChoice === 'OPTION_A_FULL_WITHDRAWAL'
+                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-2 ${
+                    !withdrawalConfig.option1Enabled
+                      ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
+                      : selectedMethod === 'SHOPPING_CASH_CONVERSION'
                       ? 'bg-emerald-50 border-emerald-600 shadow-sm'
                       : 'bg-white border-cream-300 hover:border-emerald-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-black uppercase text-emerald-800">Option 1</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Min ₹1,000</span>
-                  </div>
-                  <div className="text-sm font-black text-darkbrown-900">Full Amount Withdrawal</div>
-                  <p className="text-[11px] text-gray-600">
-                    Withdraw your full Available Withdrawal Balance (or partial ≥ ₹1,000) directly to your bank account.
-                  </p>
-                </button>
-
-                {/* OPTION 2: NEXT LEVEL UPGRADE (ALWAYS SELECTABLE; BACKEND VALIDATES EXACT MISSING CONDITION!) */}
-                <button
-                  type="button"
-                  data-testid="choice-option-b"
-                  onClick={() => {
-                    setSelectedChoice('OPTION_B_NEXT_LEVEL_UPGRADE');
-                    setActionBanner(null);
-                  }}
-                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-1.5 ${
-                    selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE'
-                      ? 'bg-amber-50 border-amber-600 shadow-sm'
-                      : 'bg-white border-cream-300 hover:border-amber-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase text-amber-800">Option 2</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                      ₹{Number(activeUpgradeOpt?.requiredUpgradeAllocation || 0).toLocaleString('en-IN')} Upgrade
+                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                      {withdrawalConfig.option1Enabled
+                        ? `+${withdrawalConfig.shoppingCashBonusPercent}% Shopping Cash Bonus`
+                        : 'Disabled by Admin'}
                     </span>
                   </div>
-                  <div className="text-sm font-black text-darkbrown-900">Next Level Upgrade</div>
+                  <div className="text-sm font-black text-darkbrown-900">
+                    Convert Entire Amount to Shopping Cash
+                  </div>
                   <p className="text-[11px] text-gray-600">
-                    Allocate ₹{Number(activeUpgradeOpt?.requiredUpgradeAllocation || 0).toLocaleString('en-IN')} to upgrade to Level {activeUpgradeOpt?.nextLevel || '—'}. Remaining balance stays in Main Withdrawal Balance.
+                    Receive 100% of your selected amount plus a <strong>+{withdrawalConfig.shoppingCashBonusPercent}% bonus</strong> credited directly to your Shopping Cash Wallet.
                   </p>
+                  <div className="p-2.5 rounded-xl bg-white border border-emerald-200 grid grid-cols-3 gap-2 text-[11px]">
+                    <div>
+                      <span className="text-[10px] text-gray-500 block">Original</span>
+                      <strong className="font-mono text-darkbrown-900">₹{previewBaseAmt.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-emerald-700 block">+{withdrawalConfig.shoppingCashBonusPercent}% Bonus</span>
+                      <strong className="font-mono text-emerald-700">+₹{previewBonusAmt.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-emerald-800 block">Total Credit</span>
+                      <strong className="font-mono text-emerald-950">₹{previewOpt1ShoppingCash.toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
                 </button>
 
-                {/* OPTION 3: UPGRADE + WITHDRAW REMAINING AMOUNT (ALWAYS SELECTABLE; BACKEND VALIDATES!) */}
+                {/* OPTION 2: BANK WITHDRAWAL + SHOPPING CASH (ADMIN SPLIT % TOTALLING 100%) */}
                 <button
                   type="button"
-                  data-testid="choice-option-c"
+                  data-testid="method-option-2-bank-split"
+                  disabled={!withdrawalConfig.option2Enabled}
                   onClick={() => {
-                    setSelectedChoice('OPTION_C_UPGRADE_AND_WITHDRAW');
+                    setSelectedMethod('BANK_PLUS_SHOPPING_CASH');
                     setActionBanner(null);
-                    setWithdrawAmountInput(remainingAfterUpgrade > 0 ? String(remainingAfterUpgrade) : '');
                   }}
-                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-1.5 ${
-                    selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW'
+                  className={`p-4 rounded-2xl border-2 text-left transition-all space-y-2 ${
+                    !withdrawalConfig.option2Enabled
+                      ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed'
+                      : selectedMethod === 'BANK_PLUS_SHOPPING_CASH'
                       ? 'bg-blue-50 border-blue-600 shadow-sm'
                       : 'bg-white border-cream-300 hover:border-blue-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase text-blue-800">Option 3</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-900">Upgrade + Cash</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase text-blue-800">Option 2</span>
+                    <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-900">
+                      {withdrawalConfig.option2Enabled
+                        ? `${withdrawalConfig.bankSplitPercent}% Bank + ${withdrawalConfig.shoppingCashSplitPercent}% Shopping Cash`
+                        : 'Disabled by Admin'}
+                    </span>
                   </div>
-                  <div className="text-sm font-black text-darkbrown-900">Upgrade + Withdraw Remaining Amount</div>
+                  <div className="text-sm font-black text-darkbrown-900">
+                    Bank Withdrawal + Shopping Cash
+                  </div>
                   <p className="text-[11px] text-gray-600">
-                    Allocate ₹{Number(activeUpgradeOpt?.requiredUpgradeAllocation || 0).toLocaleString('en-IN')} for Next Level Upgrade &amp; request withdrawal of remaining balance (Min ₹1,000).
+                    Split your withdrawal into <strong>{withdrawalConfig.bankSplitPercent}% Bank Payout</strong> (requires Admin approval &amp; transfer confirmation) and{' '}
+                    <strong>{withdrawalConfig.shoppingCashSplitPercent}% Shopping Cash Credit</strong> under one linked transaction.
                   </p>
+                  <div className="p-2.5 rounded-xl bg-white border border-blue-200 grid grid-cols-3 gap-2 text-[11px]">
+                    <div>
+                      <span className="text-[10px] text-gray-500 block">Selected</span>
+                      <strong className="font-mono text-darkbrown-900">₹{previewBaseAmt.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-blue-700 block">Bank ({withdrawalConfig.bankSplitPercent}%)</span>
+                      <strong className="font-mono text-blue-900">₹{previewOpt2Bank.toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-emerald-700 block">Shop Cash ({withdrawalConfig.shoppingCashSplitPercent}%)</span>
+                      <strong className="font-mono text-emerald-900">₹{previewOpt2ShoppingCash.toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
                 </button>
               </div>
 
-              {/* AMOUNT & BANK DETAILS INPUTS (WHEN OPTION 1 OR OPTION 3) */}
-              {(selectedChoice === 'OPTION_A_FULL_WITHDRAWAL' || selectedChoice === 'OPTION_C_UPGRADE_AND_WITHDRAW') && (
-                <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-black text-darkbrown-900 mb-1">
-                        Withdrawal Amount (₹) — Min ₹1,000 *
-                      </label>
-                      <input
-                        type="number"
-                        step="1"
-                        data-testid="central-withdraw-amount-input"
-                        value={withdrawAmountInput}
-                        onChange={(e) => setWithdrawAmountInput(e.target.value)}
-                        placeholder="Min ₹1,000"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono font-black text-sm text-darkbrown-900"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-black text-darkbrown-900 mb-1">Account Holder Name *</label>
-                      <input
-                        type="text"
-                        value={accountHolder}
-                        onChange={(e) => setAccountHolder(e.target.value)}
-                        placeholder="Account Holder Full Name"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-semibold"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-black text-darkbrown-900 mb-1">Bank Name *</label>
-                      <input
-                        type="text"
-                        value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
-                        placeholder="e.g. State Bank of India"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-black text-darkbrown-900 mb-1">Account Number *</label>
-                      <input
-                        type="text"
-                        value={accountNumber}
-                        onChange={(e) => setAccountNumber(e.target.value)}
-                        placeholder="Bank Account Number"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-black text-darkbrown-900 mb-1">IFSC Code *</label>
-                      <input
-                        type="text"
-                        value={ifsc}
-                        onChange={(e) => setIfsc(e.target.value.toUpperCase())}
-                        placeholder="e.g. SBIN0001234"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono uppercase"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-black text-darkbrown-900 mb-1">UPI ID (Optional)</label>
-                      <input
-                        type="text"
-                        value={upiId}
-                        onChange={(e) => setUpiId(e.target.value)}
-                        placeholder="name@upi"
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono"
-                      />
-                    </div>
+              {/* AMOUNT & OPTIONAL BANK DETAILS INPUTS */}
+              <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-black text-darkbrown-900 mb-1">
+                      Withdrawal Amount (₹) — Min ₹{minWithdrawalAmt.toLocaleString('en-IN')} *
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      data-testid="central-withdraw-amount-input"
+                      value={withdrawAmountInput}
+                      onChange={(e) => setWithdrawAmountInput(e.target.value)}
+                      placeholder={`Min ₹${minWithdrawalAmt.toLocaleString('en-IN')}`}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono font-black text-sm text-darkbrown-900"
+                    />
                   </div>
+                  <div className="p-3 rounded-xl bg-white border border-cream-200 flex flex-col justify-center">
+                    <span className="text-[10px] font-bold uppercase text-gray-500">Live Payout Calculation</span>
+                    {selectedMethod === 'SHOPPING_CASH_CONVERSION' ? (
+                      <span className="text-xs font-black text-emerald-900 mt-0.5">
+                        ₹{previewBaseAmt.toLocaleString('en-IN')} + ₹{previewBonusAmt.toLocaleString('en-IN')} ({withdrawalConfig.shoppingCashBonusPercent}% bonus) ={' '}
+                        <span className="font-mono text-sm">₹{previewOpt1ShoppingCash.toLocaleString('en-IN')} Shopping Cash</span>
+                      </span>
+                    ) : (
+                      <span className="text-xs font-black text-blue-900 mt-0.5">
+                        Bank Payout: <span className="font-mono">₹{previewOpt2Bank.toLocaleString('en-IN')}</span> ({withdrawalConfig.bankSplitPercent}%) + Shopping Cash:{' '}
+                        <span className="font-mono text-emerald-800">₹{previewOpt2ShoppingCash.toLocaleString('en-IN')}</span> ({withdrawalConfig.shoppingCashSplitPercent}%)
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedMethod === 'BANK_PLUS_SHOPPING_CASH' && (
+                    <>
+                      <div>
+                        <label className="block font-black text-darkbrown-900 mb-1">Account Holder Name *</label>
+                        <input
+                          type="text"
+                          value={accountHolder}
+                          onChange={(e) => setAccountHolder(e.target.value)}
+                          placeholder="Account Holder Full Name"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-black text-darkbrown-900 mb-1">Bank Name *</label>
+                        <input
+                          type="text"
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          placeholder="e.g. State Bank of India"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-black text-darkbrown-900 mb-1">Account Number *</label>
+                        <input
+                          type="text"
+                          value={accountNumber}
+                          onChange={(e) => setAccountNumber(e.target.value)}
+                          placeholder="Bank Account Number"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-black text-darkbrown-900 mb-1">IFSC Code *</label>
+                        <input
+                          type="text"
+                          value={ifsc}
+                          onChange={(e) => setIfsc(e.target.value.toUpperCase())}
+                          placeholder="e.g. SBIN0001234"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono uppercase"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block font-black text-darkbrown-900 mb-1">UPI ID (Optional)</label>
+                        <input
+                          type="text"
+                          value={upiId}
+                          onChange={(e) => setUpiId(e.target.value)}
+                          placeholder="name@upi"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 bg-white font-mono"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
-              )}
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-[11px] text-gray-500">
-                  All options are validated live against backend rules and available balance. If a condition is missing, the exact remaining requirement will be shown.
+                  {selectedMethod === 'SHOPPING_CASH_CONVERSION'
+                    ? 'Option 1 credits Shopping Cash immediately with separate Base & Bonus ledger entries.'
+                    : 'Option 2 bank payouts remain Pending until Admin approves and confirms actual transfer with Bank UTR.'}
                 </p>
                 <button
                   type="submit"
@@ -879,12 +837,10 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
                   <ShieldCheck className="w-4 h-4" />
                   <span>
                     {isSubmittingChoice
-                      ? 'Validating & Processing...'
-                      : selectedChoice === 'OPTION_A_FULL_WITHDRAWAL'
-                      ? 'Submit Full Amount Withdrawal'
-                      : selectedChoice === 'OPTION_B_NEXT_LEVEL_UPGRADE'
-                      ? `Proceed with Next Level Upgrade`
-                      : `Proceed with Upgrade + Withdraw Remaining`}
+                      ? 'Processing...'
+                      : selectedMethod === 'SHOPPING_CASH_CONVERSION'
+                      ? `Convert ₹${previewBaseAmt.toLocaleString('en-IN')} to ₹${previewOpt1ShoppingCash.toLocaleString('en-IN')} Shopping Cash`
+                      : `Submit Split Withdrawal (₹${previewOpt2Bank.toLocaleString('en-IN')} Bank + ₹${previewOpt2ShoppingCash.toLocaleString('en-IN')} Shop Cash)`}
                   </span>
                 </button>
               </div>
@@ -940,9 +896,12 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
                           <span className="text-[10px] font-bold text-gray-600">{r.choice_type.replace(/_/g, ' ')}</span>
                         </div>
                         <p className="text-[11px] text-gray-600 mt-0.5">
-                          {r.upgrade_allocation_amount > 0 ? `Upgrade Alloc: ₹${Number(r.upgrade_allocation_amount).toLocaleString('en-IN')} • ` : ''}
-                          {r.withdrawal_amount > 0 ? `Withdrawal: ₹${Number(r.withdrawal_amount).toLocaleString('en-IN')}` : ''}
-                          {r.payment_utr ? ` • UTR: ${r.payment_utr}` : ''}
+                          {Number(r.eligible_base_amount || 0) > 0 ? `Base: ₹${Number(r.eligible_base_amount).toLocaleString('en-IN')} • ` : ''}
+                          {Number(r.bonus_amount || 0) > 0 ? `Bonus (${r.bonus_percent_applied}%): +₹${Number(r.bonus_amount).toLocaleString('en-IN')} • ` : ''}
+                          {Number(r.shopping_cash_credit_amount || 0) > 0 ? `Shop Cash Credited: ₹${Number(r.shopping_cash_credit_amount).toLocaleString('en-IN')} • ` : ''}
+                          {Number(r.upgrade_allocation_amount || 0) > 0 ? `Upgrade Alloc: ₹${Number(r.upgrade_allocation_amount).toLocaleString('en-IN')} • ` : ''}
+                          {Number(r.bank_payout_amount || r.withdrawal_amount || 0) > 0 ? `Bank Payout: ₹${Number(r.bank_payout_amount || r.withdrawal_amount).toLocaleString('en-IN')}` : ''}
+                          {r.payment_utr ? ` • Ref/UTR: ${r.payment_utr}` : ''}
                         </p>
                       </div>
                       <div className="text-left sm:text-right text-[10px] text-gray-500">
