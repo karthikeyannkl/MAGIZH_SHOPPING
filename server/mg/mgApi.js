@@ -2585,3 +2585,89 @@ mgApiRouter.post('/admin/central-withdrawals/:requestCode/action', requireUnifie
     res.status(400).json({ success: false, error: err.message });
   }
 });
+
+// ===========================================================================
+// 16. V6.4 PLAN-WISE LEVEL CLAIM / UPGRADE & 2-METHOD CENTRAL WITHDRAWAL APIs
+// ===========================================================================
+mgApiRouter.get('/plans/:planId/levels/:levelNumber/claim-summary/:memberId', (req, res) => {
+  try {
+    const summary = mgCentralIncentiveService.getPlanLevelClaimSummary(
+      req.params.memberId,
+      req.params.planId,
+      Number(req.params.levelNumber)
+    );
+    res.json({ success: true, summary });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/plans/:planId/levels/:levelNumber/claim-decision', (req, res) => {
+  try {
+    const { memberId, decision, confirmed, idempotencyKey } = req.body || {};
+    if (!memberId || !decision) {
+      return res.status(400).json({ success: false, error: 'memberId and decision (UPGRADE_NEXT_LEVEL | CLAIM_TO_CENTRAL) are required.' });
+    }
+    const result = mgCentralIncentiveService.executePlanLevelClaimDecision({
+      memberId,
+      planId: req.params.planId,
+      levelNumber: Number(req.params.levelNumber),
+      decision,
+      confirmed: Boolean(confirmed),
+      idempotencyKey: idempotencyKey || null,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/incentives/withdrawal-config', (_req, res) => {
+  try {
+    const config = mgCentralIncentiveService.getWithdrawalConfig();
+    res.json({ success: true, config });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/incentives/central-withdraw-method', (req, res) => {
+  try {
+    const { memberId, method, amount, bankDetails, idempotencyKey } = req.body || {};
+    if (!memberId || !method) {
+      return res.status(400).json({ success: false, error: 'memberId and withdrawal method (SHOPPING_CASH_CONVERSION | BANK_PLUS_SHOPPING_CASH) are required.' });
+    }
+    const result = mgCentralIncentiveService.submitCentralWithdrawalMethod({
+      memberId,
+      method,
+      amount,
+      bankDetails: bankDetails || {},
+      idempotencyKey: idempotencyKey || null,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/withdrawal-config', requireUnifiedAdminAuth, (_req, res) => {
+  try {
+    const config = mgCentralIncentiveService.getWithdrawalConfig();
+    const auditLogs = mgCentralIncentiveService.getWithdrawalConfigAudit(50);
+    res.json({ success: true, config, auditLogs });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.put('/admin/withdrawal-config', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const reason = req.body?.reason || 'Admin Central Withdrawal Methods Configuration Update';
+    const config = mgCentralIncentiveService.updateWithdrawalConfig(req.body || {}, adminId, reason);
+    const auditLogs = mgCentralIncentiveService.getWithdrawalConfigAudit(50);
+    res.json({ success: true, config, auditLogs, message: 'Central withdrawal configuration saved successfully (applies only to new transactions).' });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});

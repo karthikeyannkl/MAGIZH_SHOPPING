@@ -64,6 +64,12 @@ export function initMgMembershipSchema() {
     db.run(sql9);
   }
 
+  const migration010Path = path.join(__dirname, '..', '..', 'migrations', '010_v6_4_plan_level_claim_and_withdrawal_methods.sql');
+  if (fs.existsSync(migration010Path)) {
+    const sql10 = fs.readFileSync(migration010Path, 'utf8');
+    db.run(sql10);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -74,9 +80,10 @@ export function initMgMembershipSchema() {
   seedDefaultAdditionalThreePlansIfMissing(db);
   seedDefaultEmailAndFiveLevelConfig(db);
   seedPlanFiveLevelConfigsAndBackfillPlanIds(db);
+  seedV64CentralWithdrawalConfigAndFiveSlotsPerLevel(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–007 Unified V5 Seniority + 5-Level + Email) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–010 Unified V6.4 Plan-Wise Claim & 2-Method Central Withdrawal) initialized & verified on magizh.sqlite.');
 }
 
 function seedDefaultMgLevels(db) {
@@ -86,8 +93,8 @@ function seedDefaultMgLevels(db) {
   const nowIso = new Date().toISOString();
   const levels = [
     { num: 1, name: 'Level 1 (Entry)', fee: 1100.0, reqCount: 5, maxSlots: 5, slotInc: 1000.0, totalInc: 5000.0, refReq: 3 },
-    { num: 2, name: 'Level 2 (Bronze)', fee: 3500.0, reqCount: 10, maxSlots: 10, slotInc: 1000.0, totalInc: 10000.0, refReq: 6 },
-    { num: 3, name: 'Level 3 (Silver)', fee: 7000.0, reqCount: 10, maxSlots: 10, slotInc: 2000.0, totalInc: 20000.0, refReq: 9 },
+    { num: 2, name: 'Level 2 (Bronze)', fee: 3500.0, reqCount: 10, maxSlots: 5, slotInc: 2000.0, totalInc: 10000.0, refReq: 6 },
+    { num: 3, name: 'Level 3 (Silver)', fee: 7000.0, reqCount: 10, maxSlots: 5, slotInc: 4000.0, totalInc: 20000.0, refReq: 9 },
     { num: 4, name: 'Level 4 (Gold)', fee: 15000.0, reqCount: 5, maxSlots: 5, slotInc: 6000.0, totalInc: 30000.0, refReq: 12 },
     { num: 5, name: 'Level 5 (Diamond)', fee: 25000.0, reqCount: 5, maxSlots: 5, slotInc: 10000.0, totalInc: 50000.0, refReq: 15 },
     { num: 6, name: 'Level 6 (Crown)', fee: 40000.0, reqCount: 5, maxSlots: 5, slotInc: 16000.0, totalInc: 80000.0, refReq: 18 },
@@ -595,6 +602,26 @@ function applyV4AdditiveColumnsAndMultiMobileSupport(db) {
       WHERE level_number = 1 AND shopping_cash_amount = 0 AND mg_coin_amount = 0
     `);
   } catch (_) {}
+
+  addColsIfMissing('mg_central_withdrawal_requests', [
+    ['withdrawal_method', "TEXT DEFAULT ''"],
+    ['eligible_base_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['bonus_percent_applied', 'REAL NOT NULL DEFAULT 0.0'],
+    ['bonus_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['shopping_cash_credit_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['bank_split_percent_applied', 'REAL NOT NULL DEFAULT 0.0'],
+    ['shopping_cash_split_percent_applied', 'REAL NOT NULL DEFAULT 0.0'],
+    ['bank_payout_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['shopping_cash_tx_ref', "TEXT DEFAULT ''"],
+    ['idempotency_key', 'TEXT'],
+  ]);
+  try {
+    db.run(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_central_wd_idempotency_key
+      ON mg_central_withdrawal_requests (idempotency_key)
+      WHERE idempotency_key IS NOT NULL AND idempotency_key != ''
+    `);
+  } catch (_) {}
 }
 
 function seedDefaultAdditionalThreePlansIfMissing(db) {
@@ -688,8 +715,8 @@ function seedDefaultAdditionalThreePlansIfMissing(db) {
 
     const lvls = [
       { n: 1, name: 'Level 1 (Entry)', fee: p.joining_amount, req: 5, slots: 5, inc: round100(1000 * p.scale), ref: 3 },
-      { n: 2, name: 'Level 2 (Bronze)', fee: round100(3500 * p.scale), req: 10, slots: 10, inc: round100(1000 * p.scale), ref: 6 },
-      { n: 3, name: 'Level 3 (Silver)', fee: round100(7000 * p.scale), req: 10, slots: 10, inc: round100(2000 * p.scale), ref: 9 },
+      { n: 2, name: 'Level 2 (Bronze)', fee: round100(3500 * p.scale), req: 10, slots: 5, inc: round100(2000 * p.scale), ref: 6 },
+      { n: 3, name: 'Level 3 (Silver)', fee: round100(7000 * p.scale), req: 10, slots: 5, inc: round100(4000 * p.scale), ref: 9 },
       { n: 4, name: 'Level 4 (Gold)', fee: round100(15000 * p.scale), req: 5, slots: 5, inc: round100(6000 * p.scale), ref: 12 },
       { n: 5, name: 'Level 5 (Diamond)', fee: round100(25000 * p.scale), req: 5, slots: 5, inc: round100(10000 * p.scale), ref: 15 },
       { n: 6, name: 'Level 6 (Crown)', fee: round100(40000 * p.scale), req: 5, slots: 5, inc: round100(16000 * p.scale), ref: 18 },
@@ -821,5 +848,46 @@ function seedPlanFiveLevelConfigsAndBackfillPlanIds(db) {
     `);
   } catch (err) {
     console.warn('[Migration 006] plan_id backfill note:', err.message);
+  }
+}
+
+function seedV64CentralWithdrawalConfigAndFiveSlotsPerLevel(db) {
+  const nowIso = new Date().toISOString();
+  try {
+    // 1. Seed Admin-Configurable Central Withdrawal Methods (20% Shopping Cash Bonus, 70% Bank / 30% Shopping Cash)
+    db.run(`
+      INSERT OR IGNORE INTO mg_central_withdrawal_config (
+        id, shopping_cash_bonus_percent, bank_split_percent, shopping_cash_split_percent,
+        option1_enabled, option2_enabled, min_withdrawal_amount, auto_approve_enabled,
+        updated_by, updated_at
+      ) VALUES (1, 20.0, 70.0, 30.0, 1, 1, 1000.0, 0, 'System', ?)
+    `, [nowIso]);
+
+    // 2. Align every Plan's 7 Levels to exactly 5 Slots per Level (preserving round_total_incentive & total_level_incentive)
+    //    and enforce default Level-wise referral schedule (L1:3, L2:6, L3:9, L4:12, L5:15, L6:18, L7:21)
+    db.run(`
+      UPDATE mg_plan_level_configurations
+      SET incentive_amount_per_slot = CASE
+            WHEN total_level_incentive > 0 THEN ROUND(total_level_incentive / 5.0, 2)
+            WHEN round_total_incentive > 0 THEN ROUND(round_total_incentive / 5.0, 2)
+            ELSE incentive_amount_per_slot
+          END,
+          max_slots_per_member = 5,
+          updated_at = ?
+      WHERE max_slots_per_member != 5 AND level_number BETWEEN 1 AND 7
+    `, [nowIso]);
+
+    db.run(`
+      UPDATE mg_membership_levels
+      SET incentive_amount_per_slot = CASE
+            WHEN total_level_incentive > 0 THEN ROUND(total_level_incentive / 5.0, 2)
+            ELSE incentive_amount_per_slot
+          END,
+          max_slots_per_member = 5,
+          updated_at = ?
+      WHERE max_slots_per_member != 5 AND level_number BETWEEN 1 AND 7
+    `, [nowIso]);
+  } catch (err) {
+    console.warn('[Migration 010] V6.4 seed/alignment note:', err.message);
   }
 }

@@ -46,7 +46,147 @@ function genTxId(prefix) {
 
 export const mgCentralIncentiveService = {
   /**
-   * V6.3 Level-Wise Referral Eligibility Check (Independent per Plan & Level).
+   * V6.4 Admin-Configurable Central Withdrawal Methods (ZERO hardcoding in frontend!).
+   * Historical transactions preserve their own snapshot percentages at submission time.
+   */
+  getWithdrawalConfig() {
+    const db = getDb();
+    if (!db) {
+      return {
+        shoppingCashBonusPercent: 20,
+        bankSplitPercent: 70,
+        shoppingCashSplitPercent: 30,
+        option1Enabled: true,
+        option2Enabled: true,
+        minWithdrawalAmount: CENTRAL_MIN_WITHDRAWAL,
+        autoApproveEnabled: false,
+        updatedBy: 'System',
+        updatedAt: null,
+      };
+    }
+    const row = rowToObj(db.exec('SELECT * FROM mg_central_withdrawal_config WHERE id = 1'), 0);
+    if (!row) {
+      return {
+        shoppingCashBonusPercent: 20,
+        bankSplitPercent: 70,
+        shoppingCashSplitPercent: 30,
+        option1Enabled: true,
+        option2Enabled: true,
+        minWithdrawalAmount: CENTRAL_MIN_WITHDRAWAL,
+        autoApproveEnabled: false,
+        updatedBy: 'System',
+        updatedAt: null,
+      };
+    }
+    return {
+      shoppingCashBonusPercent: Number(row.shopping_cash_bonus_percent ?? 20),
+      bankSplitPercent: Number(row.bank_split_percent ?? 70),
+      shoppingCashSplitPercent: Number(row.shopping_cash_split_percent ?? 30),
+      option1Enabled: Boolean(row.option1_enabled),
+      option2Enabled: Boolean(row.option2_enabled),
+      minWithdrawalAmount: Number(row.min_withdrawal_amount ?? CENTRAL_MIN_WITHDRAWAL),
+      autoApproveEnabled: Boolean(row.auto_approve_enabled),
+      updatedBy: row.updated_by || 'System',
+      updatedAt: row.updated_at || null,
+    };
+  },
+
+  updateWithdrawalConfig(payload = {}, adminId = 'Admin', reason = 'Admin Withdrawal Method Config Update') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const prev = this.getWithdrawalConfig();
+    const bonusPct = payload.shoppingCashBonusPercent !== undefined
+      ? Number(payload.shoppingCashBonusPercent)
+      : Number(payload.shopping_cash_bonus_percent ?? prev.shoppingCashBonusPercent);
+    const bankPct = payload.bankSplitPercent !== undefined
+      ? Number(payload.bankSplitPercent)
+      : Number(payload.bank_split_percent ?? prev.bankSplitPercent);
+    const scSplitPct = payload.shoppingCashSplitPercent !== undefined
+      ? Number(payload.shoppingCashSplitPercent)
+      : Number(payload.shopping_cash_split_percent ?? prev.shoppingCashSplitPercent);
+    const opt1 = payload.option1Enabled !== undefined
+      ? (payload.option1Enabled ? 1 : 0)
+      : payload.option1_enabled !== undefined
+      ? (payload.option1_enabled ? 1 : 0)
+      : (prev.option1Enabled ? 1 : 0);
+    const opt2 = payload.option2Enabled !== undefined
+      ? (payload.option2Enabled ? 1 : 0)
+      : payload.option2_enabled !== undefined
+      ? (payload.option2_enabled ? 1 : 0)
+      : (prev.option2Enabled ? 1 : 0);
+    const minWd = payload.minWithdrawalAmount !== undefined
+      ? Number(payload.minWithdrawalAmount)
+      : Number(payload.min_withdrawal_amount ?? prev.minWithdrawalAmount);
+    const autoApprove = payload.autoApproveEnabled !== undefined
+      ? (payload.autoApproveEnabled ? 1 : 0)
+      : payload.auto_approve_enabled !== undefined
+      ? (payload.auto_approve_enabled ? 1 : 0)
+      : (prev.autoApproveEnabled ? 1 : 0);
+
+    if (!Number.isFinite(bonusPct) || bonusPct < 0 || bonusPct > 500) {
+      throw new Error('Shopping Cash conversion bonus percentage must be between 0% and 500%.');
+    }
+    if (!Number.isFinite(bankPct) || bankPct < 0 || bankPct > 100) {
+      throw new Error('Bank withdrawal split percentage must be between 0% and 100%.');
+    }
+    if (!Number.isFinite(scSplitPct) || scSplitPct < 0 || scSplitPct > 100) {
+      throw new Error('Shopping Cash split percentage must be between 0% and 100%.');
+    }
+    if (Math.abs((bankPct + scSplitPct) - 100) > 0.001) {
+      throw new Error(`Bank withdrawal percentage (${bankPct}%) + Shopping Cash split percentage (${scSplitPct}%) must total exactly 100% (currently ${round2(bankPct + scSplitPct)}%).`);
+    }
+    if (!Number.isFinite(minWd) || minWd < 1) {
+      throw new Error('Minimum withdrawal amount must be at least ₹1.');
+    }
+
+    const nowIso = new Date().toISOString();
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(`
+        INSERT INTO mg_central_withdrawal_config (
+          id, shopping_cash_bonus_percent, bank_split_percent, shopping_cash_split_percent,
+          option1_enabled, option2_enabled, min_withdrawal_amount, auto_approve_enabled,
+          updated_by, updated_at
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          shopping_cash_bonus_percent = excluded.shopping_cash_bonus_percent,
+          bank_split_percent = excluded.bank_split_percent,
+          shopping_cash_split_percent = excluded.shopping_cash_split_percent,
+          option1_enabled = excluded.option1_enabled,
+          option2_enabled = excluded.option2_enabled,
+          min_withdrawal_amount = excluded.min_withdrawal_amount,
+          auto_approve_enabled = excluded.auto_approve_enabled,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+      `, [round2(bonusPct), round2(bankPct), round2(scSplitPct), opt1, opt2, round2(minWd), autoApprove, adminId, nowIso]);
+
+      const updated = this.getWithdrawalConfig();
+      db.run(`
+        INSERT INTO mg_central_withdrawal_config_audit (
+          previous_config_json, new_config_json, changed_by, reason, created_at
+        ) VALUES (?, ?, ?, ?, ?)
+      `, [JSON.stringify(prev), JSON.stringify(updated), adminId, String(reason || 'Admin Withdrawal Method Config Update'), nowIso]);
+
+      db.run('COMMIT');
+      persistDatabase();
+      return updated;
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  getWithdrawalConfigAudit(limit = 50) {
+    const db = getDb();
+    if (!db) return [];
+    return rowsToArr(
+      db.exec('SELECT * FROM mg_central_withdrawal_config_audit ORDER BY audit_id DESC LIMIT ?', [Number(limit) || 50])
+    );
+  },
+
+  /**
+   * V6.3/V6.4 Level-Wise Referral Eligibility Check (Independent per Plan & Level).
    * Required Active Direct Referrals by Level:
    *   L1: 3, L2: 6, L3: 9, L4: 12, L5: 15, L6: 18, L7: 21 (or Admin-configured override on that Plan x Level).
    * CRITICAL: ALL 5 Slots within the SAME Level share the EXACT SAME referral requirement.
@@ -231,13 +371,16 @@ export const mgCentralIncentiveService = {
       const slotCompleted = String(s.admin_review_status || 'APPROVED').toUpperCase() === 'APPROVED';
       const planLabel = s.plan_name || planMap.get(s.plan_id)?.plan_name || s.plan_id;
 
+      // V6.4 Rule B: ALL 5 Slots in a Level MUST be completed AND Level referral requirement met before claiming!
       let claimEligible = false;
       let ineligibleReason = null;
       if (!existingClaim && !legacyPaid) {
         if (!slotCompleted) {
           ineligibleReason = `${planLabel} Level ${s.level_number} Slot ${s.slot_number} is not yet completed.`;
+        } else if (!isLevelCompleted) {
+          ineligibleReason = `All ${maxSlots} Slots in ${planLabel} Level ${s.level_number} must be completed before claiming (${countInLvl}/${maxSlots} completed).`;
         } else if (!lvlRefElig.isReferralEligible) {
-          ineligibleReason = `Level ${s.level_number} requires ${lvlRefElig.requiredReferrals} active direct referrals in ${planLabel} (same requirement for all 5 slots in Level ${s.level_number}). You currently have ${lvlRefElig.completedReferrals}/${lvlRefElig.requiredReferrals} — ${lvlRefElig.missingReferrals} more active direct referral(s) needed.`;
+          ineligibleReason = `Level ${s.level_number} requires ${lvlRefElig.requiredReferrals} active direct referrals in ${planLabel} (same requirement for all ${maxSlots} slots in Level ${s.level_number}). You currently have ${lvlRefElig.completedReferrals}/${lvlRefElig.requiredReferrals} — ${lvlRefElig.missingReferrals} more active direct referral(s) needed.`;
         } else {
           claimEligible = true;
         }
@@ -261,6 +404,10 @@ export const mgCentralIncentiveService = {
         claimedAt: existingClaim?.created_at || null,
         legacySettled: legacyPaid,
         slotCompleted,
+        allSlotsCompleted: isLevelCompleted,
+        completedSlotsInLevel: countInLvl,
+        requiredSlotsInLevel: maxSlots,
+        requiresPlanLevelDecision: true,
         requiredReferrals: lvlRefElig.requiredReferrals,
         completedReferrals: lvlRefElig.completedReferrals,
         missingReferrals: lvlRefElig.missingReferrals,
@@ -379,6 +526,13 @@ export const mgCentralIncentiveService = {
       )[0]?.values?.[0]?.[0] || 0
     );
 
+    const shoppingCashConverted = round2(
+      db.exec(
+        "SELECT COALESCE(SUM(amount), 0) FROM mg_central_withdrawal_ledger WHERE UPPER(member_id) = ? AND entry_type IN ('SHOPPING_CASH_CONVERSION', 'SHOPPING_CASH_SPLIT')",
+        [cleanId]
+      )[0]?.values?.[0]?.[0] || 0
+    );
+
     const pendingWithdrawal = round2(
       db.exec(
         "SELECT COALESCE(SUM(withdrawal_amount), 0) FROM mg_central_withdrawal_requests WHERE UPPER(member_id) = ? AND status IN ('PENDING', 'APPROVED')",
@@ -395,13 +549,14 @@ export const mgCentralIncentiveService = {
 
     const availableWithdrawalBalance = Math.max(
       0,
-      round2(totalClaimed - upgradeAllocated - pendingWithdrawal - paidAmount)
+      round2(totalClaimed - upgradeAllocated - shoppingCashConverted - pendingWithdrawal - paidAmount)
     );
 
     return {
       totalClaimed,
       claimedByType,
       upgradeAllocated,
+      shoppingCashConverted,
       pendingWithdrawal,
       paidAmount,
       availableWithdrawalBalance,
@@ -590,22 +745,37 @@ export const mgCentralIncentiveService = {
       `, [cleanId])
     );
 
+    const withdrawalConfig = this.getWithdrawalConfig();
+    const minWd = Number(withdrawalConfig.minWithdrawalAmount || CENTRAL_MIN_WITHDRAWAL);
+    const planLevelDecisions = rowsToArr(
+      db.exec(`
+        SELECT d.*, COALESCE(p.plan_name, d.plan_id) AS plan_name
+        FROM mg_plan_level_claim_decisions d
+        LEFT JOIN mg_membership_plans p ON p.plan_id = d.plan_id
+        WHERE UPPER(d.member_id) = ?
+        ORDER BY d.decision_id DESC
+        LIMIT 100
+      `, [cleanId])
+    );
+
     // Already Claimed / Allocated = Total Claimed into Central Pool + any legacy pre-V6.2 settled payouts
-    // Available Withdrawal Balance = Total Claimed - Upgrade Allocations - Pending Withdrawals - Paid Withdrawals
+    // Available Withdrawal Balance = Total Claimed - Upgrade Allocations - Shopping Cash Conversions/Splits - Pending Withdrawals - Paid Withdrawals
     // (ZERO double-subtraction!)
     return {
       memberId: cleanId,
-      minWithdrawalAmount: CENTRAL_MIN_WITHDRAWAL,
+      minWithdrawalAmount: minWd,
+      withdrawalConfig,
       summary: {
         totalEarned,
         pendingClaim: totalPendingClaim,
         alreadyClaimed: pool.totalClaimed,
         alreadyClaimedOrAllocated: round2(pool.totalClaimed + totalLegacySettled),
         upgradeAllocated: pool.upgradeAllocated,
+        shoppingCashConverted: pool.shoppingCashConverted,
         pendingWithdrawal: pool.pendingWithdrawal,
         paidAmount: pool.paidAmount,
         availableWithdrawalBalance: pool.availableWithdrawalBalance,
-        canWithdrawNow: pool.availableWithdrawalBalance >= CENTRAL_MIN_WITHDRAWAL,
+        canWithdrawNow: pool.availableWithdrawalBalance >= minWd,
       },
       centralBreakdown: {
         referralIncomeClaimed: pool.claimedByType.REFERRAL_INCOME,
@@ -614,6 +784,7 @@ export const mgCentralIncentiveService = {
         otherIncentivesClaimed: pool.claimedByType.OTHER_INCENTIVE,
         totalClaimedAmount: pool.totalClaimed,
         upgradeAllocatedAmount: pool.upgradeAllocated,
+        shoppingCashConvertedAmount: pool.shoppingCashConverted,
         pendingWithdrawalAmount: pool.pendingWithdrawal,
         paidAmount: pool.paidAmount,
         availableWithdrawalBalance: pool.availableWithdrawalBalance,
@@ -621,6 +792,7 @@ export const mgCentralIncentiveService = {
       byCategory: catStats,
       claimableItems,
       claimedHistory: claimsList,
+      planLevelDecisions,
       nextLevelUpgradeOptions,
       centralLedger,
       withdrawalRequests,
@@ -1153,6 +1325,780 @@ export const mgCentralIncentiveService = {
       action: act,
       refundTxCode,
       updatedRequest: rowToObj(db.exec('SELECT * FROM mg_central_withdrawal_requests WHERE request_code = ?', [code]), 0),
+    };
+  },
+
+  // ===========================================================================
+  // V6.4 PLAN-WISE LEVEL CLAIM & NEXT LEVEL UPGRADE (RULES A, B, C, H)
+  // Strictly isolated per Member ID + Plan ID + Level Number!
+  // Requires ALL 5 Slots completed AND Level-specific Active Direct Referrals.
+  // ===========================================================================
+  getPlanLevelClaimSummary(memberId, planId, levelNumber) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    const cleanPlanId = String(planId || '').trim();
+    const lvl = Math.max(1, Math.min(7, Number(levelNumber || 1)));
+
+    const plan = mgMultiPlanService.getPlan(cleanPlanId);
+    if (!plan) throw new Error(`Membership plan "${cleanPlanId}" not found.`);
+
+    const enrollment = rowToObj(
+      db.exec(`
+        SELECT * FROM mg_member_plan_enrollments
+        WHERE UPPER(member_id) = ? AND plan_id = ? AND enrollment_status IN ('ACTIVE', 'GRACE_PERIOD', 'EXPIRED')
+        ORDER BY CASE enrollment_status WHEN 'ACTIVE' THEN 1 WHEN 'GRACE_PERIOD' THEN 2 ELSE 3 END, created_at DESC
+        LIMIT 1
+      `, [cleanId, cleanPlanId]),
+      0
+    );
+
+    const curLvlCfg = mgMultiPlanService.getPlanLevel(cleanPlanId, lvl);
+    const nextLvlNum = lvl < 7 ? lvl + 1 : null;
+    const nextLvlCfg = nextLvlNum ? mgMultiPlanService.getPlanLevel(cleanPlanId, nextLvlNum) : null;
+
+    const requiredSlots = Number(curLvlCfg?.max_slots_per_member || 5);
+    const lvlRefElig = this.getLevelReferralEligibility(cleanPlanId, cleanId, lvl);
+    const nextRefReq = nextLvlCfg ? Number(nextLvlCfg.referral_qualification_required ?? nextLvlNum * 3) : 0;
+
+    let slotRows = [];
+    let existingDecision = null;
+    if (enrollment) {
+      slotRows = rowsToArr(
+        db.exec(`
+          SELECT * FROM mg_plan_slot_records
+          WHERE plan_id = ? AND enrollment_id = ? AND UPPER(member_id) = ? AND level_number = ?
+          ORDER BY slot_number ASC
+        `, [cleanPlanId, enrollment.enrollment_id, cleanId, lvl])
+      );
+      existingDecision = rowToObj(
+        db.exec(`
+          SELECT * FROM mg_plan_level_claim_decisions
+          WHERE enrollment_id = ? AND level_number = ?
+          ORDER BY decision_id DESC LIMIT 1
+        `, [enrollment.enrollment_id, lvl]),
+        0
+      );
+    }
+
+    const approvedSlots = slotRows.filter((s) => String(s.admin_review_status || 'APPROVED').toUpperCase() === 'APPROVED');
+    const completedSlots = approvedSlots.length;
+    const remainingSlots = Math.max(0, requiredSlots - completedSlots);
+    const allSlotsCompleted = completedSlots >= requiredSlots;
+
+    // Identify unclaimed approved slots in this exact (enrollment_id, level_number)
+    const unclaimedSlots = [];
+    let alreadyClaimedSlotCount = 0;
+    for (const s of approvedSlots) {
+      const refId = `PLAN_SLOT:${s.slot_id}`;
+      const existingClm = rowToObj(db.exec('SELECT claim_tx_id FROM mg_incentive_claims WHERE source_ref_id = ?', [refId]), 0);
+      const legacyPaid = s.payment_status === 'CASH_PAID';
+      if (existingClm || legacyPaid) {
+        alreadyClaimedSlotCount += 1;
+      } else {
+        unclaimedSlots.push(s);
+      }
+    }
+
+    const totalLevelEarnedAmount = round2(approvedSlots.reduce((sum, s) => sum + Number(s.incentive_amount || 0), 0));
+    const eligibleIncentiveAmount = round2(unclaimedSlots.reduce((sum, s) => sum + Number(s.incentive_amount || 0), 0));
+    const alreadyDecided = Boolean(existingDecision) || (allSlotsCompleted && unclaimedSlots.length === 0 && alreadyClaimedSlotCount >= requiredSlots);
+
+    const nextLevelUpgradeAmount = nextLvlCfg ? round2(nextLvlCfg.upgrade_amount || 0) : 0;
+    const nextLevelShoppingCashBenefit = nextLvlCfg ? round2(nextLvlCfg.effective_shopping_cash || 0) : 0;
+    const nextLevelShoppingCashPercent = nextLvlCfg ? Number(nextLvlCfg.shopping_cash_percent || 0) : 0;
+    const nextLevelMgCoinBenefit = nextLvlCfg ? round2(nextLvlCfg.effective_mg_coins || 0) : 0;
+    const nextLevelMgCoinPercent = nextLvlCfg ? Number(nextLvlCfg.mg_coin_percent || 0) : 0;
+    const nextLevelRoundTotalIncentive = nextLvlCfg ? round2(nextLvlCfg.effective_round_incentive || nextLvlCfg.total_level_incentive || 0) : 0;
+
+    const currentLevelShoppingCashBenefit = curLvlCfg ? round2(curLvlCfg.effective_shopping_cash || 0) : 0;
+    const currentLevelMgCoinBenefit = curLvlCfg ? round2(curLvlCfg.effective_mg_coins || 0) : 0;
+    const currentLevelRoundTotalIncentive = curLvlCfg ? round2(curLvlCfg.effective_round_incentive || curLvlCfg.total_level_incentive || 0) : 0;
+
+    const ineligibleReasons = [];
+    if (!enrollment) {
+      ineligibleReasons.push(`You have not activated ${plan.plan_name} yet.`);
+    } else if (alreadyDecided) {
+      ineligibleReasons.push(
+        existingDecision
+          ? `Level ${lvl} in ${plan.plan_name} was already processed (${existingDecision.decision_type === 'UPGRADE_NEXT_LEVEL' ? 'Upgraded to Next Level' : 'Claimed to Central Incentive Balance'} — ${existingDecision.decision_tx_id}).`
+          : `All slots in ${plan.plan_name} Level ${lvl} have already been claimed.`
+      );
+    } else {
+      if (!allSlotsCompleted) {
+        ineligibleReasons.push(`All ${requiredSlots} Slots in ${plan.plan_name} Level ${lvl} must be completed before claiming (${completedSlots}/${requiredSlots} completed — ${remainingSlots} remaining).`);
+      }
+      if (!lvlRefElig.isReferralEligible) {
+        ineligibleReasons.push(`Level ${lvl} requires ${lvlRefElig.requiredReferrals} active direct referrals in ${plan.plan_name} (you currently have ${lvlRefElig.completedReferrals}/${lvlRefElig.requiredReferrals} — ${lvlRefElig.missingReferrals} more needed).`);
+      }
+      if (allSlotsCompleted && lvlRefElig.isReferralEligible && eligibleIncentiveAmount <= 0) {
+        ineligibleReasons.push('No unclaimed incentive amount remains for this Level.');
+      }
+    }
+
+    const canClaimLevel = Boolean(
+      enrollment &&
+      !alreadyDecided &&
+      allSlotsCompleted &&
+      lvlRefElig.isReferralEligible &&
+      eligibleIncentiveAmount > 0
+    );
+
+    const hasNextLevel = Boolean(nextLvlNum && nextLvlCfg);
+    const canChooseUpgrade = Boolean(
+      canClaimLevel &&
+      hasNextLevel &&
+      nextLevelUpgradeAmount > 0 &&
+      eligibleIncentiveAmount >= nextLevelUpgradeAmount
+    );
+    const upgradeRemainingToCentral = hasNextLevel
+      ? Math.max(0, round2(eligibleIncentiveAmount - nextLevelUpgradeAmount))
+      : 0;
+
+    return {
+      memberId: cleanId,
+      planId: cleanPlanId,
+      planName: plan.plan_name,
+      planCode: plan.plan_code,
+      enrollmentId: enrollment?.enrollment_id || null,
+      currentEnrollmentLevel: Number(enrollment?.current_level || 1),
+      levelNumber: lvl,
+      levelName: curLvlCfg?.name || `Level ${lvl}`,
+      requiredSlots,
+      completedSlots,
+      remainingSlots,
+      allSlotsCompleted,
+      requiredReferrals: lvlRefElig.requiredReferrals,
+      completedReferrals: lvlRefElig.completedReferrals,
+      missingReferrals: lvlRefElig.missingReferrals,
+      isReferralEligible: lvlRefElig.isReferralEligible,
+      currentLevelUpgradeAmount: round2(curLvlCfg?.upgrade_amount || 0),
+      currentLevelShoppingCashBenefit,
+      currentLevelMgCoinBenefit,
+      currentLevelRoundTotalIncentive,
+      totalLevelEarnedAmount,
+      eligibleIncentiveAmount,
+      unclaimedSlotIds: unclaimedSlots.map((s) => s.slot_id),
+      alreadyDecided,
+      existingDecision,
+      canClaimLevel,
+      ineligibleReasons,
+      // Next Level Confirmation Modal Fields (All 8 Admin-driven items!)
+      hasNextLevel,
+      nextLevelNumber: nextLvlNum,
+      nextLevelName: nextLvlCfg?.name || (nextLvlNum ? `Level ${nextLvlNum}` : 'Max Level Reached (L7)'),
+      nextLevelUpgradeAmount,
+      nextLevelShoppingCashBenefit,
+      nextLevelShoppingCashPercent,
+      nextLevelMgCoinBenefit,
+      nextLevelMgCoinPercent,
+      nextLevelReferralRequirement: nextRefReq,
+      nextLevelRoundTotalIncentive,
+      canChooseUpgrade,
+      upgradeRemainingToCentral,
+    };
+  },
+
+  /**
+   * Executes ONE of the TWO primary Plan-Level Claim Decisions inside the individual Membership Plan:
+   * - UPGRADE_NEXT_LEVEL: Allocates Next Level Upgrade strictly from THIS Plan Level's eligible amount,
+   *   advances THIS Plan to Level + 1, credits Next Level Shopping Cash & MG Coin benefits, and moves any surplus to Central Balance.
+   * - CLAIM_TO_CENTRAL: Moves the full eligible Level amount into Central Incentive Balance (NO bank payout at this stage).
+   * Strictly atomic, idempotent, and isolated per Member ID + Plan ID + Level Number!
+   */
+  executePlanLevelClaimDecision({
+    memberId,
+    planId,
+    levelNumber,
+    decision,
+    confirmed = false,
+    idempotencyKey = null,
+  }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    const cleanPlanId = String(planId || '').trim();
+    const lvl = Math.max(1, Math.min(7, Number(levelNumber || 1)));
+    const dec = String(decision || '').trim().toUpperCase();
+
+    if (!cleanId || !cleanPlanId) {
+      throw new Error('Member ID and Plan ID are required.');
+    }
+    if (!['UPGRADE_NEXT_LEVEL', 'CLAIM_TO_CENTRAL'].includes(dec)) {
+      throw new Error('Invalid decision. Choose Option 1 (UPGRADE_NEXT_LEVEL) or Option 2 (CLAIM_TO_CENTRAL).');
+    }
+    if (confirmed !== true) {
+      throw new Error('Explicit confirmation is required before processing this Plan Level claim decision.');
+    }
+
+    const summary = this.getPlanLevelClaimSummary(cleanId, cleanPlanId, lvl);
+    if (!summary.enrollmentId) {
+      throw new Error(`No active enrollment found for ${cleanId} in ${summary.planName}.`);
+    }
+
+    const canonicalIdemKey = `PLAN_LEVEL_DECISION:${summary.enrollmentId}:L${lvl}`;
+    const customIdemKey = idempotencyKey ? String(idempotencyKey).trim() : '';
+
+    // Idempotency check: if exact decision already processed with matching custom key, return idempotently without duplicating!
+    const existingByCanonical = rowToObj(
+      db.exec('SELECT * FROM mg_plan_level_claim_decisions WHERE idempotency_key = ?', [canonicalIdemKey]),
+      0
+    );
+    if (existingByCanonical) {
+      if (customIdemKey && existingByCanonical.decision_type === dec) {
+        return {
+          success: true,
+          duplicatePrevented: true,
+          decisionTxId: existingByCanonical.decision_tx_id,
+          decision: existingByCanonical,
+          message: `Decision already processed (${existingByCanonical.decision_tx_id}). Duplicate credit prevented.`,
+          planLevelSummary: summary,
+          dashboard: this.getIncentiveDashboard(cleanId),
+        };
+      }
+      throw new Error(
+        `${summary.planName} Level ${lvl} has already been processed (${existingByCanonical.decision_tx_id}). Duplicate claims and upgrades are blocked.`
+      );
+    }
+
+    if (!summary.canClaimLevel) {
+      throw new Error(summary.ineligibleReasons.join(' ') || `Level ${lvl} in ${summary.planName} is not yet eligible to claim.`);
+    }
+
+    if (dec === 'UPGRADE_NEXT_LEVEL') {
+      if (!summary.hasNextLevel) {
+        throw new Error(`${summary.planName} is already at maximum Level 7. Choose "Claim Amount to Central Incentive Balance" instead.`);
+      }
+      if (summary.eligibleIncentiveAmount < summary.nextLevelUpgradeAmount) {
+        throw new Error(
+          `Eligible Level ${lvl} incentive (₹${summary.eligibleIncentiveAmount.toLocaleString('en-IN')}) in ${summary.planName} is less than the required Level ${summary.nextLevelNumber} Upgrade Amount (₹${summary.nextLevelUpgradeAmount.toLocaleString('en-IN')}). Another Plan's balance cannot be used.`
+        );
+      }
+    }
+
+    // Fetch exact unclaimed approved slots for THIS (planId, enrollmentId, level)
+    const slotRows = rowsToArr(
+      db.exec(`
+        SELECT * FROM mg_plan_slot_records
+        WHERE plan_id = ? AND enrollment_id = ? AND UPPER(member_id) = ? AND level_number = ?
+          AND UPPER(COALESCE(admin_review_status, 'APPROVED')) = 'APPROVED'
+        ORDER BY slot_number ASC
+      `, [cleanPlanId, summary.enrollmentId, cleanId, lvl])
+    );
+
+    const nowIso = new Date().toISOString();
+    const decisionTxId = genTxId('PLD');
+    const createdClaimTxIds = [];
+    let runningPoolBal = this.getCentralPoolBalances(cleanId).availableWithdrawalBalance;
+    let upgradeTxCode = '';
+    let upgradeAllocated = 0;
+    let remainingToCentral = summary.eligibleIncentiveAmount;
+    let scCredited = 0;
+    let mcCredited = 0;
+    let upgradeSeniorityAssigned = null;
+    let upgradeCommissions = null;
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      // Double-check uniqueness inside transaction
+      const dupCheck = rowToObj(
+        db.exec('SELECT decision_tx_id FROM mg_plan_level_claim_decisions WHERE idempotency_key = ?', [canonicalIdemKey]),
+        0
+      );
+      if (dupCheck) {
+        throw new Error(`Duplicate Plan Level decision blocked (${dupCheck.decision_tx_id}).`);
+      }
+
+      // 1. Mark every slot in this Level as CLAIMED in mg_incentive_claims (prevents double claiming anywhere!)
+      let totalSlotsClaimedAmt = 0;
+      for (const s of slotRows) {
+        const refId = `PLAN_SLOT:${s.slot_id}`;
+        const dupSlot = rowToObj(db.exec('SELECT claim_tx_id FROM mg_incentive_claims WHERE source_ref_id = ?', [refId]), 0);
+        if (dupSlot || s.payment_status === 'CASH_PAID') continue;
+
+        const amt = round2(s.incentive_amount);
+        if (amt <= 0) continue;
+        const clmTxId = genTxId('CLM');
+        totalSlotsClaimedAmt = round2(totalSlotsClaimedAmt + amt);
+        runningPoolBal = round2(runningPoolBal + amt);
+
+        db.run(`
+          INSERT INTO mg_incentive_claims (
+            claim_tx_id, member_id, plan_id, level_number, source_type, source_ref_id,
+            amount, status, description, created_at
+          ) VALUES (?, ?, ?, ?, 'LEVEL_INCENTIVE', ?, ?, 'CLAIMED', ?, ?)
+        `, [
+          clmTxId, cleanId, cleanPlanId, lvl, refId, amt,
+          `[${summary.planName}] Level ${lvl} Slot ${s.slot_number}/${summary.requiredSlots} (${dec === 'UPGRADE_NEXT_LEVEL' ? 'Level Upgrade Decision' : 'Claimed to Central Incentive Balance'})`,
+          nowIso
+        ]);
+
+        db.run(`
+          INSERT INTO mg_central_withdrawal_ledger (
+            tx_code, member_id, entry_type, direction, amount, balance_after,
+            plan_id, level_number, reference_code, description, created_at
+          ) VALUES (?, ?, 'CLAIM_CREDIT', 'CREDIT', ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          genTxId('CWL-CLM'), cleanId, amt, runningPoolBal,
+          cleanPlanId, lvl, decisionTxId,
+          `[${summary.planName}] Level ${lvl} Slot ${s.slot_number} Claim (${clmTxId})`,
+          nowIso
+        ]);
+
+        createdClaimTxIds.push(clmTxId);
+      }
+
+      if (totalSlotsClaimedAmt <= 0 || createdClaimTxIds.length < summary.requiredSlots) {
+        throw new Error(`Expected ${summary.requiredSlots} unclaimed completed slots for ${summary.planName} Level ${lvl}, found ${createdClaimTxIds.length}.`);
+      }
+
+      // 2. If Option 1 (UPGRADE_NEXT_LEVEL): allocate upgrade fee strictly from THIS Level's credited amount & upgrade THIS Plan!
+      if (dec === 'UPGRADE_NEXT_LEVEL') {
+        upgradeAllocated = round2(summary.nextLevelUpgradeAmount);
+        remainingToCentral = round2(Math.max(0, totalSlotsClaimedAmt - upgradeAllocated));
+        upgradeTxCode = genTxId('CWL-UPG');
+        runningPoolBal = round2(runningPoolBal - upgradeAllocated);
+
+        db.run(`
+          INSERT INTO mg_central_withdrawal_ledger (
+            tx_code, member_id, entry_type, direction, amount, balance_after,
+            plan_id, level_number, reference_code, description, created_at
+          ) VALUES (?, ?, 'UPGRADE_ALLOCATION', 'DEBIT', ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          upgradeTxCode, cleanId, upgradeAllocated, runningPoolBal,
+          cleanPlanId, summary.nextLevelNumber, decisionTxId,
+          `[${summary.planName}] Level ${lvl} -> Level ${summary.nextLevelNumber} Upgrade Allocation (Plan-Wise Decision)`,
+          nowIso
+        ]);
+
+        const member = membershipService.getUserProfile(cleanId);
+        upgradeSeniorityAssigned = mgMultiPlanService.assignPlanSequentialSeniority(
+          cleanPlanId,
+          summary.nextLevelNumber,
+          summary.enrollmentId,
+          cleanId,
+          member?.id || cleanId,
+          nowIso,
+          { skipPersist: true, triggerEventType: 'LEVEL_UPGRADE' }
+        );
+
+        db.run(
+          'UPDATE mg_member_plan_enrollments SET current_level = ?, updated_at = ? WHERE enrollment_id = ?',
+          [summary.nextLevelNumber, nowIso, summary.enrollmentId]
+        );
+
+        if (cleanPlanId === ORIGINAL_STARTER_PLAN_ID && member) {
+          db.run('UPDATE mg_members SET mg_level = ?, updated_at = ? WHERE id = ?', [summary.nextLevelNumber, nowIso, member.id]);
+          try {
+            mgSeniorityQueueService.assignSequentialSeniority(summary.nextLevelNumber, cleanId, member.id, nowIso, { skipPersist: true });
+          } catch (_) {}
+        }
+
+        upgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
+          upgradeTxCode,
+          cleanId,
+          upgradeAllocated,
+          { inTransaction: true, planId: cleanPlanId }
+        );
+
+        // Atomically credit Admin-configured Next Level Shopping Cash & MG Coin benefits strictly to this Member ID & Plan ID
+        scCredited = round2(summary.nextLevelShoppingCashBenefit || 0);
+        mcCredited = round2(summary.nextLevelMgCoinBenefit || 0);
+
+        if (scCredited > 0) {
+          db.run(
+            'UPDATE mg_unified_wallets SET shopping_cash_balance = shopping_cash_balance + ?, updated_at = ? WHERE UPPER(member_id) = ?',
+            [scCredited, nowIso, cleanId]
+          );
+          const scBalAfter = Number(
+            db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanId])[0]?.values?.[0]?.[0] || scCredited
+          );
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_BENEFIT', ?, ?, ?, ?, ?, ?)
+          `, [
+            cleanId, scCredited, scBalAfter, upgradeTxCode,
+            `[${summary.planName}] Level ${summary.nextLevelNumber} Upgrade Shopping Cash Benefit`,
+            cleanPlanId, nowIso
+          ]);
+        }
+
+        if (mcCredited > 0) {
+          db.run(
+            'UPDATE mg_unified_wallets SET mg_coin_balance = mg_coin_balance + ?, updated_at = ? WHERE UPPER(member_id) = ?',
+            [mcCredited, nowIso, cleanId]
+          );
+          const mcBalAfter = Number(
+            db.exec('SELECT mg_coin_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanId])[0]?.values?.[0]?.[0] || mcCredited
+          );
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'MG_COIN', 'CREDIT', 'LEVEL_UPGRADE_BENEFIT', ?, ?, ?, ?, ?, ?)
+          `, [
+            cleanId, mcCredited, mcBalAfter, upgradeTxCode,
+            `[${summary.planName}] Level ${summary.nextLevelNumber} Upgrade MG Coin Benefit`,
+            cleanPlanId, nowIso
+          ]);
+        }
+      } else {
+        // Option 2: CLAIM_TO_CENTRAL (no upgrade allocation, full amount stays in Central Incentive Balance)
+        upgradeAllocated = 0;
+        remainingToCentral = totalSlotsClaimedAmt;
+      }
+
+      // 3. Record immutable Plan-Level Decision entry
+      db.run(`
+        INSERT INTO mg_plan_level_claim_decisions (
+          decision_tx_id, idempotency_key, member_id, plan_id, enrollment_id,
+          level_number, completed_slots, eligible_incentive_amount,
+          decision_type, next_level_number, upgrade_amount_allocated,
+          remaining_to_central_amount, shopping_cash_credited, mg_coin_credited,
+          central_claim_tx_ids_json, upgrade_tx_code, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        decisionTxId, canonicalIdemKey, cleanId, cleanPlanId, summary.enrollmentId,
+        lvl, summary.completedSlots, totalSlotsClaimedAmt,
+        dec, dec === 'UPGRADE_NEXT_LEVEL' ? summary.nextLevelNumber : 0, upgradeAllocated,
+        remainingToCentral, scCredited, mcCredited,
+        JSON.stringify(createdClaimTxIds), upgradeTxCode, nowIso
+      ]);
+
+      db.run('COMMIT');
+      persistDatabase();
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    const message = dec === 'UPGRADE_NEXT_LEVEL'
+      ? `Upgraded ${summary.planName} from Level ${lvl} to Level ${summary.nextLevelNumber} (Upgrade Allocation: ₹${upgradeAllocated.toLocaleString('en-IN')}${remainingToCentral > 0 ? `, Remaining ₹${remainingToCentral.toLocaleString('en-IN')} moved to Central Incentive Balance` : ''})!`
+      : `Claimed ₹${remainingToCentral.toLocaleString('en-IN')} from ${summary.planName} Level ${lvl} into your Central Incentive Balance!`;
+
+    return {
+      success: true,
+      duplicatePrevented: false,
+      decisionTxId,
+      decisionType: dec,
+      planId: cleanPlanId,
+      planName: summary.planName,
+      levelNumber: lvl,
+      nextLevelNumber: dec === 'UPGRADE_NEXT_LEVEL' ? summary.nextLevelNumber : null,
+      eligibleIncentiveAmount: summary.eligibleIncentiveAmount,
+      upgradeAmountAllocated: upgradeAllocated,
+      remainingToCentralAmount: remainingToCentral,
+      shoppingCashCredited: scCredited,
+      mgCoinCredited: mcCredited,
+      claimTxIds: createdClaimTxIds,
+      upgradeTxCode: upgradeTxCode || null,
+      upgradeSeniorityAssigned,
+      upgradeCommissions,
+      message,
+      planLevelSummary: this.getPlanLevelClaimSummary(cleanId, cleanPlanId, lvl),
+      dashboard: this.getIncentiveDashboard(cleanId),
+    };
+  },
+
+  // ===========================================================================
+  // V6.4 TWO CENTRAL WITHDRAWAL METHODS (RULES D, E, F, G)
+  // Handles ONLY how the member receives money from Central Incentive Balance
+  // (NEVER decides Plan/Level upgrades — those live inside each Plan!).
+  //   Option 1: SHOPPING_CASH_CONVERSION -> Eligible * (1 + bonusPercent/100)
+  //   Option 2: BANK_PLUS_SHOPPING_CASH  -> Bank (bankSplitPercent%) PENDING Admin Payout
+  //                                         + Shopping Cash (shoppingCashSplitPercent%) linked!
+  // ===========================================================================
+  submitCentralWithdrawalMethod({
+    memberId,
+    method,
+    amount = null,
+    bankDetails = {},
+    idempotencyKey = null,
+  }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    const cleanMethod = String(method || '').trim().toUpperCase();
+    const cleanIdemKey = idempotencyKey ? String(idempotencyKey).trim() : '';
+
+    if (!cleanId) throw new Error('Member ID is required.');
+    if (!['SHOPPING_CASH_CONVERSION', 'BANK_PLUS_SHOPPING_CASH'].includes(cleanMethod)) {
+      throw new Error('Invalid withdrawal method. Select Option 1 (SHOPPING_CASH_CONVERSION) or Option 2 (BANK_PLUS_SHOPPING_CASH).');
+    }
+
+    // Strict Idempotency Guard: prevents duplicate conversions, duplicate bank requests, or duplicate credits!
+    if (cleanIdemKey) {
+      const existingReq = rowToObj(
+        db.exec('SELECT * FROM mg_central_withdrawal_requests WHERE idempotency_key = ?', [cleanIdemKey]),
+        0
+      );
+      if (existingReq) {
+        return {
+          success: true,
+          duplicatePrevented: true,
+          requestCode: existingReq.request_code,
+          method: existingReq.withdrawal_method,
+          eligibleBaseAmount: round2(existingReq.eligible_base_amount),
+          bonusPercentApplied: Number(existingReq.bonus_percent_applied || 0),
+          bonusAmount: round2(existingReq.bonus_amount),
+          shoppingCashCreditAmount: round2(existingReq.shopping_cash_credit_amount),
+          bankSplitPercentApplied: Number(existingReq.bank_split_percent_applied || 0),
+          shoppingCashSplitPercentApplied: Number(existingReq.shopping_cash_split_percent_applied || 0),
+          bankPayoutAmount: round2(existingReq.bank_payout_amount),
+          status: existingReq.status,
+          request: existingReq,
+          message: `Transaction ${existingReq.request_code} was already processed. Duplicate withdrawal/credit prevented.`,
+          dashboard: this.getIncentiveDashboard(cleanId),
+        };
+      }
+    }
+
+    const cfg = this.getWithdrawalConfig();
+    if (cleanMethod === 'SHOPPING_CASH_CONVERSION' && !cfg.option1Enabled) {
+      throw new Error('Option 1 (Convert Entire Amount to Shopping Cash) is currently disabled by Admin.');
+    }
+    if (cleanMethod === 'BANK_PLUS_SHOPPING_CASH' && !cfg.option2Enabled) {
+      throw new Error('Option 2 (Bank Withdrawal + Shopping Cash) is currently disabled by Admin.');
+    }
+
+    const pool = this.getCentralPoolBalances(cleanId);
+    const available = pool.availableWithdrawalBalance;
+    const minWd = Number(cfg.minWithdrawalAmount || CENTRAL_MIN_WITHDRAWAL);
+
+    const requested = amount != null && String(amount).trim() !== ''
+      ? round2(Number(amount))
+      : available;
+
+    if (!Number.isFinite(requested) || requested < minWd) {
+      throw new Error(`Minimum withdrawal amount is ₹${minWd.toLocaleString('en-IN')}.`);
+    }
+    if (requested > available) {
+      throw new Error(`Insufficient Available Withdrawal Balance. Available: ₹${available.toLocaleString('en-IN')}, Requested: ₹${requested.toLocaleString('en-IN')}.`);
+    }
+
+    const holder = String(bankDetails.accountHolder || '').trim();
+    const bName = String(bankDetails.bankName || '').trim();
+    const accNo = String(bankDetails.accountNumber || '').trim();
+    const ifsc = String(bankDetails.ifsc || '').trim().toUpperCase();
+    const upi = String(bankDetails.upiId || '').trim();
+
+    if (cleanMethod === 'BANK_PLUS_SHOPPING_CASH') {
+      if (Math.abs((cfg.bankSplitPercent + cfg.shoppingCashSplitPercent) - 100) > 0.001) {
+        throw new Error('Admin split withdrawal percentages must total 100%. Please contact Administrator.');
+      }
+      if (!holder || !accNo || !ifsc) {
+        throw new Error('Please provide complete Bank Details (Account Holder Name, Account Number, and IFSC Code) for Bank Withdrawal.');
+      }
+    }
+
+    const member = membershipService.getUserProfile(cleanId);
+    if (!member) {
+      throw new Error(`Member ID "${cleanId}" not found.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const requestCode = genTxId('CWD');
+    const scTxRef = genTxId('SC-CONV');
+    let runningPoolBal = available;
+
+    let bonusPercentApplied = 0;
+    let bonusAmount = 0;
+    let shoppingCashCreditAmount = 0;
+    let bankSplitPercentApplied = 0;
+    let shoppingCashSplitPercentApplied = 0;
+    let bankPayoutAmount = 0;
+    let reqStatus = 'PENDING';
+    let choiceType = 'OPTION_1_SHOPPING_CASH_CONVERSION';
+
+    if (cleanMethod === 'SHOPPING_CASH_CONVERSION') {
+      choiceType = 'OPTION_1_SHOPPING_CASH_CONVERSION';
+      bonusPercentApplied = Number(cfg.shoppingCashBonusPercent || 0);
+      bonusAmount = round2((requested * bonusPercentApplied) / 100);
+      shoppingCashCreditAmount = round2(requested + bonusAmount);
+      bankPayoutAmount = 0;
+      reqStatus = 'PAID'; // Instant Shopping Cash conversion (NO bank transfer simulated!)
+    } else {
+      choiceType = 'OPTION_2_BANK_PLUS_SHOPPING_CASH';
+      bankSplitPercentApplied = Number(cfg.bankSplitPercent || 70);
+      shoppingCashSplitPercentApplied = Number(cfg.shoppingCashSplitPercent || 30);
+      bankPayoutAmount = round2((requested * bankSplitPercentApplied) / 100);
+      shoppingCashCreditAmount = round2(requested - bankPayoutAmount); // Exact remainder so Bank + SC === requested
+      reqStatus = 'PENDING'; // Strictly requires Admin Approval & Actual Bank Payment Confirmation (UTR)!
+    }
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      // Ensure unified wallet row exists for strictly this Member ID (NEVER mobile!)
+      db.run(`
+        INSERT OR IGNORE INTO mg_unified_wallets (
+          user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at
+        ) VALUES (?, ?, 0.0, 0.0, 0.0, 0.0, ?)
+      `, [member.id, cleanId, nowIso]);
+
+      if (cleanMethod === 'SHOPPING_CASH_CONVERSION') {
+        // 1. Debit full eligible amount from Central Incentive Pool
+        runningPoolBal = round2(runningPoolBal - requested);
+        db.run(`
+          INSERT INTO mg_central_withdrawal_ledger (
+            tx_code, member_id, entry_type, direction, amount, balance_after,
+            plan_id, level_number, reference_code, description, created_at
+          ) VALUES (?, ?, 'SHOPPING_CASH_CONVERSION', 'DEBIT', ?, ?, NULL, 0, ?, ?, ?)
+        `, [
+          genTxId('CWL-SC'), cleanId, requested, runningPoolBal, requestCode,
+          `Option 1: Converted ₹${requested.toLocaleString('en-IN')} to ₹${shoppingCashCreditAmount.toLocaleString('en-IN')} Shopping Cash (+${bonusPercentApplied}% bonus = ₹${bonusAmount.toLocaleString('en-IN')})`,
+          nowIso
+        ]);
+
+        // 2. Credit Base + Bonus separately in mg_unified_wallet_transactions for complete auditability
+        const prevScBal = Number(
+          db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanId])[0]?.values?.[0]?.[0] || 0
+        );
+        const balAfterBase = round2(prevScBal + requested);
+        const balAfterBonus = round2(balAfterBase + bonusAmount);
+
+        db.run(
+          'UPDATE mg_unified_wallets SET shopping_cash_balance = ?, updated_at = ? WHERE UPPER(member_id) = ?',
+          [balAfterBonus, nowIso, cleanId]
+        );
+
+        db.run(`
+          INSERT INTO mg_unified_wallet_transactions (
+            member_id, wallet_type, type, category, amount, balance_after,
+            reference_id, description, plan_id, created_at
+          ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'CENTRAL_SHOPPING_CASH_CONVERSION', ?, ?, ?, ?, NULL, ?)
+        `, [
+          cleanId, requested, balAfterBase, requestCode,
+          `Central Withdrawal Option 1 Base Conversion (${requestCode}): ₹${requested.toLocaleString('en-IN')} original amount`,
+          nowIso
+        ]);
+
+        if (bonusAmount > 0) {
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'SHOPPING_CASH_CONVERSION_BONUS', ?, ?, ?, ?, NULL, ?)
+          `, [
+            cleanId, bonusAmount, balAfterBonus, requestCode,
+            `Central Withdrawal Option 1 Bonus (${bonusPercentApplied}% on ₹${requested.toLocaleString('en-IN')} — ${requestCode})`,
+            nowIso
+          ]);
+        }
+      } else {
+        // OPTION 2: BANK WITHDRAWAL + SHOPPING CASH (Linked entries under ONE withdrawal transaction!)
+        // 1. Debit Bank Payout Portion (PENDING Admin approval + UTR confirmation)
+        runningPoolBal = round2(runningPoolBal - bankPayoutAmount);
+        db.run(`
+          INSERT INTO mg_central_withdrawal_ledger (
+            tx_code, member_id, entry_type, direction, amount, balance_after,
+            plan_id, level_number, reference_code, description, created_at
+          ) VALUES (?, ?, 'WITHDRAWAL_REQUEST', 'DEBIT', ?, ?, NULL, 0, ?, ?, ?)
+        `, [
+          genTxId('CWL-WD'), cleanId, bankPayoutAmount, runningPoolBal, requestCode,
+          `Option 2 Bank Payout Portion (${bankSplitPercentApplied}% of ₹${requested.toLocaleString('en-IN')}) — Pending Admin Approval & Bank Transfer to ${bName || 'Bank'} (${accNo})`,
+          nowIso
+        ]);
+
+        // 2. Debit Shopping Cash Split Portion & Credit Shopping Cash Wallet linked under the SAME requestCode!
+        if (shoppingCashCreditAmount > 0) {
+          runningPoolBal = round2(runningPoolBal - shoppingCashCreditAmount);
+          db.run(`
+            INSERT INTO mg_central_withdrawal_ledger (
+              tx_code, member_id, entry_type, direction, amount, balance_after,
+              plan_id, level_number, reference_code, description, created_at
+            ) VALUES (?, ?, 'SHOPPING_CASH_SPLIT', 'DEBIT', ?, ?, NULL, 0, ?, ?, ?)
+          `, [
+            genTxId('CWL-SCS'), cleanId, shoppingCashCreditAmount, runningPoolBal, requestCode,
+            `Option 2 Shopping Cash Split Portion (${shoppingCashSplitPercentApplied}% of ₹${requested.toLocaleString('en-IN')}) credited to Shopping Cash Wallet`,
+            nowIso
+          ]);
+
+          db.run(
+            'UPDATE mg_unified_wallets SET shopping_cash_balance = shopping_cash_balance + ?, updated_at = ? WHERE UPPER(member_id) = ?',
+            [shoppingCashCreditAmount, nowIso, cleanId]
+          );
+          const scBalAfter = Number(
+            db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanId])[0]?.values?.[0]?.[0] || shoppingCashCreditAmount
+          );
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'CENTRAL_WITHDRAWAL_SHOPPING_CASH_SPLIT', ?, ?, ?, ?, NULL, ?)
+          `, [
+            cleanId, shoppingCashCreditAmount, scBalAfter, requestCode,
+            `Central Withdrawal Option 2 Shopping Cash Credit (${shoppingCashSplitPercentApplied}% of ₹${requested.toLocaleString('en-IN')} — ${requestCode})`,
+            nowIso
+          ]);
+        }
+      }
+
+      // 3. Insert authoritative withdrawal record with immutable percentage snapshots!
+      db.run(`
+        INSERT INTO mg_central_withdrawal_requests (
+          request_code, member_id, choice_type, withdrawal_method,
+          plan_id, enrollment_id, from_level, to_level,
+          upgrade_allocation_amount, withdrawal_amount, total_debited_amount,
+          eligible_base_amount, bonus_percent_applied, bonus_amount,
+          shopping_cash_credit_amount, bank_split_percent_applied,
+          shopping_cash_split_percent_applied, bank_payout_amount,
+          shopping_cash_tx_ref, idempotency_key,
+          bank_account_holder, bank_name, bank_account_number, bank_ifsc, upi_id,
+          status, payment_utr, admin_remarks, created_at, updated_at, paid_at
+        ) VALUES (?, ?, ?, ?, NULL, NULL, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        requestCode, cleanId, choiceType, cleanMethod,
+        bankPayoutAmount, requested,
+        requested, bonusPercentApplied, bonusAmount,
+        shoppingCashCreditAmount, bankSplitPercentApplied,
+        shoppingCashSplitPercentApplied, bankPayoutAmount,
+        scTxRef, cleanIdemKey || null,
+        cleanMethod === 'BANK_PLUS_SHOPPING_CASH' ? holder : '',
+        cleanMethod === 'BANK_PLUS_SHOPPING_CASH' ? bName : '',
+        cleanMethod === 'BANK_PLUS_SHOPPING_CASH' ? accNo : '',
+        cleanMethod === 'BANK_PLUS_SHOPPING_CASH' ? ifsc : '',
+        cleanMethod === 'BANK_PLUS_SHOPPING_CASH' ? upi : '',
+        reqStatus,
+        cleanMethod === 'SHOPPING_CASH_CONVERSION' ? scTxRef : null,
+        cleanMethod === 'SHOPPING_CASH_CONVERSION'
+          ? `Converted ₹${requested.toLocaleString('en-IN')} + ${bonusPercentApplied}% bonus (₹${bonusAmount.toLocaleString('en-IN')}) = ₹${shoppingCashCreditAmount.toLocaleString('en-IN')} Shopping Cash`
+          : `Pending Admin Approval & Bank Transfer for ₹${bankPayoutAmount.toLocaleString('en-IN')} (${bankSplitPercentApplied}%); ₹${shoppingCashCreditAmount.toLocaleString('en-IN')} (${shoppingCashSplitPercentApplied}%) credited to Shopping Cash`,
+        nowIso, nowIso,
+        cleanMethod === 'SHOPPING_CASH_CONVERSION' ? nowIso : null
+      ]);
+
+      db.run('COMMIT');
+      persistDatabase();
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    const message = cleanMethod === 'SHOPPING_CASH_CONVERSION'
+      ? `Converted ₹${requested.toLocaleString('en-IN')} into ₹${shoppingCashCreditAmount.toLocaleString('en-IN')} Shopping Cash (including +${bonusPercentApplied}% bonus of ₹${bonusAmount.toLocaleString('en-IN')})! Ref: ${requestCode}`
+      : `Submitted split withdrawal ${requestCode} for ₹${requested.toLocaleString('en-IN')}: ₹${shoppingCashCreditAmount.toLocaleString('en-IN')} (${shoppingCashSplitPercentApplied}%) credited to Shopping Cash, and ₹${bankPayoutAmount.toLocaleString('en-IN')} (${bankSplitPercentApplied}%) bank payout is Pending Admin Approval & Payment Confirmation.`;
+
+    return {
+      success: true,
+      duplicatePrevented: false,
+      requestCode,
+      method: cleanMethod,
+      eligibleBaseAmount: requested,
+      bonusPercentApplied,
+      bonusAmount,
+      shoppingCashCreditAmount,
+      bankSplitPercentApplied,
+      shoppingCashSplitPercentApplied,
+      bankPayoutAmount,
+      remainingAvailableBalance: runningPoolBal,
+      status: reqStatus,
+      shoppingCashTxRef: scTxRef,
+      message,
+      dashboard: this.getIncentiveDashboard(cleanId),
     };
   },
 };

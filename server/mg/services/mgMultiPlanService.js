@@ -87,8 +87,8 @@ function buildDefaultLevelsForNewPlan(joiningAmount) {
   const round100 = (n) => Math.max(100, Math.round(n / 100) * 100);
   return [
     { level_number: 1, name: 'Level 1 (Entry)', upgrade_amount: base, required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(1000 * scale), referral_qualification_required: 3 },
-    { level_number: 2, name: 'Level 2 (Bronze)', upgrade_amount: round100(3500 * scale), required_qualifying_count: 10, max_slots_per_member: 10, incentive_amount_per_slot: round100(1000 * scale), referral_qualification_required: 6 },
-    { level_number: 3, name: 'Level 3 (Silver)', upgrade_amount: round100(7000 * scale), required_qualifying_count: 10, max_slots_per_member: 10, incentive_amount_per_slot: round100(2000 * scale), referral_qualification_required: 9 },
+    { level_number: 2, name: 'Level 2 (Bronze)', upgrade_amount: round100(3500 * scale), required_qualifying_count: 10, max_slots_per_member: 5, incentive_amount_per_slot: round100(2000 * scale), referral_qualification_required: 6 },
+    { level_number: 3, name: 'Level 3 (Silver)', upgrade_amount: round100(7000 * scale), required_qualifying_count: 10, max_slots_per_member: 5, incentive_amount_per_slot: round100(4000 * scale), referral_qualification_required: 9 },
     { level_number: 4, name: 'Level 4 (Gold)', upgrade_amount: round100(15000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(6000 * scale), referral_qualification_required: 12 },
     { level_number: 5, name: 'Level 5 (Diamond)', upgrade_amount: round100(25000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(10000 * scale), referral_qualification_required: 15 },
     { level_number: 6, name: 'Level 6 (Crown)', upgrade_amount: round100(40000 * scale), required_qualifying_count: 5, max_slots_per_member: 5, incentive_amount_per_slot: round100(16000 * scale), referral_qualification_required: 18 },
@@ -2440,17 +2440,101 @@ export const mgMultiPlanService = {
       );
     }
 
-    // Build full Level 1–7 Tracking table combining plan config + member's queue & slots
+    // Count strictly plan-scoped active direct referrals for Level eligibility (Rule B & H)
+    let activeDirectRefsInPlan = Number(
+      db.exec(
+        "SELECT COUNT(DISTINCT member_id) FROM mg_member_plan_enrollments WHERE plan_id = ? AND UPPER(sponsor_id) = ? AND enrollment_status IN ('ACTIVE', 'GRACE_PERIOD')",
+        [plan.plan_id, cleanMemberId]
+      )[0]?.values?.[0]?.[0] || 0
+    );
+    if (plan.is_original_plan) {
+      const legacyActiveRefs = Number(
+        db.exec(
+          "SELECT COUNT(*) FROM mg_members WHERE UPPER(sponsor_id) = ? AND membership_status = 'ACTIVE'",
+          [cleanMemberId]
+        )[0]?.values?.[0]?.[0] || 0
+      );
+      activeDirectRefsInPlan = Math.max(activeDirectRefsInPlan, legacyActiveRefs);
+    }
+
+    // Load existing Plan-Level Claim Decisions & Slot Claims for this enrollment
+    const levelDecisionsMap = new Map();
+    if (activeEnr) {
+      const decRows = rowsToArray(
+        db.exec(
+          'SELECT * FROM mg_plan_level_claim_decisions WHERE enrollment_id = ? ORDER BY decision_id DESC',
+          [activeEnr.enrollment_id]
+        )
+      );
+      for (const d of decRows) {
+        if (!levelDecisionsMap.has(Number(d.level_number))) {
+          levelDecisionsMap.set(Number(d.level_number), d);
+        }
+      }
+    }
+    const claimedSlotRefsSet = new Set(
+      rowsToArray(
+        db.exec(
+          "SELECT source_ref_id FROM mg_incentive_claims WHERE UPPER(member_id) = ? AND source_ref_id LIKE 'PLAN_SLOT:%'",
+          [cleanMemberId]
+        )
+      ).map((r) => String(r.source_ref_id))
+    );
+
+    // Build full Level 1–7 Tracking table combining plan config + member's queue, slots, referrals, benefits & Claim/Upgrade eligibility (V6.4)
     const levelTracking = levels.map((lvl) => {
-      const q = seniorityPositions.find((p) => Number(p.level_number) === Number(lvl.level_number));
-      const lvlSlots = slotRecords.filter((s) => Number(s.level_number) === Number(lvl.level_number));
-      const approvedSlots = lvlSlots.filter((s) => s.admin_review_status === 'APPROVED').length;
+      const lvlNum = Number(lvl.level_number);
+      const nextLvl = levels.find((x) => Number(x.level_number) === lvlNum + 1) || null;
+      const q = seniorityPositions.find((p) => Number(p.level_number) === lvlNum);
+      const lvlSlots = slotRecords.filter((s) => Number(s.level_number) === lvlNum);
+      const approvedSlotList = lvlSlots.filter((s) => String(s.admin_review_status || 'APPROVED').toUpperCase() === 'APPROVED');
+      const approvedSlots = approvedSlotList.length;
       const pendingSlots = lvlSlots.filter((s) => s.admin_review_status === 'PENDING').length;
       const paidSlots = lvlSlots.filter((s) => s.payment_status === 'CASH_PAID').length;
+      const requiredSlots = Number(lvl.max_slots_per_member || 5);
+      const requiredReferrals = Number(lvl.referral_qualification_required ?? lvlNum * 3);
+
+      const unclaimedApprovedSlots = approvedSlotList.filter(
+        (s) => s.payment_status !== 'CASH_PAID' && !claimedSlotRefsSet.has(`PLAN_SLOT:${s.slot_id}`)
+      );
+      const eligibleIncentiveAmount = Math.round(
+        unclaimedApprovedSlots.reduce((sum, s) => sum + Number(s.incentive_amount || 0), 0) * 100
+      ) / 100;
+      const totalLevelEarnedAmount = Math.round(
+        approvedSlotList.reduce((sum, s) => sum + Number(s.incentive_amount || 0), 0) * 100
+      ) / 100;
+
+      const existingDecision = levelDecisionsMap.get(lvlNum) || null;
+      const allSlotsCompleted = approvedSlots >= requiredSlots;
+      const isReferralEligible = activeDirectRefsInPlan >= requiredReferrals;
+      const alreadyDecided = Boolean(existingDecision) || (allSlotsCompleted && unclaimedApprovedSlots.length === 0 && approvedSlots > 0);
+      const canClaimLevel = Boolean(activeEnr && !alreadyDecided && allSlotsCompleted && isReferralEligible && eligibleIncentiveAmount > 0);
+
+      const claimIneligibleReasons = [];
+      if (!activeEnr) {
+        claimIneligibleReasons.push(`Activate ${plan.plan_name} first.`);
+      } else if (alreadyDecided) {
+        claimIneligibleReasons.push(
+          existingDecision
+            ? `Already processed (${existingDecision.decision_type === 'UPGRADE_NEXT_LEVEL' ? 'Upgraded to Next Level' : 'Claimed to Central Balance'} — ${existingDecision.decision_tx_id}).`
+            : 'Already claimed.'
+        );
+      } else {
+        if (!allSlotsCompleted) {
+          claimIneligibleReasons.push(`All ${requiredSlots} Slots must be completed (${approvedSlots}/${requiredSlots} done).`);
+        }
+        if (!isReferralEligible) {
+          claimIneligibleReasons.push(`Level ${lvlNum} requires ${requiredReferrals} active direct referrals in ${plan.plan_name} (${activeDirectRefsInPlan}/${requiredReferrals} active — ${requiredReferrals - activeDirectRefsInPlan} more needed).`);
+        }
+      }
+
+      const nextUpgradeAmt = nextLvl ? Number(nextLvl.upgrade_amount || 0) : 0;
+      const canChooseUpgrade = Boolean(canClaimLevel && nextLvl && nextUpgradeAmt > 0 && eligibleIncentiveAmount >= nextUpgradeAmt);
+      const upgradeRemainingToCentral = nextLvl ? Math.max(0, Math.round((eligibleIncentiveAmount - nextUpgradeAmt) * 100) / 100) : 0;
 
       let status = 'PENDING';
       if (q) {
-        if (q.queue_status === 'COMPLETED' || q.queue_status === 'CLOSED' || approvedSlots >= Number(lvl.max_slots_per_member || 5)) {
+        if (q.queue_status === 'COMPLETED' || q.queue_status === 'CLOSED' || allSlotsCompleted) {
           status = 'COMPLETED';
         } else {
           status = 'IN_PROGRESS';
@@ -2458,21 +2542,66 @@ export const mgMultiPlanService = {
       }
 
       return {
-        levelNumber: lvl.level_number,
+        levelNumber: lvlNum,
         levelName: lvl.name,
         upgradeAmount: lvl.upgrade_amount,
         requiredQualifyingCount: lvl.required_qualifying_count,
-        maxSlotsPerMember: lvl.max_slots_per_member,
+        maxSlotsPerMember: requiredSlots,
         incentivePerSlot: lvl.incentive_amount_per_slot,
         totalLevelIncentive: lvl.total_level_incentive,
-        referralQualificationRequired: lvl.referral_qualification_required,
+        roundTotalIncentive: lvl.effective_round_incentive || lvl.round_total_incentive || lvl.total_level_incentive,
+        levelIncentivePercent: Number(lvl.level_incentive_percent || 0),
+        shoppingCashBenefit: Number(lvl.effective_shopping_cash || lvl.shopping_cash_amount || 0),
+        shoppingCashPercent: Number(lvl.shopping_cash_percent || 0),
+        mgCoinBenefit: Number(lvl.effective_mg_coins || lvl.mg_coin_amount || 0),
+        mgCoinPercent: Number(lvl.mg_coin_percent || 0),
+        referralQualificationRequired: requiredReferrals,
+        completedReferrals: activeDirectRefsInPlan,
+        missingReferrals: Math.max(0, requiredReferrals - activeDirectRefsInPlan),
+        isReferralEligible,
+        allSlotsCompleted,
         queueStatus: q?.queue_status || 'NOT_ENTERED',
-        activeSlotsEarned: q?.active_slots_earned || 0,
+        activeSlotsEarned: q?.active_slots_earned || approvedSlots,
         currentSlotProgress: q?.current_slot_progress || 0,
         approvedSlots,
         pendingSlots,
         paidSlots,
-        stageStatus: status
+        stageStatus: status,
+        totalLevelEarnedAmount,
+        eligibleIncentiveAmount,
+        canClaimLevel,
+        claimIneligibleReasons,
+        alreadyDecided,
+        decisionRecord: existingDecision,
+        nextLevelSummary: nextLvl
+          ? {
+              hasNextLevel: true,
+              nextLevelNumber: Number(nextLvl.level_number),
+              nextLevelName: nextLvl.name,
+              upgradeAmount: nextUpgradeAmt,
+              shoppingCashBenefit: Number(nextLvl.effective_shopping_cash || nextLvl.shopping_cash_amount || 0),
+              shoppingCashPercent: Number(nextLvl.shopping_cash_percent || 0),
+              mgCoinBenefit: Number(nextLvl.effective_mg_coins || nextLvl.mg_coin_amount || 0),
+              mgCoinPercent: Number(nextLvl.mg_coin_percent || 0),
+              roundTotalIncentive: Number(nextLvl.effective_round_incentive || nextLvl.round_total_incentive || nextLvl.total_level_incentive || 0),
+              referralRequirement: Number(nextLvl.referral_qualification_required ?? Number(nextLvl.level_number) * 3),
+              canChooseUpgrade,
+              upgradeRemainingToCentral,
+            }
+          : {
+              hasNextLevel: false,
+              nextLevelNumber: null,
+              nextLevelName: 'Max Level Reached (Level 7)',
+              upgradeAmount: 0,
+              shoppingCashBenefit: 0,
+              shoppingCashPercent: 0,
+              mgCoinBenefit: 0,
+              mgCoinPercent: 0,
+              roundTotalIncentive: 0,
+              referralRequirement: 0,
+              canChooseUpgrade: false,
+              upgradeRemainingToCentral: 0,
+            },
       };
     });
 
