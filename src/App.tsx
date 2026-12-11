@@ -11,15 +11,18 @@ import { CartPage } from './components/customer/CartPage';
 import { CheckoutFlow } from './components/customer/CheckoutFlow';
 import { OrderHistoryAndTracking } from './components/customer/OrderHistoryAndTracking';
 import { MgCoinWalletPage } from './components/customer/MgCoinWalletPage';
+import { ShoppingCashWalletPage } from './components/customer/ShoppingCashWalletPage';
 import { CustomerAccount } from './components/customer/CustomerAccount';
 import { PartnerDashboard } from './components/partner/PartnerDashboard';
 import { AdminPanel } from './components/admin/AdminPanel';
 import { PartnerShopsDirectory } from './components/customer/PartnerShopsDirectory';
 import { MgMembershipPortal } from './components/mg/MgMembershipPortal';
+import { MgIncentiveDedicatedPage } from './components/mg/MgIncentiveDedicatedPage';
 import { PartnerAuthGuard } from './components/common/PartnerAuthGuard';
 import { AdminAuthGuard } from './components/common/AdminAuthGuard';
 import { RoyalCelebrationModal, CelebrationData } from './components/common/RoyalCelebrationModal';
 import { IntroVideoModal } from './components/common/IntroVideoModal';
+import { LiveCreditCelebration } from './components/common/LiveCreditCelebration';
 import { StorageService, subscribe } from './services/storage';
 import { Product, WeightVariant, Coupon, Order, User } from './types';
 import { Store, Shield, TrendingUp, Sparkles, Heart, ExternalLink } from 'lucide-react';
@@ -36,6 +39,9 @@ export const getRouteFromPath = (pathname: string): string => {
   if (p === '/cart' || p.startsWith('/cart/')) return 'cart';
   if (p === '/checkout' || p.startsWith('/checkout/')) return 'checkout';
   if (p === '/orders' || p.startsWith('/orders/')) return 'orders';
+  if (p === '/shopping-cash' || p.startsWith('/shopping-cash/')) return 'shopping-cash';
+  if (p === '/mg-coins' || p.startsWith('/mg-coins/')) return 'mg-coins';
+  if (p === '/incentive' || p.startsWith('/incentive/')) return 'incentive';
   if (p === '/wallet' || p.startsWith('/wallet/')) return 'wallet';
   if (p === '/account' || p.startsWith('/account/')) return 'account';
   if (p === '/partner-shops' || p.startsWith('/partner-shops/')) return 'partner-shops';
@@ -65,6 +71,12 @@ export const getPathFromRoute = (route: string): string => {
       return '/checkout';
     case 'orders':
       return '/orders';
+    case 'shopping-cash':
+      return '/shopping-cash';
+    case 'mg-coins':
+      return '/mg-coins';
+    case 'incentive':
+      return '/incentive';
     case 'wallet':
       return '/wallet';
     case 'account':
@@ -145,16 +157,18 @@ export default function App() {
   const [globalCelebration, setGlobalCelebration] = useState<CelebrationData | null>(null);
   const [isCelebrationOpen, setIsCelebrationOpen] = useState(false);
 
-  // Intro Brand Video Modal State (Shows only once on initial website opening before login)
+  // Track previous route so Back from dedicated full-page wallet/incentive views returns smoothly
+  const [previousTab, setPreviousTab] = useState<string>('home');
+
+  // Intro Brand Video Modal State (V6.5: Plays on EVERY fresh browsing/PWA session when opening Home,
+  // even for logged-in users reopening the app; never replays within the same session!)
   const [showIntroVideo, setShowIntroVideo] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       try {
-        if (sessionStorage.getItem('magizh_intro_shown')) return false;
-        const customer = StorageService.getCustomerUser();
-        if (customer && !customer.isGuest && customer.id && customer.id !== 'cust-guest') {
-          return false;
-        }
+        if (sessionStorage.getItem('magizh_intro_shown_v65') === 'true') return false;
         const p = (window.location.pathname || '').toLowerCase();
+        const hasRefParam = Boolean(new URLSearchParams(window.location.search).get('ref'));
+        if (hasRefParam) return false;
         return p === '/' || p === '' || p === '/home';
       } catch {
         return false;
@@ -205,21 +219,28 @@ export default function App() {
   // Sync tab navigation with browser history & route-aware scroll restoration
   const navigateTo = (tab: string) => {
     // Protected tabs that strictly require customer login
-    const protectedTabs = ['wallet', 'orders', 'partner-shops'];
+    const protectedTabs = ['wallet', 'mg-coins', 'shopping-cash', 'incentive', 'orders', 'partner-shops'];
     if (protectedTabs.includes(tab) && !StorageService.isAuthenticated()) {
       setAuthModalOpen(true);
       return;
     }
 
-    setCurrentTab(tab);
-    const isMembershipMobile = tab === 'membership' && typeof window !== 'undefined' && window.innerWidth < 1024;
-    if (!isMembershipMobile) {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    if (tab !== currentTab) {
+      setPreviousTab(currentTab);
     }
+    setCurrentTab(tab);
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     const targetPath = getPathFromRoute(tab);
     if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
       window.history.pushState({ tab }, '', targetPath);
     }
+  };
+
+  const handleBackFromDedicatedPage = () => {
+    const fallback = previousTab && !['shopping-cash', 'mg-coins', 'incentive', 'wallet'].includes(previousTab)
+      ? previousTab
+      : 'home';
+    navigateTo(fallback);
   };
 
   // Browser Back / Forward Button Listener + Unified Navigation Event + Email Verification Link Handler
@@ -429,6 +450,57 @@ export default function App() {
           );
         }
         return <OrderHistoryAndTracking onContinueShopping={() => navigateTo('home')} />;
+      case 'shopping-cash':
+        if (!StorageService.isAuthenticated()) {
+          return (
+            <div className="max-w-md mx-auto my-12 p-6 sm:p-8 bg-white rounded-3xl border border-cream-300 text-center space-y-4 shadow-xl">
+              <h2 className="text-lg font-black text-darkbrown-900">Sign In to View Shopping Cash</h2>
+              <p className="text-xs text-gray-600">Sign in to inspect your Shopping Cash balance and Credit/Debit ledger.</p>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="w-full py-3 bg-magizh-800 hover:bg-magizh-900 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md"
+              >
+                Sign In
+              </button>
+            </div>
+          );
+        }
+        return (
+          <ShoppingCashWalletPage
+            onBack={handleBackFromDedicatedPage}
+            onStartShopping={() => navigateTo('home')}
+          />
+        );
+      case 'incentive': {
+        const activeUserForIncentive =
+          currentUser && currentUser.id && !currentUser.isGuest && currentUser.id !== 'cust-guest'
+            ? currentUser
+            : StorageService.getCurrentUser();
+        if (!StorageService.isAuthenticated()) {
+          return (
+            <div className="max-w-md mx-auto my-12 p-6 sm:p-8 bg-white rounded-3xl border border-cream-300 text-center space-y-4 shadow-xl">
+              <h2 className="text-lg font-black text-darkbrown-900">Sign In to View Incentive Dashboard</h2>
+              <p className="text-xs text-gray-600">Sign in to view your Total Earnings, Claims, and Central Withdrawal options.</p>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md"
+              >
+                Sign In
+              </button>
+            </div>
+          );
+        }
+        return (
+          <MgIncentiveDedicatedPage
+            shoppingUser={activeUserForIncentive}
+            onBack={handleBackFromDedicatedPage}
+            onNavigateMembershipPlans={() => navigateTo('membership')}
+          />
+        );
+      }
+      case 'mg-coins':
       case 'wallet':
         if (!StorageService.isAuthenticated()) {
           return (
@@ -450,8 +522,9 @@ export default function App() {
         }
         return (
           <MgCoinWalletPage
+            onBack={handleBackFromDedicatedPage}
             onStartShopping={() => navigateTo('home')}
-            onNavigateReferral={() => navigateTo('referral')}
+            onNavigateReferral={() => navigateTo('membership')}
           />
         );
       case 'membership':
@@ -547,9 +620,12 @@ export default function App() {
             onOpenWalletCard={(walletType) => {
               if (!StorageService.isAuthenticated()) {
                 setAuthModalOpen(true);
+              } else if (walletType === 'SHOPPING_CASH') {
+                navigateTo('shopping-cash');
+              } else if (walletType === 'MG_COIN') {
+                navigateTo('mg-coins');
               } else {
-                setPendingWalletFocus(walletType);
-                navigateTo('membership');
+                navigateTo('incentive');
               }
             }}
             onOpenAuth={() => setAuthModalOpen(true)}
@@ -693,7 +769,17 @@ export default function App() {
       />
 
       {/* Intro Brand Reveal Video Modal */}
-      {showIntroVideo && <IntroVideoModal onFinish={() => setShowIntroVideo(false)} />}
+      {showIntroVideo && (
+        <IntroVideoModal
+          onFinish={() => {
+            setShowIntroVideo(false);
+            if (currentTab !== 'home') navigateTo('home');
+          }}
+        />
+      )}
+
+      {/* V6.5 Real-Time Member Credit Celebration Popup (Authenticated Member ID only, non-blocking!) */}
+      {isCustomerRoute && <LiveCreditCelebration currentUser={currentUser} />}
 
       {/* Royal Celebration Modal */}
       <RoyalCelebrationModal

@@ -42,6 +42,10 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
 }) => {
   const [mgMember, setMgMember] = useState<MgMemberProfile | null>(null);
   const [incomeSummary, setIncomeSummary] = useState<IncomeDisplaySummary | null>(null);
+  const [dashboardWallets, setDashboardWallets] = useState<{ shoppingCash: number; mgCoins: number }>({
+    shoppingCash: 0,
+    mgCoins: 0,
+  });
   const [dashboardTotalEarnings, setDashboardTotalEarnings] = useState<number>(0);
   const [isLoadingBridge, setIsLoadingBridge] = useState(true);
   const [activeTab, setActiveTab] = useState<'plans' | 'membership' | 'wallets' | 'leveltracking'>(
@@ -100,6 +104,15 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
       if (data.success && data.hasMembershipProfile && data.member) {
         setMgMember(data.member);
         if (data.incomeSummary) setIncomeSummary(data.incomeSummary);
+        if (data.wallets) {
+          setDashboardWallets({
+            shoppingCash: Number(data.wallets.shoppingCashBalance || 0),
+            mgCoins: Number(data.wallets.mgCoinBalance || 0),
+          });
+          if (data.wallets.totalEarnings !== undefined) {
+            setDashboardTotalEarnings(Number(data.wallets.totalEarnings || 0));
+          }
+        }
         syncEditFields(data.member);
         fetchOwnBankAccounts(data.member.member_id);
         // Fetch authoritative Total Earnings from the exact same Incentive endpoint (ZERO duplicate calculation!)
@@ -497,36 +510,62 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         </div>
       </div>
 
-      {/* MEMBER DASHBOARD: SINGLE INCENTIVE CARD SHOWING ONLY TOTAL EARNINGS (ZERO CATEGORY DUPLICATION) */}
-      <div
-        data-testid="user-dashboard-incentive-summary"
-        onClick={() => setActiveTab('wallets')}
-        className="cursor-pointer bg-gradient-to-r from-emerald-900 via-darkbrown-900 to-magizh-900 text-white rounded-3xl border border-emerald-500/30 p-5 shadow-md hover:shadow-lg transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-      >
-        <div className="space-y-1">
+      {/* MEMBER DASHBOARD: 3 CLICKABLE WALLET CARDS (SHOPPING CASH | MG COIN | INCENTIVE) — EACH OPENS ITS OWN DEDICATED FULL PAGE! */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="membership-dashboard-wallet-cards">
+        <button
+          type="button"
+          data-testid="dashboard-card-shopping-cash"
+          onClick={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'shopping-cash' } }))}
+          className="text-left bg-gradient-to-br from-emerald-700 to-magizh-900 hover:from-emerald-800 hover:to-black text-white rounded-3xl border border-emerald-500/30 p-4 sm:p-5 shadow-md hover:shadow-lg transition-all space-y-1 cursor-pointer"
+        >
+          <span className="text-[11px] font-black uppercase tracking-widest text-emerald-200 block">
+            Shopping Cash
+          </span>
+          <div className="text-2xl sm:text-3xl font-mono font-black text-white">
+            ₹{Number(dashboardWallets.shoppingCash || 0).toLocaleString('en-IN')}
+          </div>
+          <p className="text-[11px] text-emerald-100/90">
+            Open full Shopping Cash ledger →
+          </p>
+        </button>
+
+        <button
+          type="button"
+          data-testid="dashboard-card-mg-coin"
+          onClick={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'mg-coins' } }))}
+          className="text-left bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white rounded-3xl border border-amber-400/40 p-4 sm:p-5 shadow-md hover:shadow-lg transition-all space-y-1 cursor-pointer"
+        >
+          <span className="text-[11px] font-black uppercase tracking-widest text-amber-100 block">
+            MG Coin
+          </span>
+          <div className="text-2xl sm:text-3xl font-mono font-black text-white">
+            {Number(dashboardWallets.mgCoins || 0).toLocaleString('en-IN')}{' '}
+            <span className="text-xs font-bold uppercase text-amber-100">Coins</span>
+          </div>
+          <p className="text-[11px] text-amber-100/90">
+            Open full MG Coin history →
+          </p>
+        </button>
+
+        <button
+          type="button"
+          data-testid="user-dashboard-incentive-summary"
+          onClick={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'incentive' } }))}
+          className="text-left bg-gradient-to-br from-emerald-900 via-darkbrown-900 to-black hover:from-emerald-950 hover:to-black text-white rounded-3xl border border-emerald-500/35 p-4 sm:p-5 shadow-md hover:shadow-lg transition-all space-y-1 cursor-pointer"
+        >
           <span className="text-[11px] font-black uppercase tracking-widest text-emerald-300 block">
             Incentive
           </span>
           <div data-testid="dashboard-total-earnings-amount" className="text-2xl sm:text-3xl font-mono font-black text-white">
             ₹{Number(dashboardTotalEarnings || 0).toLocaleString('en-IN')}
           </div>
-          <p className="text-xs text-cream-200">
-            Total Earnings • Tap to open your Incentive Dashboard, Claim options &amp; Withdrawal
+          <p className="text-[11px] text-cream-200">
+            Total Earnings • Open Incentive Page →
           </p>
-        </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setActiveTab('wallets');
-          }}
-          className="px-5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black transition-all shrink-0 self-start sm:self-center shadow-sm"
-        >
-          Open Incentive →
         </button>
       </div>
 
-      {/* 4 MAIN MG MEMBERSHIP SUB-TABS (MULTI-PLAN + REFERRALS + INCENTIVE + LEVEL TRACKING) */}
+      {/* 4 MAIN MG MEMBERSHIP SUB-TABS (MULTI-PLAN + REFERRALS + INCENTIVE FULL PAGE + LEVEL TRACKING) */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-cream-200 pb-3">
         <button
           type="button"
@@ -557,15 +596,11 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         <button
           type="button"
           data-testid="tab-incentive-main"
-          onClick={() => setActiveTab('wallets')}
-          className={`flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-black whitespace-nowrap transition-all ${
-            activeTab === 'wallets'
-              ? 'bg-emerald-800 text-white shadow-md'
-              : 'bg-white text-darkbrown-800 hover:bg-cream-100 border border-cream-200'
-          }`}
+          onClick={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'incentive' } }))}
+          className="flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-black whitespace-nowrap transition-all bg-white text-darkbrown-800 hover:bg-emerald-50 border border-emerald-200"
         >
-          <Wallet className="w-4 h-4 text-emerald-300" />
-          <span>3. Incentive</span>
+          <Wallet className="w-4 h-4 text-emerald-700" />
+          <span>3. Incentive ↗</span>
         </button>
 
         <button
@@ -588,23 +623,29 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
           memberId={mgMember.member_id}
           shoppingUser={shoppingUser}
           onRefreshParent={loadBridgeStatus}
-          onOpenWallets={() => setActiveTab('wallets')}
+          onOpenWallets={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'incentive' } }))}
         />
       )}
 
       {/* SUB-TAB 2: PLAN-WISE & 5-LEVEL REFERRAL HUB (WITH INDIVIDUAL CLAIM TO CENTRAL BALANCE) */}
       {activeTab === 'membership' && (
         <div className="space-y-6">
-          <ReferralHub user={mgMember} onOpenIncentive={() => setActiveTab('wallets')} />
+          <ReferralHub
+            user={mgMember}
+            onOpenIncentive={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'incentive' } }))}
+          />
         </div>
       )}
 
-      {/* SUB-TAB 3: LIVE INCENTIVE DASHBOARD, CLAIMS & CENTRAL MAIN WITHDRAWAL (MIN ₹1,000) */}
-      {activeTab === 'wallets' && <WalletsRewards user={mgMember} initialFilter={initialWalletFilter} />}
+      {/* SUB-TAB 3: FALLBACK INCENTIVE VIEW IF VISITED DIRECTLY */}
+      {activeTab === 'wallets' && <WalletsRewards user={mgMember} initialFilter={initialWalletFilter} hideTopWalletCards />}
 
-      {/* SUB-TAB 4: PLAN-WISE LEVEL TRACKING (CLAIM ONLY — NO PLAN-WISE WITHDRAWAL!) */}
+      {/* SUB-TAB 4: PLAN-WISE LEVEL TRACKING */}
       {activeTab === 'leveltracking' && (
-        <MgLevelTracking user={mgMember} onOpenIncentive={() => setActiveTab('wallets')} />
+        <MgLevelTracking
+          user={mgMember}
+          onOpenIncentive={() => window.dispatchEvent(new CustomEvent('magizh:navigate', { detail: { view: 'incentive' } }))}
+        />
       )}
     </div>
   );

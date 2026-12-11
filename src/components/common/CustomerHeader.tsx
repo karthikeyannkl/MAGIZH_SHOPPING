@@ -99,9 +99,11 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
           onClick={() => onNavigate('home')}
           className="flex items-center gap-1.5 sm:gap-2 cursor-pointer select-none group min-w-0 shrink"
         >
-          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-magizh-700 to-magizh-900 flex items-center justify-center text-white font-extrabold shadow-md border border-magizh-600/30 group-hover:scale-105 transition-transform shrink-0">
-            <span className="text-lg sm:text-xl">M</span>
-          </div>
+          <img
+            src="/magizh_logo.png"
+            alt="Magizh Logo"
+            className="h-9 sm:h-10 w-auto object-contain shrink-0 group-hover:scale-105 transition-transform"
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-1 sm:gap-1.5">
               <span className="font-extrabold text-base sm:text-lg tracking-tight text-magizh-900">

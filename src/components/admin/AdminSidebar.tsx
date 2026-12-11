@@ -234,9 +234,11 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
         {/* Brand Header */}
         <div className="p-4 border-b border-darkbrown-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-600 to-amber-500 flex items-center justify-center text-white font-black shadow-md">
-              M
-            </div>
+            <img
+              src="/magizh_logo.png"
+              alt="Magizh Logo"
+              className="h-9 w-auto object-contain shrink-0"
+            />
             <div>
               <h2 className="text-sm font-black text-white tracking-wide uppercase">Magizh Admin</h2>
               <p className="text-[10px] text-amber-400 font-semibold">Management Console</p>

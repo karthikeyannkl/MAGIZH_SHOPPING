@@ -65,9 +65,11 @@ export const Header: React.FC<HeaderProps> = ({ currentTab, onNavigate, onOpenAu
           onClick={() => onNavigate('home')} 
           className="flex items-center gap-2 cursor-pointer select-none group"
         >
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-magizh-700 to-magizh-900 flex items-center justify-center text-white font-extrabold shadow-md border border-magizh-600/30 group-hover:scale-105 transition-transform">
-            <span className="text-xl">M</span>
-          </div>
+          <img
+            src="/magizh_logo.png"
+            alt="Magizh Logo"
+            className="h-10 w-auto object-contain shrink-0 group-hover:scale-105 transition-transform"
+          />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="font-extrabold text-lg tracking-tight text-magizh-900">

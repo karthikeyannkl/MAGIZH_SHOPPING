@@ -32,7 +32,7 @@ interface HomePageProps {
   onNavigateCategory: (category: ProductCategory) => void;
   onNavigatePartnerShops?: () => void;
   onNavigateTab?: (tab: string) => void;
-  onOpenWalletCard?: (walletType: 'SHOPPING_CASH' | 'MG_COIN' | 'WITHDRAWAL_CASH') => void;
+  onOpenWalletCard?: (walletType: 'SHOPPING_CASH' | 'MG_COIN' | 'INCENTIVE') => void;
   onOpenAuth?: () => void;
 }
 
@@ -413,11 +413,12 @@ export const HomePage: React.FC<HomePageProps> = ({
               ID: {mgStatus.memberId}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-3 w-full">
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3 w-full" data-testid="home-dashboard-wallet-cards">
             {/* 1. SHOPPING CASH — GREEN */}
             <button
               type="button"
-              onClick={() => onOpenWalletCard ? onOpenWalletCard('SHOPPING_CASH') : onNavigateTab?.('membership')}
+              data-testid="home-card-shopping-cash"
+              onClick={() => (onOpenWalletCard ? onOpenWalletCard('SHOPPING_CASH') : onNavigateTab?.('shopping-cash'))}
               className="min-w-0 text-left bg-gradient-to-br from-emerald-600 to-emerald-800 hover:from-emerald-700 hover:to-emerald-900 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-emerald-500/40 transition-all active:scale-[0.98] cursor-pointer"
             >
               <div className="flex items-center justify-between gap-0.5">
@@ -427,7 +428,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <ShoppingBag className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-200 shrink-0 hidden min-[375px]:block" />
               </div>
               <div className="text-sm sm:text-xl font-black mt-1 font-mono truncate">
-                ₹{Number(mgStatus.wallets.shoppingCashBalance || 0).toLocaleString()}
+                ₹{Number(mgStatus.wallets.shoppingCashBalance || 0).toLocaleString('en-IN')}
               </div>
               <div className="text-[9px] sm:text-[10px] text-emerald-100/90 mt-0.5 truncate">
                 View Ledger →
@@ -437,7 +438,8 @@ export const HomePage: React.FC<HomePageProps> = ({
             {/* 2. MG COIN — ORANGE */}
             <button
               type="button"
-              onClick={() => onOpenWalletCard ? onOpenWalletCard('MG_COIN') : onNavigateTab?.('wallet')}
+              data-testid="home-card-mg-coin"
+              onClick={() => (onOpenWalletCard ? onOpenWalletCard('MG_COIN') : onNavigateTab?.('mg-coins'))}
               className="min-w-0 text-left bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-orange-400/40 transition-all active:scale-[0.98] cursor-pointer"
             >
               <div className="flex items-center justify-between gap-0.5">
@@ -447,30 +449,31 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <Coins className="w-3 h-3 sm:w-4 sm:h-4 text-amber-100 shrink-0" />
               </div>
               <div className="text-sm sm:text-xl font-black mt-1 font-mono truncate">
-                {Number(mgStatus.wallets.mgCoinBalance || 0).toLocaleString()}
+                {Number(mgStatus.wallets.mgCoinBalance || 0).toLocaleString('en-IN')}
               </div>
               <div className="text-[9px] sm:text-[10px] text-amber-100/90 mt-0.5 truncate">
                 Coins • History →
               </div>
             </button>
 
-            {/* 3. WITHDRAWAL CASH — DEEP BROWN */}
+            {/* 3. INCENTIVE — DEEP EMERALD/BROWN (SHOWS ONLY AUTHORITATIVE TOTAL EARNINGS; NO WITHDRAWAL CARD!) */}
             <button
               type="button"
-              onClick={() => onOpenWalletCard ? onOpenWalletCard('WITHDRAWAL_CASH') : onNavigateTab?.('membership')}
-              className="min-w-0 text-left bg-gradient-to-br from-darkbrown-900 to-darkbrown-800 hover:from-black hover:to-darkbrown-900 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-amber-500/30 transition-all active:scale-[0.98] cursor-pointer"
+              data-testid="home-card-incentive"
+              onClick={() => (onOpenWalletCard ? onOpenWalletCard('INCENTIVE') : onNavigateTab?.('incentive'))}
+              className="min-w-0 text-left bg-gradient-to-br from-darkbrown-900 to-emerald-950 hover:from-black hover:to-emerald-900 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-emerald-500/35 transition-all active:scale-[0.98] cursor-pointer"
             >
               <div className="flex items-center justify-between gap-0.5">
-                <span className="text-[8.5px] sm:text-xs font-extrabold uppercase tracking-tight text-amber-200 leading-tight whitespace-nowrap">
-                  Withdrawal
+                <span className="text-[8.5px] sm:text-xs font-extrabold uppercase tracking-tight text-emerald-300 leading-tight whitespace-nowrap">
+                  Incentive
                 </span>
-                <Wallet className="w-3 h-3 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
+                <Wallet className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-300 shrink-0" />
               </div>
               <div className="text-sm sm:text-xl font-black mt-1 font-mono truncate">
-                ₹{Number(mgStatus.wallets.withdrawalCashBalance || 0).toLocaleString()}
+                ₹{Number(mgStatus.wallets.totalEarnings ?? mgStatus.totalEarnings ?? 0).toLocaleString('en-IN')}
               </div>
-              <div className="text-[9px] sm:text-[10px] text-amber-200/90 mt-0.5 truncate">
-                Payouts →
+              <div className="text-[9px] sm:text-[10px] text-emerald-200/90 mt-0.5 truncate">
+                Total Earnings →
               </div>
             </button>
           </div>
@@ -483,7 +486,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-xs font-black text-darkbrown-900 truncate">
-                Unlock Shopping Cash, MG Coins &amp; Withdrawal Wallets
+                Unlock Shopping Cash, MG Coins &amp; Incentive Dashboard
               </p>
               <p className="text-[10px] sm:text-[11px] text-gray-600 truncate">
                 {isLoggedIn

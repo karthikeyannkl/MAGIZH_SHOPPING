@@ -60,13 +60,14 @@ export const IntroVideoModal: React.FC<IntroVideoModalProps> = ({ onFinish }) =>
 
   const handleComplete = () => {
     try {
-      sessionStorage.setItem('magizh_intro_shown', 'true');
+      sessionStorage.setItem('magizh_intro_shown_v65', 'true');
     } catch {}
     onFinish();
   };
 
   return (
     <div
+      data-testid="intro-video-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black overflow-hidden select-none"
       onClick={handleScreenTap}
     >
@@ -85,30 +86,46 @@ export const IntroVideoModal: React.FC<IntroVideoModalProps> = ({ onFinish }) =>
           preload="auto"
           onEnded={handleComplete}
           onError={handleComplete}
+          onStalled={() => {
+            if (!isPlaying) handleComplete();
+          }}
           className="w-full h-full object-contain bg-black max-h-screen"
         />
 
-        {/* Minimalist Sound Toggle Pill */}
-        {isPlaying && (
+        {/* Minimalist Sound Toggle + Safe Skip Fallback (never blocks access!) */}
+        <div className="absolute top-4 right-4 z-30 flex items-center gap-2">
+          {isPlaying && (
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              className="p-2 sm:px-3 sm:py-1.5 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-md text-xs font-bold border border-white/20 transition-all flex items-center gap-1.5 shadow-lg cursor-pointer"
+              aria-label="Sound Toggle"
+            >
+              {isMuted ? (
+                <>
+                  <VolumeX className="w-4 h-4 text-amber-400" />
+                  <span className="text-[11px] text-amber-200 font-bold">Unmute</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-4 h-4 text-emerald-400" />
+                  <span className="text-[11px] text-emerald-200 font-bold">Audio On</span>
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleToggleSound}
-            className="absolute top-4 right-4 z-30 p-2 sm:px-3 sm:py-1.5 rounded-full bg-black/60 hover:bg-black/80 text-white backdrop-blur-md text-xs font-bold border border-white/20 transition-all flex items-center gap-1.5 shadow-lg cursor-pointer"
-            aria-label="Sound Toggle"
+            data-testid="intro-video-skip-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleComplete();
+            }}
+            className="px-3 py-1.5 rounded-full bg-black/60 hover:bg-black/85 text-cream-100 backdrop-blur-md text-[11px] font-bold border border-white/20 transition-all shadow-lg cursor-pointer"
           >
-            {isMuted ? (
-              <>
-                <VolumeX className="w-4 h-4 text-amber-400" />
-                <span className="text-[11px] text-amber-200 font-bold">Unmute Audio</span>
-              </>
-            ) : (
-              <>
-                <Volume2 className="w-4 h-4 text-emerald-400" />
-                <span className="text-[11px] text-emerald-200 font-bold">Audio On</span>
-              </>
-            )}
+            Skip →
           </button>
-        )}
+        </div>
       </div>
     </div>
   );

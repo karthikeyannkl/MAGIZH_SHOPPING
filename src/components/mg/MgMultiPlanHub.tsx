@@ -23,6 +23,7 @@ import {
   Check,
 } from 'lucide-react';
 import { User as ShoppingUser } from '../../types';
+import { ActionFeedback, ActionFeedbackState } from '../common/ActionFeedback';
 
 interface MgMultiPlanHubProps {
   memberId: string;
@@ -79,6 +80,8 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   const [incentiveClaimsByRef, setIncentiveClaimsByRef] = useState<Record<string, any>>({});
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [paymentFeedback, setPaymentFeedback] = useState<ActionFeedbackState | null>(null);
+  const [levelActionFeedback, setLevelActionFeedback] = useState<ActionFeedbackState | null>(null);
 
   // V6.4 Plan-Specific Level Claim & Upgrade Confirmation Modal State
   const [levelClaimModal, setLevelClaimModal] = useState<{
@@ -164,7 +167,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Could not complete Level claim decision.');
       }
-      setStatusBanner({ text: data.message, type: 'success' });
+      setLevelActionFeedback({ status: 'success', message: data.message });
       setLevelClaimModal({
         open: false,
         loading: false,
@@ -177,7 +180,9 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
       });
       await loadMemberClaimMap();
       if (selectedPlanId) await loadSelectedPlanDetail(selectedPlanId);
+      await loadDashboard();
       if (onRefreshParent) onRefreshParent();
+      window.dispatchEvent(new CustomEvent('magizh:credit-refresh'));
     } catch (err: any) {
       setLevelClaimModal((prev) => ({
         ...prev,
@@ -283,10 +288,19 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   };
 
   useEffect(() => {
-    if (memberId) {
+    if (!memberId) return;
+    loadDashboard();
+    loadMemberClaimMap();
+    const onFocusOrCredit = () => {
       loadDashboard();
       loadMemberClaimMap();
-    }
+    };
+    window.addEventListener('focus', onFocusOrCredit);
+    window.addEventListener('magizh:credit-refresh', onFocusOrCredit);
+    return () => {
+      window.removeEventListener('focus', onFocusOrCredit);
+      window.removeEventListener('magizh:credit-refresh', onFocusOrCredit);
+    };
   }, [memberId]);
 
   // On mobile (<1024px), position directly at the Membership Plans heading when the 4-plan list renders
@@ -360,9 +374,14 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPlanId || !planDetail || !utr.trim()) return;
+    setPaymentFeedback(null);
+    if (!selectedPlanId || !planDetail) return;
+    if (!utr.trim()) {
+      setPaymentFeedback({ status: 'error', message: 'Please enter your UTR / Bank Transaction Reference Number.' });
+      return;
+    }
     if (!screenshotData) {
-      setStatusBanner({ text: 'Please upload your Payment Screenshot image file (PNG/JPG) before submitting.', type: 'error' });
+      setPaymentFeedback({ status: 'error', message: 'Payment proof is missing. Please upload your Payment Screenshot image file (PNG/JPG).' });
       return;
     }
     setSubmitting(true);
@@ -387,8 +406,12 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
         });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Could not submit plan payment.');
+        setPaymentFeedback({
+          status: 'pending',
+          message: `Awaiting Admin Approval — Payment submitted for "${planDetail.planInfo.planName}" (UTR: ${utr.trim()}). Next plan unlocks automatically after activation.`,
+        });
         setStatusBanner({
-          text: `Payment submitted for "${planDetail.planInfo.planName}" (UTR: ${utr.trim()}). Pending Admin verification — only this selected plan will activate upon approval.`,
+          text: `Payment Verification Pending — "${planDetail.planInfo.planName}" (UTR: ${utr.trim()}) submitted.`,
           type: 'success',
         });
       } else if (paymentActionMode === 'RENEW' && planDetail.enrollment?.enrollment_id) {
@@ -407,16 +430,15 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
         );
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Renewal submission failed.');
-        setStatusBanner({
-          text: `Renewal payment submitted for "${planDetail.planInfo.planName}". Past history & balances remain preserved.`,
-          type: 'success',
+        setPaymentFeedback({
+          status: 'pending',
+          message: `Awaiting Admin Approval — Renewal payment submitted for "${planDetail.planInfo.planName}".`,
         });
       }
-      setViewMode('DETAIL');
       await Promise.all([loadDashboard(), loadSelectedPlanDetail(selectedPlanId)]);
       if (onRefreshParent) onRefreshParent();
     } catch (err: any) {
-      setStatusBanner({ text: err.message || 'Payment submission failed.', type: 'error' });
+      setPaymentFeedback({ status: 'error', message: err.message || 'Payment submission failed.' });
     } finally {
       setSubmitting(false);
     }
@@ -661,7 +683,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
             </div>
 
             {/* Payment Proof Submission Form */}
-            <form onSubmit={handleSubmitPayment} className="space-y-4 border-t border-cream-200 pt-5">
+            <form onSubmit={handleSubmitPayment} noValidate className="space-y-4 border-t border-cream-200 pt-5">
               <h3 className="text-sm font-black text-darkbrown-900">Submit Payment Proof for {pInfo.planName}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -710,6 +732,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                 </button>
                 <button
                   type="submit"
+                  data-testid="submit-plan-payment-btn"
                   disabled={submitting}
                   className="px-6 py-3 rounded-xl bg-magizh-800 hover:bg-magizh-900 text-white font-black shadow-md disabled:opacity-50 flex items-center gap-2"
                 >
@@ -721,6 +744,11 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                   </span>
                 </button>
               </div>
+              <ActionFeedback
+                testId="plan-payment-inline-feedback"
+                feedback={paymentFeedback}
+                onDismiss={() => setPaymentFeedback(null)}
+              />
             </form>
           </div>
         </div>
@@ -1226,6 +1254,11 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                       )}
                     </div>
                   </div>
+                  <ActionFeedback
+                    testId="plan-level-inline-feedback"
+                    feedback={levelActionFeedback}
+                    onDismiss={() => setLevelActionFeedback(null)}
+                  />
 
                   {/* NEXT LEVEL SUMMARY INSIDE THIS PLAN */}
                   {activeLvlRow.nextLevelSummary?.hasNextLevel && (

@@ -12,9 +12,11 @@ export const CustomerFooter: React.FC<CustomerFooterProps> = ({ onNavigate }) =>
         {/* Brand Information */}
         <div className="space-y-3">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-magizh-800 text-white flex items-center justify-center font-black">
-              M
-            </div>
+            <img
+              src="/magizh_logo.png"
+              alt="Magizh Logo"
+              className="h-8 w-auto object-contain shrink-0"
+            />
             <span className="font-extrabold text-base tracking-tight text-magizh-900">
               MAGIZH SHOPPING
             </span>

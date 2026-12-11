@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { StorageService } from '../../services/storage';
 import { AdminScreenshotLightbox } from './AdminScreenshotLightbox';
+import { ActionFeedback } from '../common/ActionFeedback';
 
 export function getAdminAuthHeaders(): Record<string, string> {
   const token = StorageService.getAdminToken?.() || localStorage.getItem('magizh_admin_token') || '';
@@ -1549,6 +1550,11 @@ export const MgAdminUnifiedWithdrawals: React.FC<{
             </button>
           </div>
         </div>
+        <ActionFeedback
+          testId="admin-wd-config-inline-feedback"
+          feedback={wdCfgNotice ? { status: wdCfgNotice.type, message: wdCfgNotice.text } : null}
+          onDismiss={() => setWdCfgNotice(null)}
+        />
       </form>
 
       {/* V6.4 CENTRAL MAIN WITHDRAWAL REQUESTS */}

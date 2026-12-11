@@ -19,13 +19,19 @@ import {
   Check,
 } from 'lucide-react';
 import { UserProfile, MemberWallet, WalletTransaction } from '../../types/mg';
+import { ActionFeedback, ActionFeedbackState } from '../common/ActionFeedback';
 
 interface WalletsRewardsProps {
   user: UserProfile;
   initialFilter?: 'ALL' | 'SHOPPING_CASH' | 'MG_COIN' | 'WITHDRAWAL_CASH';
+  hideTopWalletCards?: boolean;
 }
 
-export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFilter = 'ALL' }) => {
+export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
+  user,
+  initialFilter = 'ALL',
+  hideTopWalletCards = false,
+}) => {
   const cleanMemberId = user.member_id || (user as any).memberId;
 
   const [wallet, setWallet] = useState<MemberWallet | null>(null);
@@ -53,6 +59,8 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const [ifsc, setIfsc] = useState(user.bank_ifsc || '');
   const [upiId, setUpiId] = useState(user.upi_id || '');
   const [isSubmittingChoice, setIsSubmittingChoice] = useState(false);
+  const [claimFeedbackByKey, setClaimFeedbackByKey] = useState<Record<string, ActionFeedbackState>>({});
+  const [withdrawFeedback, setWithdrawFeedback] = useState<ActionFeedbackState | null>(null);
   const [actionBanner, setActionBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   useEffect(() => {
@@ -116,6 +124,11 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
     const key = payload.sourceRefId || payload.claimCategory || 'ALL';
     setClaimingKey(key);
     setActionBanner(null);
+    setClaimFeedbackByKey((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     try {
       const res = await fetch('/api/mg/incentives/claim', {
         method: 'POST',
@@ -124,10 +137,16 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setActionBanner({ text: data.error || 'Could not claim incentive.', type: 'error' });
+        setClaimFeedbackByKey((prev) => ({
+          ...prev,
+          [key]: { status: 'error', message: data.error || 'Could not claim incentive.' },
+        }));
         return;
       }
-      setActionBanner({ text: data.message, type: 'success' });
+      setClaimFeedbackByKey((prev) => ({
+        ...prev,
+        [key]: { status: 'success', message: data.message || 'Claim Successful!' },
+      }));
       if (data.dashboard) {
         setIncentiveDash(data.dashboard);
         const newAvail = Number(data.dashboard.summary?.availableWithdrawalBalance || 0);
@@ -135,8 +154,12 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
       } else {
         fetchAllData();
       }
+      window.dispatchEvent(new CustomEvent('magizh:credit-refresh'));
     } catch (err: any) {
-      setActionBanner({ text: err.message || 'Network error while claiming.', type: 'error' });
+      setClaimFeedbackByKey((prev) => ({
+        ...prev,
+        [key]: { status: 'error', message: err.message || 'Network error while claiming.' },
+      }));
     } finally {
       setClaimingKey(null);
     }
@@ -198,6 +221,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
   const handleCentralSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionBanner(null);
+    setWithdrawFeedback(null);
 
     const requestedAmt = withdrawAmountInput.trim() === '' ? availableBal : Number(withdrawAmountInput);
     const idemKey = `CWM-${cleanMemberId}-${selectedMethod}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -220,18 +244,28 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setActionBanner({ text: data.error || 'Could not process central withdrawal request.', type: 'error' });
+        setWithdrawFeedback({
+          status: 'error',
+          message: data.error || 'Could not process central withdrawal request.',
+        });
         return;
       }
-      setActionBanner({ text: data.message, type: 'success' });
+      setWithdrawFeedback({
+        status: selectedMethod === 'BANK_PLUS_SHOPPING_CASH' ? 'pending' : 'success',
+        message: data.message,
+      });
       if (data.dashboard) {
         setIncentiveDash(data.dashboard);
         const rem = Number(data.dashboard.summary?.availableWithdrawalBalance || 0);
         setWithdrawAmountInput(rem >= minWithdrawalAmt ? String(rem) : '');
       }
       fetchAllData();
+      window.dispatchEvent(new CustomEvent('magizh:credit-refresh'));
     } catch (err: any) {
-      setActionBanner({ text: err.message || 'Network error.', type: 'error' });
+      setWithdrawFeedback({
+        status: 'error',
+        message: err.message || 'Network error.',
+      });
     } finally {
       setIsSubmittingChoice(false);
     }
@@ -245,7 +279,8 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
 
   return (
     <div className="space-y-6" data-testid="unified-incentive-dashboard">
-      {/* TOP 3 DASHBOARD CARDS: SHOPPING CASH, MG COIN BALANCE, AND INCENTIVE (STANDALONE WITHDRAWAL CASH REMOVED!) */}
+      {/* TOP 3 DASHBOARD CARDS (HIDDEN WHEN RENDERED ON DEDICATED /incentive FULL PAGE!) */}
+      {!hideTopWalletCards && (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* CARD 1: SHOPPING CASH */}
         <div
@@ -323,6 +358,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
           </span>
         </div>
       </div>
+      )}
 
       {/* STATUS NOTICE BANNER */}
       {actionBanner && (
@@ -497,6 +533,18 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
                             : 'Nothing to Claim'}
                         </span>
                       </button>
+                      <ActionFeedback
+                        compact
+                        testId={`claim-category-feedback-${cat.key}`}
+                        feedback={claimFeedbackByKey[cat.key] || null}
+                        onDismiss={() =>
+                          setClaimFeedbackByKey((prev) => {
+                            const next = { ...prev };
+                            delete next[cat.key];
+                            return next;
+                          })
+                        }
+                      />
                     </div>
                   );
                 })}
@@ -541,6 +589,19 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
                               {item.ineligibleReason}
                             </span>
                           )}
+                          <ActionFeedback
+                            compact
+                            className="mt-1.5"
+                            testId={`claim-item-feedback-${item.sourceRefId}`}
+                            feedback={claimFeedbackByKey[item.sourceRefId] || null}
+                            onDismiss={() =>
+                              setClaimFeedbackByKey((prev) => {
+                                const next = { ...prev };
+                                delete next[item.sourceRefId];
+                                return next;
+                              })
+                            }
+                          />
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
                           <span className="font-mono font-black text-sm text-emerald-800">
@@ -844,6 +905,12 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({ user, initialFil
                   </span>
                 </button>
               </div>
+              {/* INLINE ACTION FEEDBACK DIRECTLY BESIDE SUBMIT BUTTON (NO SCROLL TO TOP!) */}
+              <ActionFeedback
+                testId="central-withdrawal-inline-feedback"
+                feedback={withdrawFeedback}
+                onDismiss={() => setWithdrawFeedback(null)}
+              />
             </form>
           </div>
 
