@@ -70,6 +70,12 @@ export function initMgMembershipSchema() {
     db.run(sql10);
   }
 
+  const migration011Path = path.join(__dirname, '..', '..', 'migrations', '011_v6_5_live_credit_notifications.sql');
+  if (fs.existsSync(migration011Path)) {
+    const sql11 = fs.readFileSync(migration011Path, 'utf8');
+    db.run(sql11);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);

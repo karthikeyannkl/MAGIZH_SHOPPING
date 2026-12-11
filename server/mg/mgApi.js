@@ -76,9 +76,9 @@ mgApiRouter.get('/bridge/status/:shoppingUserId', (req, res) => {
     }
 
     const email = req.query.email ? String(req.query.email) : null;
-    const phone = req.query.phone ? String(req.query.phone) : null;
 
-    const member = membershipService.getMemberByShoppingUser(shoppingUserId, email, phone);
+    // V6.5 Security: Strictly resolve by authenticated shoppingUserId / email — NEVER by mobile alone!
+    const member = membershipService.getMemberByShoppingUser(shoppingUserId, email, null);
     if (!member) {
       return res.json({
         success: true,
@@ -90,12 +90,18 @@ mgApiRouter.get('/bridge/status/:shoppingUserId', (req, res) => {
     const wallets = mgWalletService.getWallets(member.member_id);
     const referral = referralService.getReferralSummary(member.member_id);
     const incomeSummary = buildIncomeDisplaySummary(member.member_id, wallets);
+    let totalEarnings = 0;
+    try {
+      const incDash = mgCentralIncentiveService.getIncentiveDashboard(member.member_id);
+      totalEarnings = Number(incDash?.summary?.totalEarned || 0);
+    } catch (_) {}
 
     return res.json({
       success: true,
       hasMembershipProfile: true,
       member,
-      wallets,
+      wallets: { ...wallets, totalEarnings },
+      totalEarnings,
       referral,
       incomeSummary
     });
@@ -2669,5 +2675,31 @@ mgApiRouter.put('/admin/withdrawal-config', requireUnifiedAdminAuth, (req, res) 
     res.json({ success: true, config, auditLogs, message: 'Central withdrawal configuration saved successfully (applies only to new transactions).' });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 17. V6.5 LIVE WALLET CREDIT & NOTIFICATION EVENTS (AUTHENTICATED MEMBER ONLY)
+// ===========================================================================
+mgApiRouter.get('/notifications/live-events/:memberId', (req, res) => {
+  try {
+    const cleanId = String(req.params.memberId || '').trim().toUpperCase();
+    const shoppingUserId = req.query.shoppingUserId ? String(req.query.shoppingUserId).trim() : null;
+    const limit = Number(req.query.limit) || 15;
+    const data = mgCentralIncentiveService.getLiveMemberCreditEvents(cleanId, { shoppingUserId, limit });
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(err.message.startsWith('Unauthorized') ? 403 : 400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/notifications/mark-seen', (req, res) => {
+  try {
+    const { memberId, eventKeys, shoppingUserId } = req.body || {};
+    if (!memberId) return res.status(400).json({ success: false, error: 'memberId is required.' });
+    const result = mgCentralIncentiveService.markMemberCreditEventsSeen(memberId, eventKeys || [], shoppingUserId || null);
+    res.json(result);
+  } catch (err) {
+    res.status(err.message.startsWith('Unauthorized') ? 403 : 400).json({ success: false, error: err.message });
   }
 });

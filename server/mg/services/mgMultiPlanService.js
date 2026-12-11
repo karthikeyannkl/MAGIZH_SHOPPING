@@ -685,50 +685,22 @@ export const mgMultiPlanService = {
         prerequisitePlanName: prevPlan.plan_name,
         prerequisiteStatus: statusLabel,
         progress: null,
-        reason: `Sequential plan rule: Complete "${prevPlan.plan_name}" first (Current status: ${statusLabel}) before activating "${targetPlan.plan_name}". Plans cannot be skipped.`
+        reason: `Sequential plan rule: Activate "${prevPlan.plan_name}" first (Current status: ${statusLabel}) before selecting "${targetPlan.plan_name}". Plans cannot be skipped.`
       };
     }
 
-    // Check existing Admin-configured Level 1 completion / upgrade condition for prerequisite plan
-    const eligL1 = this.checkPlanLevelEligibility(prevPlan.plan_id, prevEnr.enrollment_id, cleanMemberId, 1);
-    const hasApprovedUpgradeOrCompletion = (db.exec(
-      "SELECT COUNT(*) FROM mg_plan_upgrade_requests WHERE plan_id = ? AND enrollment_id = ? AND admin_review_status = 'APPROVED'",
-      [prevPlan.plan_id, prevEnr.enrollment_id]
-    )[0]?.values?.[0]?.[0] || 0) > 0;
-    const upgradedPastL1 = Number(prevEnr.current_level || 1) >= 2;
-    const isCompleted = prevEnr.enrollment_status === 'COMPLETED' || upgradedPastL1 || hasApprovedUpgradeOrCompletion || Boolean(eligL1?.isEligible);
-
-    if (!isCompleted) {
-      return {
-        isUnlocked: false,
-        sequenceNumber,
-        totalPlans: ordered.length,
-        prerequisitePlanId: prevPlan.plan_id,
-        prerequisitePlanName: prevPlan.plan_name,
-        prerequisiteStatus: 'IN_PROGRESS',
-        progress: {
-          completedSlots: eligL1?.completedSlots || 0,
-          requiredSlots: eligL1?.requiredSlots || 5,
-          completedReferrals: eligL1?.completedReferrals || 0,
-          requiredReferrals: eligL1?.requiredReferrals || 3
-        },
-        reason: `Sequential plan rule: "${prevPlan.plan_name}" completion/upgrade conditions are not yet met (Slots: ${eligL1?.completedSlots || 0}/${eligL1?.requiredSlots || 5}, Active Referrals: ${eligL1?.completedReferrals || 0}/${eligL1?.requiredReferrals || 3}). Complete "${prevPlan.plan_name}" before upgrading to "${targetPlan.plan_name}".`
-      };
-    }
-
+    // V6.5 Sequential Auto-Unlock Rule:
+    // As soon as the previous Plan's activation is successfully confirmed by the backend
+    // (enrollment_status IN ('ACTIVE', 'GRACE_PERIOD', 'COMPLETED')), automatically unlock
+    // the next Plan in sequence (Starter -> Growth -> Premium -> Elite) with ZERO manual Admin intervention!
     return {
       isUnlocked: true,
       sequenceNumber,
       totalPlans: ordered.length,
       prerequisitePlanId: prevPlan.plan_id,
       prerequisitePlanName: prevPlan.plan_name,
-      prerequisiteStatus: 'COMPLETED',
-      progress: {
-        completedSlots: eligL1?.completedSlots || 0,
-        requiredSlots: eligL1?.requiredSlots || 5,
-        completedReferrals: eligL1?.completedReferrals || 0,
-        requiredReferrals: eligL1?.requiredReferrals || 3
-      },
+      prerequisiteStatus: prevEnr.enrollment_status === 'COMPLETED' ? 'COMPLETED' : 'ACTIVATED',
+      progress: null,
       reason: null
     };
   },

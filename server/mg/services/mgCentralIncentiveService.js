@@ -2101,4 +2101,250 @@ export const mgCentralIncentiveService = {
       dashboard: this.getIncentiveDashboard(cleanId),
     };
   },
+
+  // ===========================================================================
+  // V6.5 LIVE WALLET CREDIT & NOTIFICATION EVENTS (RULES 10 & 11)
+  // Strictly scoped to authenticated Member ID — NEVER mobile, NEVER cross-member!
+  // Deduplicated persistently via mg_member_credit_notification_reads.
+  // ===========================================================================
+  getLiveMemberCreditEvents(memberId, { shoppingUserId = null, limit = 15 } = {}) {
+    const db = getDb();
+    if (!db) return { events: [], memberId: null };
+
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    if (!cleanId) return { events: [], memberId: null };
+
+    // Strict ownership verification when shoppingUserId is supplied
+    const member = membershipService.getUserProfile(cleanId);
+    if (!member) return { events: [], memberId: cleanId };
+    if (shoppingUserId && member.shopping_user_id && String(member.shopping_user_id) !== String(shoppingUserId)) {
+      throw new Error('Unauthorized: Member ID does not match authenticated user session.');
+    }
+
+    const seenRows = rowsToArr(
+      db.exec('SELECT event_key FROM mg_member_credit_notification_reads WHERE UPPER(member_id) = ?', [cleanId])
+    );
+    const seenSet = new Set(seenRows.map((r) => String(r.event_key)));
+
+    const events = [];
+
+    // 1. Unified Wallet Transactions (Shopping Cash, MG Coin, Withdrawal Cash — Credits AND Debits/Reversals)
+    const walletRows = rowsToArr(
+      db.exec(`
+        SELECT t.*, COALESCE(p.plan_name, '') AS plan_name
+        FROM mg_unified_wallet_transactions t
+        LEFT JOIN mg_membership_plans p ON p.plan_id = t.plan_id
+        WHERE UPPER(t.member_id) = ?
+          AND t.category NOT IN ('PLAN_REFERRAL_INCOME')
+        ORDER BY t.tx_id DESC
+        LIMIT 30
+      `, [cleanId])
+    );
+    for (const tx of walletRows) {
+      const eventKey = `WALLET_TX:${tx.tx_id}`;
+      if (seenSet.has(eventKey)) continue;
+      const amt = round2(tx.amount);
+      if (amt <= 0) continue;
+      const wType = String(tx.wallet_type || '').toUpperCase();
+      const tType = String(tx.type || '').toUpperCase();
+      const cat = String(tx.category || '').toUpperCase();
+      const isNegativeOrReversal =
+        tType === 'DEBIT' ||
+        cat.includes('REVERSAL') ||
+        cat.includes('REFUND') ||
+        cat.includes('FAIL') ||
+        cat.includes('DEDUCT') ||
+        cat.includes('REDEEM');
+
+      const isCoin = wType === 'MG_COIN';
+      const amtLabel = isCoin
+        ? `${amt.toLocaleString('en-IN')} MG Coins`
+        : `₹${amt.toLocaleString('en-IN')}`;
+      const walletLabel =
+        wType === 'SHOPPING_CASH'
+          ? 'Shopping Cash'
+          : wType === 'MG_COIN'
+          ? 'MG Coin'
+          : 'Incentive';
+
+      let title = '';
+      let kind = 'CREDIT_CELEBRATION';
+      if (isNegativeOrReversal) {
+        kind = 'INFO_ALERT';
+        if (cat.includes('REFUND') || cat.includes('REVERSAL')) {
+          title = `${walletLabel} Update: ${amtLabel} Reversed / Refunded`;
+        } else {
+          title = `${walletLabel} Debited: ${amtLabel}`;
+        }
+      } else {
+        kind = 'CREDIT_CELEBRATION';
+        if (isCoin) {
+          title = `Congratulations! ${amt.toLocaleString('en-IN')} MG Coins Added.`;
+        } else if (wType === 'SHOPPING_CASH') {
+          title = `Congratulations! ₹${amt.toLocaleString('en-IN')} Shopping Cash Credited.`;
+        } else {
+          title = `Congratulations! ₹${amt.toLocaleString('en-IN')} Credited.`;
+        }
+      }
+
+      events.push({
+        eventKey,
+        memberId: cleanId,
+        kind,
+        walletType: wType,
+        walletLabel,
+        direction: tType,
+        category: cat,
+        amount: amt,
+        amountLabel: amtLabel,
+        title,
+        description: tx.description || `${walletLabel} ${tType.toLowerCase()}`,
+        referenceId: tx.reference_id || `TX-${tx.tx_id}`,
+        balanceAfter: round2(tx.balance_after),
+        createdAt: tx.created_at,
+      });
+    }
+
+    // 2. Referral Income Credits (5-Level Referral Ledger)
+    const refRows = rowsToArr(
+      db.exec(`
+        SELECT l.*, COALESCE(p.plan_name, l.plan_id) AS plan_name, m.name AS source_member_name
+        FROM mg_five_level_referral_ledger l
+        LEFT JOIN mg_membership_plans p ON p.plan_id = l.plan_id
+        LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(l.source_member_id)
+        WHERE UPPER(l.beneficiary_member_id) = ? AND l.commission_status IN ('CREDITED', 'PAID') AND l.commission_amount > 0
+        ORDER BY l.ledger_id DESC
+        LIMIT 20
+      `, [cleanId])
+    );
+    for (const r of refRows) {
+      const eventKey = `REF_5LVL:${r.ledger_id}`;
+      if (seenSet.has(eventKey)) continue;
+      const amt = round2(r.commission_amount);
+      events.push({
+        eventKey,
+        memberId: cleanId,
+        kind: 'CREDIT_CELEBRATION',
+        walletType: 'INCENTIVE',
+        walletLabel: 'Referral Income',
+        direction: 'CREDIT',
+        category: 'REFERRAL_INCOME',
+        amount: amt,
+        amountLabel: `₹${amt.toLocaleString('en-IN')}`,
+        title: `Referral Income Received: ₹${amt.toLocaleString('en-IN')}.`,
+        description: `Level ${r.referral_level} (${r.commission_rate_percent || 0}%) from ${r.source_member_name || r.source_member_id} [${r.plan_name || 'Starter'}]`,
+        referenceId: `FIVE_LVL:${r.ledger_id}`,
+        balanceAfter: null,
+        createdAt: r.created_at,
+      });
+    }
+
+    // 3. Slot Release / Level Incentive Credits
+    const slotRows = rowsToArr(
+      db.exec(`
+        SELECT s.*, COALESCE(p.plan_name, s.plan_id) AS plan_name
+        FROM mg_plan_slot_records s
+        LEFT JOIN mg_membership_plans p ON p.plan_id = s.plan_id
+        WHERE UPPER(s.member_id) = ? AND UPPER(COALESCE(s.admin_review_status, 'APPROVED')) = 'APPROVED' AND s.incentive_amount > 0
+        ORDER BY s.slot_id DESC
+        LIMIT 20
+      `, [cleanId])
+    );
+    for (const s of slotRows) {
+      const eventKey = `PLAN_SLOT_NOTIF:${s.slot_id}`;
+      if (seenSet.has(eventKey)) continue;
+      const amt = round2(s.incentive_amount);
+      events.push({
+        eventKey,
+        memberId: cleanId,
+        kind: 'CREDIT_CELEBRATION',
+        walletType: 'INCENTIVE',
+        walletLabel: 'Level / Slot Incentive',
+        direction: 'CREDIT',
+        category: 'SLOT_INCENTIVE',
+        amount: amt,
+        amountLabel: `₹${amt.toLocaleString('en-IN')}`,
+        title: `Congratulations! ₹${amt.toLocaleString('en-IN')} Slot Incentive Unlocked.`,
+        description: `${s.plan_name || s.plan_id} — Level ${s.level_number} Slot ${s.slot_number} Completed`,
+        referenceId: `PLAN_SLOT:${s.slot_id}`,
+        balanceAfter: null,
+        createdAt: s.slot_opened_at || s.created_at,
+      });
+    }
+
+    // 4. Successful Plan Level Upgrades
+    const upgRows = rowsToArr(
+      db.exec(`
+        SELECT d.*, COALESCE(p.plan_name, d.plan_id) AS plan_name
+        FROM mg_plan_level_claim_decisions d
+        LEFT JOIN mg_membership_plans p ON p.plan_id = d.plan_id
+        WHERE UPPER(d.member_id) = ? AND d.decision_type = 'UPGRADE_NEXT_LEVEL'
+        ORDER BY d.decision_id DESC
+        LIMIT 10
+      `, [cleanId])
+    );
+    for (const u of upgRows) {
+      const eventKey = `PLAN_UPGRADE:${u.decision_id}`;
+      if (seenSet.has(eventKey)) continue;
+      events.push({
+        eventKey,
+        memberId: cleanId,
+        kind: 'CREDIT_CELEBRATION',
+        walletType: 'LEVEL_UPGRADE',
+        walletLabel: 'Level Upgrade',
+        direction: 'CREDIT',
+        category: 'LEVEL_UPGRADE',
+        amount: round2(u.upgrade_amount_allocated),
+        amountLabel: `Level ${u.next_level_number}`,
+        title: `Level Upgrade Successful – Level ${u.next_level_number}.`,
+        description: `${u.plan_name || u.plan_id} upgraded from Level ${u.level_number} to Level ${u.next_level_number}`,
+        referenceId: u.decision_tx_id,
+        balanceAfter: null,
+        createdAt: u.created_at,
+      });
+    }
+
+    // Sort newest-first, slice to limit, then return oldest-first so popups play in chronological order
+    events.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const latest = events.slice(0, Math.max(1, Number(limit) || 15)).reverse();
+
+    return { memberId: cleanId, events: latest };
+  },
+
+  markMemberCreditEventsSeen(memberId, eventKeys = [], shoppingUserId = null) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    if (!cleanId) throw new Error('Member ID is required.');
+
+    if (shoppingUserId) {
+      const member = membershipService.getUserProfile(cleanId);
+      if (member && member.shopping_user_id && String(member.shopping_user_id) !== String(shoppingUserId)) {
+        throw new Error('Unauthorized: Member ID does not match authenticated user session.');
+      }
+    }
+
+    const keys = Array.isArray(eventKeys)
+      ? eventKeys.map((k) => String(k || '').trim()).filter(Boolean)
+      : [];
+    if (keys.length === 0) return { success: true, markedCount: 0 };
+
+    const nowIso = new Date().toISOString();
+    db.run('BEGIN TRANSACTION');
+    try {
+      for (const key of keys) {
+        db.run(
+          'INSERT OR IGNORE INTO mg_member_credit_notification_reads (member_id, event_key, seen_at) VALUES (?, ?, ?)',
+          [cleanId, key, nowIso]
+        );
+      }
+      db.run('COMMIT');
+      persistDatabase();
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+
+    return { success: true, markedCount: keys.length };
+  },
 };

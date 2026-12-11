@@ -23,6 +23,7 @@ import { membershipService as mgMembershipService } from './mg/services/membersh
 import { referralService as mgReferralService } from './mg/services/referralService.js';
 import { mgWalletService } from './mg/services/mgWalletService.js';
 import { mgEmailService } from './mg/services/mgEmailService.js';
+import { mgCentralIncentiveService } from './mg/services/mgCentralIncentiveService.js';
 
 function enrichWithCanonicalMgIdentity(userObj, req) {
   if (!userObj) return userObj;
@@ -44,6 +45,11 @@ function enrichWithCanonicalMgIdentity(userObj, req) {
   }
   const wallets = mgWalletService.getWallets(mgMember.member_id);
   const transactions = mgWalletService.getTransactions(mgMember.member_id, 50);
+  let totalEarnings = 0;
+  try {
+    const incDash = mgCentralIncentiveService.getIncentiveDashboard(mgMember.member_id);
+    totalEarnings = Number(incDash?.summary?.totalEarned || 0);
+  } catch (_) {}
   return {
     ...userObj,
     isMgMember: true,
@@ -67,7 +73,8 @@ function enrichWithCanonicalMgIdentity(userObj, req) {
       shoppingCashBalance: Number(wallets?.shoppingCashBalance || 0),
       mgCoinBalance: Number(wallets?.mgCoinBalance || 0),
       withdrawalCashBalance: Number(wallets?.withdrawalCashBalance || 0),
-      lifetimeEarnings: Number(wallets?.lifetimeEarnings || 0)
+      lifetimeEarnings: Number(wallets?.lifetimeEarnings || 0),
+      totalEarnings
     },
     mgTransactions: transactions
   };
