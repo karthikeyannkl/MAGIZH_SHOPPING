@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, MemberWallet, WalletTransaction } from '../../types/mg';
 import { ActionFeedback, ActionFeedbackState } from '../common/ActionFeedback';
+import { FintechCountUp, RevealSection } from '../ui/MotionPrimitives';
 
 interface WalletsRewardsProps {
   user: UserProfile;
@@ -407,45 +408,51 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
 
             {/* THREE PRIMARY BALANCES: TOTAL EARNED / ALREADY CLAIMED-ALLOCATED / AVAILABLE WITHDRAWAL */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div className="p-4 rounded-2xl bg-darkbrown-900 text-white border border-darkbrown-800 space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 block">
+              <RevealSection delay={0}>
+              <div className="relative overflow-hidden p-4 sm:p-5 rounded-2xl fintech-mesh-obsidian text-white border border-emerald-500/25 shadow-fintech space-y-1.5 h-full">
+                <span className="text-[10px] font-black uppercase tracking-widest text-amber-300 block">
                   1. Total Earned
                 </span>
-                <div data-testid="balance-total-earned" className="text-2xl sm:text-3xl font-mono font-black text-white">
-                  ₹{Number(summary.totalEarned || 0).toLocaleString('en-IN')}
+                <div data-testid="balance-total-earned" className="text-2xl sm:text-3xl tabular-nums font-black text-white tracking-tight">
+                  <FintechCountUp value={Number(summary.totalEarned || 0)} prefix="₹" />
                 </div>
-                <p className="text-[11px] text-cream-200">
-                  Pending Claim (Unclaimed): <strong className="text-amber-300">₹{Number(summary.pendingClaim || 0).toLocaleString('en-IN')}</strong>
+                <p className="text-[11px] text-cream-200/90">
+                  Pending Claim (Unclaimed): <strong className="text-amber-300 tabular-nums">₹{Number(summary.pendingClaim || 0).toLocaleString('en-IN')}</strong>
                 </p>
               </div>
+              </RevealSection>
 
-              <div className="p-4 rounded-2xl bg-amber-50 border-2 border-amber-200 space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 block">
+              <RevealSection delay={0.06}>
+              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50/70 to-white border border-amber-300/80 shadow-soft space-y-1.5 h-full">
+                <span className="text-[10px] font-black uppercase tracking-widest text-amber-800 block">
                   2. Already Claimed / Allocated
                 </span>
-                <div data-testid="balance-already-claimed" className="text-2xl sm:text-3xl font-mono font-black text-amber-950">
-                  ₹{Number(summary.alreadyClaimedOrAllocated || 0).toLocaleString('en-IN')}
+                <div data-testid="balance-already-claimed" className="text-2xl sm:text-3xl tabular-nums font-black text-amber-950 tracking-tight">
+                  <FintechCountUp value={Number(summary.alreadyClaimedOrAllocated || 0)} prefix="₹" />
                 </div>
-                <p className="text-[11px] text-amber-900">
-                  Upgrade Alloc: <strong>₹{Number(summary.upgradeAllocated || 0).toLocaleString('en-IN')}</strong> • Pending WD:{' '}
-                  <strong>₹{Number(summary.pendingWithdrawal || 0).toLocaleString('en-IN')}</strong> • Paid:{' '}
-                  <strong>₹{Number(summary.paidAmount || 0).toLocaleString('en-IN')}</strong>
+                <p className="text-[11px] text-amber-900/90">
+                  Upgrade Alloc: <strong className="tabular-nums">₹{Number(summary.upgradeAllocated || 0).toLocaleString('en-IN')}</strong> • Pending WD:{' '}
+                  <strong className="tabular-nums">₹{Number(summary.pendingWithdrawal || 0).toLocaleString('en-IN')}</strong> • Paid:{' '}
+                  <strong className="tabular-nums">₹{Number(summary.paidAmount || 0).toLocaleString('en-IN')}</strong>
                 </p>
               </div>
+              </RevealSection>
 
-              <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">
+              <RevealSection delay={0.12}>
+              <div className="relative overflow-hidden p-4 sm:p-5 rounded-2xl fintech-mesh-emerald text-white border border-emerald-400/35 shadow-fintech space-y-1.5 h-full">
+                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-200 block">
                   3. Available Withdrawal
                 </span>
-                <div data-testid="balance-available-withdrawal" className="text-2xl sm:text-3xl font-mono font-black text-emerald-950">
-                  ₹{Number(summary.availableWithdrawalBalance || 0).toLocaleString('en-IN')}
+                <div data-testid="balance-available-withdrawal" className="text-2xl sm:text-3xl tabular-nums font-black text-white tracking-tight">
+                  <FintechCountUp value={Number(summary.availableWithdrawalBalance || 0)} prefix="₹" />
                 </div>
-                <p className="text-[11px] text-emerald-800">
+                <p className="text-[11px] text-emerald-100/95">
                   {availableBal >= 1000
                     ? '✓ Ready for Central Withdrawal (Min ₹1,000 met)'
                     : `Need ₹${Math.max(0, 1000 - availableBal).toLocaleString('en-IN')} more claimed to reach ₹1,000 minimum`}
                 </p>
               </div>
+              </RevealSection>
             </div>
 
             {/* 4 SEPARATE INCOME CATEGORIES WITH INDIVIDUAL CLAIM BUTTONS */}

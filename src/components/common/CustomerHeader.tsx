@@ -76,9 +76,9 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-cream-300 shadow-xs w-full max-w-full">
+    <header className="sticky top-0 z-40 fintech-glass border-b border-cream-300/90 shadow-nav-glass w-full max-w-full">
       {/* Top Brand Announcement Bar */}
-      <div className="bg-gradient-to-r from-magizh-900 via-magizh-800 to-darkbrown-900 text-white text-xs px-2.5 sm:px-3 py-1 sm:py-1.5 flex items-center justify-between overflow-hidden">
+      <div className="bg-gradient-to-r from-magizh-950 via-magizh-900 to-darkbrown-950 text-white text-xs px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-between overflow-hidden">
         <div className="flex items-center space-x-1.5 sm:space-x-2 min-w-0 flex-1 mr-2">
           <span className="bg-mgcoin-600 px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-bold uppercase tracking-wider shrink-0">
             MG Rewards
@@ -124,9 +124,9 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
           {/* Shopping Home Link (Desktop) */}
           <button
             onClick={() => onNavigate('home')}
-            className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold transition-colors border ${
+            className={`hidden md:inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 border ${
               currentTab === 'home'
-                ? 'bg-magizh-800 border-magizh-900 text-white'
+                ? 'bg-magizh-800 border-magizh-900 text-white shadow-sm'
                 : 'bg-cream-100 hover:bg-cream-200 border-cream-300 text-darkbrown-800'
             }`}
           >
@@ -137,9 +137,9 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
           {isLoggedIn && (
             <button
               onClick={() => onNavigate('orders')}
-              className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold transition-colors border ${
+              className={`hidden lg:inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 border ${
                 currentTab === 'orders'
-                  ? 'bg-magizh-800 border-magizh-900 text-white'
+                  ? 'bg-magizh-800 border-magizh-900 text-white shadow-sm'
                   : 'bg-cream-100 hover:bg-cream-200 border-cream-300 text-darkbrown-800'
               }`}
             >
@@ -153,7 +153,7 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
               if (!isLoggedIn) onOpenAuth();
               else onNavigate('membership');
             }}
-            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-xs font-bold transition-all border cursor-pointer ${
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 border cursor-pointer ${
               currentTab === 'membership' || currentTab === 'user'
                 ? 'bg-amber-600 border-amber-700 text-white shadow-sm'
                 : 'bg-gradient-to-r from-amber-50 to-amber-100 hover:from-amber-100 hover:to-amber-200 border-amber-300 text-amber-900 shadow-2xs'
@@ -170,14 +170,14 @@ export const CustomerHeader: React.FC<CustomerHeaderProps> = ({
               if (!isLoggedIn) onOpenAuth();
               else onNavigate('partner-shops');
             }}
-            className={`hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-colors border ${
+            className={`hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all duration-200 active:scale-95 border ${
               currentTab === 'partner-shops'
-                ? 'bg-blue-50 border-blue-300 text-blue-900'
+                ? 'bg-magizh-50 border-magizh-400 text-magizh-900 shadow-2xs'
                 : 'bg-cream-100 hover:bg-cream-200 border-cream-300 text-darkbrown-800'
             }`}
             title="Explore Local Partner Shops"
           >
-            <Store className="w-3.5 h-3.5 text-blue-700" />
+            <Store className="w-3.5 h-3.5 text-magizh-700" />
             <span>Partner Shops</span>
           </button>
 

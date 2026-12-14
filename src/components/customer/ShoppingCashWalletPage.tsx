@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { User } from '../../types';
+import { FintechCountUp, RevealSection, StaggerItem, m, smoothEase } from '../ui/MotionPrimitives';
 
 interface ShoppingCashWalletPageProps {
   onBack: () => void;
@@ -184,18 +185,20 @@ export const ShoppingCashWalletPage: React.FC<ShoppingCashWalletPageProps> = ({
       </div>
 
       {/* Hero Balance + Total Credits / Total Debits Summary */}
-      <div className="rounded-3xl bg-gradient-to-br from-magizh-800 via-magizh-900 to-emerald-950 text-white p-5 sm:p-7 shadow-lg border border-emerald-500/30 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <RevealSection>
+      <div className="relative overflow-hidden rounded-3xl fintech-mesh-emerald text-white p-5 sm:p-7 shadow-fintech border border-emerald-400/30 space-y-5">
+        <div aria-hidden="true" className="pointer-events-none absolute -top-12 -right-12 w-48 h-48 rounded-full bg-emerald-300/15 blur-3xl" />
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-emerald-300">
+            <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-emerald-200">
               <ShoppingBag className="w-4 h-4" />
               <span>Current Shopping Cash Balance</span>
             </div>
             <div
               data-testid="shopping-cash-balance-value"
-              className="text-3xl sm:text-5xl font-mono font-black tracking-tight text-white"
+              className="text-3xl sm:text-5xl tabular-nums font-black tracking-tight text-white"
             >
-              ₹{balance.toLocaleString('en-IN')}
+              <FintechCountUp value={balance} prefix="₹" />
             </div>
             <p className="text-xs text-emerald-100/90 max-w-md">
               Use up to 100% of eligible product value directly at checkout on Magizh Shopping.
@@ -203,27 +206,28 @@ export const ShoppingCashWalletPage: React.FC<ShoppingCashWalletPageProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:min-w-[260px]">
-            <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15">
-              <span className="text-[10px] font-bold uppercase text-emerald-200 block">Total Credits</span>
+            <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">Total Credits</span>
               <span
                 data-testid="shopping-cash-total-credits"
-                className="text-lg sm:text-xl font-mono font-black text-emerald-300 block mt-0.5"
+                className="text-lg sm:text-xl tabular-nums font-black text-emerald-300 block mt-0.5"
               >
-                +₹{totalCredits.toLocaleString('en-IN')}
+                <FintechCountUp value={totalCredits} prefix="+₹" />
               </span>
             </div>
-            <div className="p-3.5 rounded-2xl bg-white/10 border border-white/15">
-              <span className="text-[10px] font-bold uppercase text-rose-200 block">Total Debits</span>
+            <div className="p-3.5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-200 block">Total Debits</span>
               <span
                 data-testid="shopping-cash-total-debits"
-                className="text-lg sm:text-xl font-mono font-black text-rose-300 block mt-0.5"
+                className="text-lg sm:text-xl tabular-nums font-black text-rose-300 block mt-0.5"
               >
-                -₹{totalDebits.toLocaleString('en-IN')}
+                <FintechCountUp value={totalDebits} prefix="-₹" />
               </span>
             </div>
           </div>
         </div>
       </div>
+      </RevealSection>
 
       {errorMsg && (
         <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-900 text-xs font-bold">
@@ -277,13 +281,21 @@ export const ShoppingCashWalletPage: React.FC<ShoppingCashWalletPageProps> = ({
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5" data-testid="shopping-cash-tx-list">
-            {filteredTx.map((tx) => {
+          <m.div
+            key={filterType}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: smoothEase }}
+            className="space-y-2.5"
+            data-testid="shopping-cash-tx-list"
+          >
+            {filteredTx.map((tx, txIdx) => {
               const isCredit = tx.type === 'CREDIT';
               return (
-                <div
+                <StaggerItem
                   key={tx.id}
-                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  index={txIdx}
+                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-shadow hover:shadow-soft ${
                     isCredit ? 'bg-emerald-50/50 border-emerald-200' : 'bg-rose-50/40 border-rose-200'
                   }`}
                 >
@@ -344,10 +356,10 @@ export const ShoppingCashWalletPage: React.FC<ShoppingCashWalletPageProps> = ({
                       </span>
                     </div>
                   </div>
-                </div>
+                </StaggerItem>
               );
             })}
-          </div>
+          </m.div>
         )}
       </div>
     </div>

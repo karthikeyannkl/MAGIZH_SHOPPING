@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sparkles, X, Coins, ShoppingBag, Award, Info, Crown } from 'lucide-react';
+import { m, AnimatePresence, smoothEase } from '../ui/MotionPrimitives';
 import { StorageService, subscribe } from '../../services/storage';
 import { User } from '../../types';
 
@@ -21,14 +22,12 @@ export interface LiveCreditEvent {
 }
 
 const CONFETTI_PIECES = [
-  { left: '8%', bg: '#10B981', delay: '0ms', dur: '1.3s' },
-  { left: '18%', bg: '#F59E0B', delay: '120ms', dur: '1.5s' },
-  { left: '30%', bg: '#EA580C', delay: '60ms', dur: '1.2s' },
-  { left: '44%', bg: '#34D399', delay: '180ms', dur: '1.4s' },
-  { left: '58%', bg: '#FBBF24', delay: '90ms', dur: '1.35s' },
-  { left: '72%', bg: '#059669', delay: '150ms', dur: '1.45s' },
-  { left: '84%', bg: '#FB923C', delay: '40ms', dur: '1.25s' },
-  { left: '92%', bg: '#6EE7B7', delay: '200ms', dur: '1.5s' },
+  { left: '12%', bg: '#10B981', delay: 0.04, dur: 1.15, rot: 140 },
+  { left: '28%', bg: '#F59E0B', delay: 0.1, dur: 1.25, rot: -160 },
+  { left: '46%', bg: '#34D399', delay: 0.06, dur: 1.1, rot: 190 },
+  { left: '64%', bg: '#FBBF24', delay: 0.14, dur: 1.3, rot: -120 },
+  { left: '78%', bg: '#EA580C', delay: 0.08, dur: 1.2, rot: 150 },
+  { left: '90%', bg: '#6EE7B7', delay: 0.16, dur: 1.25, rot: -180 },
 ];
 
 export const LiveCreditCelebration: React.FC<{ currentUser: User }> = ({ currentUser }) => {
@@ -178,121 +177,122 @@ export const LiveCreditCelebration: React.FC<{ currentUser: User }> = ({ current
     return () => window.clearTimeout(t);
   }, [activeEvent?.eventKey]);
 
-  if (!activeEvent) return null;
-
-  const isCelebration = activeEvent.kind === 'CREDIT_CELEBRATION';
+  const isCelebration = activeEvent?.kind === 'CREDIT_CELEBRATION';
   const Icon =
     !isCelebration
       ? Info
-      : activeEvent.walletType === 'MG_COIN'
+      : activeEvent?.walletType === 'MG_COIN'
       ? Coins
-      : activeEvent.walletType === 'SHOPPING_CASH'
+      : activeEvent?.walletType === 'SHOPPING_CASH'
       ? ShoppingBag
-      : activeEvent.walletType === 'LEVEL_UPGRADE'
+      : activeEvent?.walletType === 'LEVEL_UPGRADE'
       ? Crown
       : Award;
 
   return (
-    <div
-      data-testid="live-credit-celebration-popup"
-      data-event-key={activeEvent.eventKey}
-      data-event-kind={activeEvent.kind}
-      className="fixed top-16 sm:top-20 right-3 left-3 sm:left-auto sm:right-5 z-[60] pointer-events-none flex justify-center sm:justify-end"
-    >
-      <style>{`
-        @keyframes mgConfettiFall {
-          0% { transform: translateY(-8px) rotate(0deg); opacity: 1; }
-          100% { transform: translateY(88px) rotate(260deg); opacity: 0; }
-        }
-        @keyframes mgToastPop {
-          0% { transform: translateY(-12px) scale(0.96); opacity: 0; }
-          100% { transform: translateY(0) scale(1); opacity: 1; }
-        }
-      `}</style>
-      <div
-        style={{ animation: 'mgToastPop 240ms ease-out forwards' }}
-        className={`pointer-events-auto relative overflow-hidden w-full max-w-sm rounded-3xl shadow-2xl border-2 p-4 ${
-          isCelebration
-            ? 'bg-gradient-to-br from-emerald-900 via-magizh-900 to-darkbrown-900 text-white border-amber-400/70'
-            : 'bg-white text-darkbrown-900 border-amber-300'
-        }`}
-      >
-        {/* Lightweight CSS Confetti Burst for Positive Credits Only */}
-        {isCelebration && (
-          <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-            {CONFETTI_PIECES.map((c, idx) => (
-              <span
-                key={idx}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: c.left,
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '2px',
-                  backgroundColor: c.bg,
-                  animation: `mgConfettiFall ${c.dur} ease-out ${c.delay} 2 forwards`,
-                }}
-              />
-            ))}
-          </div>
-        )}
-
-        <div className="relative z-10 flex items-start gap-3">
-          <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-md ${
+    <AnimatePresence>
+      {activeEvent && (
+        <div
+          key={activeEvent.eventKey}
+          data-testid="live-credit-celebration-popup"
+          data-event-key={activeEvent.eventKey}
+          data-event-kind={activeEvent.kind}
+          className="fixed top-16 sm:top-20 right-3 left-3 sm:left-auto sm:right-5 z-[60] pointer-events-none flex justify-center sm:justify-end"
+        >
+          <m.div
+            initial={{ opacity: 0, y: -14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.97 }}
+            transition={{ duration: 0.28, ease: smoothEase }}
+            className={`pointer-events-auto relative overflow-hidden w-full max-w-sm rounded-3xl shadow-fintech border-2 p-4 ${
               isCelebration
-                ? 'bg-gradient-to-br from-amber-400 to-orange-500 text-darkbrown-950'
-                : 'bg-amber-100 text-amber-800'
+                ? 'fintech-mesh-obsidian text-white border-amber-400/70'
+                : 'bg-white/95 backdrop-blur-md text-darkbrown-900 border-amber-300'
             }`}
           >
-            <Icon className="w-5 h-5" />
-          </div>
+            {/* Restrained single-shot micro-confetti burst (respects prefers-reduced-motion via MotionConfig) */}
+            {isCelebration && (
+              <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
+                {CONFETTI_PIECES.map((c, idx) => (
+                  <m.span
+                    key={idx}
+                    initial={{ y: -6, opacity: 0.9, rotate: 0 }}
+                    animate={{ y: 78, opacity: 0, rotate: c.rot }}
+                    transition={{ duration: c.dur, delay: c.delay, ease: 'easeOut' }}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: c.left,
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '2px',
+                      backgroundColor: c.bg,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
 
-          <div className="flex-1 min-w-0 space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+            <div className="relative z-10 flex items-start gap-3">
+              <m.div
+                initial={{ scale: 0.8, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ duration: 0.26, delay: 0.06, ease: smoothEase }}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-md ${
                   isCelebration
-                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
-                    : 'bg-amber-100 text-amber-900'
+                    ? 'bg-gradient-to-br from-amber-400 to-orange-500 text-darkbrown-950'
+                    : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {isCelebration && <Sparkles className="w-3 h-3 text-amber-300" />}
-                <span>{activeEvent.walletLabel}</span>
-              </span>
-              <button
-                type="button"
-                data-testid="dismiss-credit-popup-btn"
-                onClick={() => setActiveEvent(null)}
-                aria-label="Close notification"
-                className={`p-1 rounded-full transition-colors ${
-                  isCelebration ? 'hover:bg-white/15 text-cream-200' : 'hover:bg-cream-200 text-gray-500'
-                }`}
-              >
-                <X className="w-4 h-4" />
-              </button>
+                <Icon className="w-5 h-5" />
+              </m.div>
+
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                      isCelebration
+                        ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {isCelebration && <Sparkles className="w-3 h-3 text-amber-300" />}
+                    <span>{activeEvent.walletLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="dismiss-credit-popup-btn"
+                    onClick={() => setActiveEvent(null)}
+                    aria-label="Close notification"
+                    className={`p-1 rounded-full transition-colors ${
+                      isCelebration ? 'hover:bg-white/15 text-cream-200' : 'hover:bg-cream-200 text-gray-500'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <h4 className={`text-sm font-black leading-snug ${isCelebration ? 'text-white' : 'text-darkbrown-900'}`}>
+                  {activeEvent.title}
+                </h4>
+
+                <p className={`text-[11px] leading-snug break-words ${isCelebration ? 'text-cream-200' : 'text-gray-600'}`}>
+                  {activeEvent.description}
+                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px]">
+                  <span className={`font-mono font-black tabular-nums ${isCelebration ? 'text-amber-300' : 'text-darkbrown-800'}`}>
+                    {activeEvent.amountLabel}
+                  </span>
+                  <span className={`font-mono ${isCelebration ? 'text-emerald-200/80' : 'text-gray-400'}`}>
+                    Ref: {activeEvent.referenceId}
+                  </span>
+                </div>
+              </div>
             </div>
-
-            <h4 className={`text-sm font-black leading-snug ${isCelebration ? 'text-white' : 'text-darkbrown-900'}`}>
-              {activeEvent.title}
-            </h4>
-
-            <p className={`text-[11px] leading-snug break-words ${isCelebration ? 'text-cream-200' : 'text-gray-600'}`}>
-              {activeEvent.description}
-            </p>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px]">
-              <span className={`font-mono font-black ${isCelebration ? 'text-amber-300' : 'text-darkbrown-800'}`}>
-                {activeEvent.amountLabel}
-              </span>
-              <span className={`font-mono ${isCelebration ? 'text-emerald-200/80' : 'text-gray-400'}`}>
-                Ref: {activeEvent.referenceId}
-              </span>
-            </div>
-          </div>
+          </m.div>
         </div>
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 };

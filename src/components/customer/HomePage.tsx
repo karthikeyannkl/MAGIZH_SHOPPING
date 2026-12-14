@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { Product, ProductCategory, WeightVariant, CategoryInfo, PromotionalBanner } from '../../types';
+import { FintechInteractiveCard, FintechCountUp, RevealSection, StaggerItem, m, smoothEase } from '../ui/MotionPrimitives';
 
 interface HomePageProps {
   onSelectProduct: (product: Product) => void;
@@ -403,79 +404,90 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* THREE AUTHORITATIVE MG WALLET CARDS (ONE HORIZONTAL ROW ON MOBILE & DESKTOP — IMMEDIATELY ABOVE FESTIVAL BANNER) */}
       {isLoggedIn && mgStatus?.isMgMember && mgStatus?.wallets ? (
-        <section aria-label="MG Member Three Wallets" className="space-y-1.5">
+        <section aria-label="MG Member Three Wallets" className="space-y-2">
           <div className="flex items-center justify-between px-0.5 text-[10px] sm:text-xs">
-            <span className="font-black text-darkbrown-900 flex items-center gap-1.5">
-              <Crown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="font-extrabold text-darkbrown-900 flex items-center gap-1.5 tracking-tight">
+              <span className="w-5 h-5 rounded-lg bg-amber-100 border border-amber-300/80 flex items-center justify-center">
+                <Crown className="w-3 h-3 text-amber-700 shrink-0" />
+              </span>
               <span>My MG Wallets</span>
             </span>
-            <span className="font-mono font-black text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
+            <span className="font-mono font-black text-amber-950 bg-gradient-to-r from-amber-100 to-orange-100 border border-amber-300/80 px-2.5 py-0.5 rounded-full shadow-2xs">
               ID: {mgStatus.memberId}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-3 w-full" data-testid="home-dashboard-wallet-cards">
-            {/* 1. SHOPPING CASH — GREEN */}
-            <button
-              type="button"
+          <div className="grid grid-cols-3 gap-2 sm:gap-3.5 w-full" data-testid="home-dashboard-wallet-cards">
+            {/* 1. SHOPPING CASH — EMERALD FINTECH MESH */}
+            <FintechInteractiveCard
               data-testid="home-card-shopping-cash"
+              delay={0}
               onClick={() => (onOpenWalletCard ? onOpenWalletCard('SHOPPING_CASH') : onNavigateTab?.('shopping-cash'))}
-              className="min-w-0 text-left bg-gradient-to-br from-emerald-600 to-emerald-800 hover:from-emerald-700 hover:to-emerald-900 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-emerald-500/40 transition-all active:scale-[0.98] cursor-pointer"
+              className="min-w-0 fintech-mesh-emerald text-white rounded-2xl sm:rounded-3xl p-2.5 sm:p-4.5 shadow-fintech border border-emerald-400/30"
             >
-              <div className="flex items-center justify-between gap-0.5">
-                <span className="text-[8.5px] sm:text-xs font-extrabold uppercase tracking-tight text-emerald-100 leading-tight whitespace-nowrap">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[8.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-100/95 leading-tight whitespace-nowrap">
                   Shopping Cash
                 </span>
-                <ShoppingBag className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-200 shrink-0 hidden min-[375px]:block" />
+                <span className="hidden min-[375px]:flex w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-white/15 backdrop-blur-sm border border-white/20 items-center justify-center shrink-0">
+                  <ShoppingBag className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-100" />
+                </span>
               </div>
-              <div className="text-sm sm:text-xl font-black mt-1 font-mono truncate">
-                ₹{Number(mgStatus.wallets.shoppingCashBalance || 0).toLocaleString('en-IN')}
+              <div className="text-sm sm:text-2xl font-black mt-1.5 sm:mt-2 tabular-nums tracking-tight truncate">
+                <FintechCountUp value={Number(mgStatus.wallets.shoppingCashBalance || 0)} prefix="₹" />
               </div>
-              <div className="text-[9px] sm:text-[10px] text-emerald-100/90 mt-0.5 truncate">
-                View Ledger →
+              <div className="text-[9px] sm:text-[11px] font-semibold text-emerald-100/90 mt-1 flex items-center gap-0.5 truncate">
+                <span>View Ledger</span>
+                <ChevronRight className="w-3 h-3 shrink-0 group-hover:translate-x-0.5 transition-transform" />
               </div>
-            </button>
+            </FintechInteractiveCard>
 
-            {/* 2. MG COIN — ORANGE */}
-            <button
-              type="button"
+            {/* 2. MG COIN — AMBER/DARK ORANGE FINTECH MESH */}
+            <FintechInteractiveCard
               data-testid="home-card-mg-coin"
+              delay={0.06}
               onClick={() => (onOpenWalletCard ? onOpenWalletCard('MG_COIN') : onNavigateTab?.('mg-coins'))}
-              className="min-w-0 text-left bg-gradient-to-br from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-orange-400/40 transition-all active:scale-[0.98] cursor-pointer"
+              className="min-w-0 fintech-mesh-orange text-white rounded-2xl sm:rounded-3xl p-2.5 sm:p-4.5 shadow-fintech-orange border border-amber-300/35"
             >
-              <div className="flex items-center justify-between gap-0.5">
-                <span className="text-[8.5px] sm:text-xs font-extrabold uppercase tracking-tight text-amber-100 leading-tight whitespace-nowrap">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[8.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-50/95 leading-tight whitespace-nowrap">
                   MG Coin
                 </span>
-                <Coins className="w-3 h-3 sm:w-4 sm:h-4 text-amber-100 shrink-0" />
+                <span className="hidden min-[375px]:flex w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-white/15 backdrop-blur-sm border border-white/20 items-center justify-center shrink-0">
+                  <Coins className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-100" />
+                </span>
               </div>
-              <div className="text-sm sm:text-xl font-black mt-1 font-mono truncate">
-                {Number(mgStatus.wallets.mgCoinBalance || 0).toLocaleString('en-IN')}
+              <div className="text-sm sm:text-2xl font-black mt-1.5 sm:mt-2 tabular-nums tracking-tight truncate">
+                <FintechCountUp value={Number(mgStatus.wallets.mgCoinBalance || 0)} />
               </div>
-              <div className="text-[9px] sm:text-[10px] text-amber-100/90 mt-0.5 truncate">
-                Coins • History →
+              <div className="text-[9px] sm:text-[11px] font-semibold text-amber-50/90 mt-1 flex items-center gap-0.5 truncate">
+                <span>Coins &bull; History</span>
+                <ChevronRight className="w-3 h-3 shrink-0 group-hover:translate-x-0.5 transition-transform" />
               </div>
-            </button>
+            </FintechInteractiveCard>
 
-            {/* 3. INCENTIVE — DEEP EMERALD/BROWN (SHOWS ONLY AUTHORITATIVE TOTAL EARNINGS; NO WITHDRAWAL CARD!) */}
-            <button
-              type="button"
+            {/* 3. INCENTIVE — DEEP EMERALD/OBSIDIAN FINTECH MESH (TOTAL EARNINGS ONLY) */}
+            <FintechInteractiveCard
               data-testid="home-card-incentive"
+              delay={0.12}
               onClick={() => (onOpenWalletCard ? onOpenWalletCard('INCENTIVE') : onNavigateTab?.('incentive'))}
-              className="min-w-0 text-left bg-gradient-to-br from-darkbrown-900 to-emerald-950 hover:from-black hover:to-emerald-900 text-white rounded-2xl p-2 sm:p-4 shadow-md border border-emerald-500/35 transition-all active:scale-[0.98] cursor-pointer"
+              className="min-w-0 fintech-mesh-obsidian text-white rounded-2xl sm:rounded-3xl p-2.5 sm:p-4.5 shadow-fintech border border-emerald-400/25"
             >
-              <div className="flex items-center justify-between gap-0.5">
-                <span className="text-[8.5px] sm:text-xs font-extrabold uppercase tracking-tight text-emerald-300 leading-tight whitespace-nowrap">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[8.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 leading-tight whitespace-nowrap">
                   Incentive
                 </span>
-                <Wallet className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-300 shrink-0" />
+                <span className="hidden min-[375px]:flex w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-emerald-400/15 backdrop-blur-sm border border-emerald-400/25 items-center justify-center shrink-0">
+                  <Wallet className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-300" />
+                </span>
               </div>
-              <div className="text-sm sm:text-xl font-black mt-1 font-mono truncate">
-                ₹{Number(mgStatus.wallets.totalEarnings ?? mgStatus.totalEarnings ?? 0).toLocaleString('en-IN')}
+              <div className="text-sm sm:text-2xl font-black mt-1.5 sm:mt-2 tabular-nums tracking-tight truncate">
+                <FintechCountUp value={Number(mgStatus.wallets.totalEarnings ?? mgStatus.totalEarnings ?? 0)} prefix="₹" />
               </div>
-              <div className="text-[9px] sm:text-[10px] text-emerald-200/90 mt-0.5 truncate">
-                Total Earnings →
+              <div className="text-[9px] sm:text-[11px] font-semibold text-emerald-200/90 mt-1 flex items-center gap-0.5 truncate">
+                <span>Total Earnings</span>
+                <ChevronRight className="w-3 h-3 shrink-0 group-hover:translate-x-0.5 transition-transform" />
               </div>
-            </button>
+            </FintechInteractiveCard>
           </div>
         </section>
       ) : (
@@ -626,19 +638,20 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* Local Partner Shops Spotlight Card */}
       {onNavigatePartnerShops && (
-        <div className="bg-gradient-to-r from-blue-950 via-blue-900 to-indigo-950 text-white rounded-3xl p-4 sm:p-5 shadow-card border border-blue-700/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <RevealSection delay={0.08}>
+        <div className="fintech-mesh-obsidian text-white rounded-3xl p-4 sm:p-5 shadow-fintech border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center text-blue-200 border border-white/20 shrink-0">
+            <div className="w-12 h-12 rounded-2xl bg-white/10 backdrop-blur-md flex items-center justify-center text-amber-300 border border-white/15 shrink-0 shadow-inner">
               <Store className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-sm sm:text-base">Shop In-Store at Local Partner Outlets</h3>
-                <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-extrabold text-sm sm:text-base tracking-tight">Shop In-Store at Local Partner Outlets</h3>
+                <span className="bg-amber-400/20 text-amber-200 border border-amber-400/35 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
                   1 MG Coin = ₹1
                 </span>
               </div>
-              <p className="text-xs text-blue-200 mt-0.5">
+              <p className="text-xs text-cream-200/90 mt-0.5 leading-relaxed">
                 Visit approved grocery, organic &amp; millet partner shops in Chennai, Coimbatore &amp; Madurai. Pay up to 50% of your bill using MG Coins directly at the store counter!
               </p>
             </div>
@@ -646,12 +659,13 @@ export const HomePage: React.FC<HomePageProps> = ({
 
           <button
             onClick={onNavigatePartnerShops}
-            className="bg-white hover:bg-cream-100 text-blue-950 font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-md transition-all flex items-center gap-1.5 shrink-0 self-start sm:self-center"
+            className="bg-white hover:bg-cream-100 text-magizh-950 font-extrabold text-xs px-4 py-2.5 rounded-xl shadow-md transition-all hover:-translate-y-0.5 active:scale-95 flex items-center gap-1.5 shrink-0 self-start sm:self-center cursor-pointer"
           >
             <span>Explore Partner Shops</span>
-            <ChevronRight className="w-4 h-4 text-blue-900" />
+            <ChevronRight className="w-4 h-4 text-magizh-800" />
           </button>
         </div>
+        </RevealSection>
       )}
 
       {/* Dynamic Category Icons Carousel (CMS Synced) */}
@@ -673,13 +687,13 @@ export const HomePage: React.FC<HomePageProps> = ({
           )}
         </div>
 
-        <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none snap-x">
+        <div className="flex gap-2.5 overflow-x-auto pb-2 no-scrollbar snap-x">
           <button
             onClick={() => setSelectedCategory('All')}
-            className={`shrink-0 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all border snap-start ${
+            className={`shrink-0 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-200 border snap-start active:scale-95 ${
               selectedCategory === 'All'
                 ? 'bg-magizh-800 text-white border-magizh-800 shadow-md'
-                : 'bg-white text-darkbrown-900 border-cream-300 hover:border-magizh-300'
+                : 'bg-white text-darkbrown-900 border-cream-300 hover:border-magizh-300 hover:-translate-y-0.5'
             }`}
           >
             <span>All Items</span>
@@ -693,10 +707,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <button
                   key={cat.id}
                   onClick={() => setSelectedCategory(cat.name)}
-                  className={`shrink-0 flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition-all border snap-start ${
+                  className={`shrink-0 flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition-all duration-200 border snap-start active:scale-95 ${
                     isSelected
-                      ? 'bg-magizh-800 text-white border-magizh-800 shadow-md scale-102'
-                      : 'bg-white text-darkbrown-900 border-cream-300 hover:border-magizh-300'
+                      ? 'bg-magizh-800 text-white border-magizh-800 shadow-md'
+                      : 'bg-white text-darkbrown-900 border-cream-300 hover:border-magizh-300 hover:-translate-y-0.5'
                   }`}
                 >
                   <span className="text-base">{cat.icon || '🌾'}</span>
@@ -830,8 +844,14 @@ export const HomePage: React.FC<HomePageProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {sortedProducts.map((product) => {
+        <m.div
+          key={`${selectedCategory}-${activeTab}-${sortBy}`}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: smoothEase }}
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4"
+        >
+          {sortedProducts.map((product, prodIdx) => {
             const activeVariant = selectedVariants[product.id] || product.variants[0];
             const discountPercent =
               activeVariant.originalPrice > activeVariant.price
@@ -843,10 +863,12 @@ export const HomePage: React.FC<HomePageProps> = ({
             const estCoinsEarned = Math.floor(activeVariant.price * (rewardRate / 100));
 
             return (
-              <div
+              <StaggerItem
                 key={product.id}
+                index={prodIdx}
+                hoverLift
                 onClick={() => onSelectProduct(product)}
-                className="bg-white rounded-2xl border border-cream-300 hover:border-magizh-500/50 shadow-soft hover:shadow-card transition-all duration-200 flex flex-col justify-between overflow-hidden group cursor-pointer"
+                className="bg-white rounded-2xl sm:rounded-3xl border border-cream-300/90 hover:border-magizh-400/70 shadow-soft hover:shadow-card-hover transition-shadow duration-300 flex flex-col justify-between overflow-hidden group cursor-pointer"
               >
                 <div>
                   {/* Image Container with Badges */}
@@ -854,7 +876,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     <img
                       src={product.images[0] || 'https://images.unsplash.com/photo-1612927601601-6638404737ce?auto=format&fit=crop&w=800&q=80'}
                       alt={product.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.06]"
                       loading="lazy"
                     />
 
@@ -979,10 +1001,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                     </>
                   )}
                 </div>
-              </div>
+              </StaggerItem>
             );
           })}
-        </div>
+        </m.div>
       )}
     </div>
   );

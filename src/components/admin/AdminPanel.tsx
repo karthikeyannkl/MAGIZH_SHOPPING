@@ -55,6 +55,7 @@ import {
 import { AdminSidebar, AdminTab } from './AdminSidebar';
 import { MgAdminConsole } from '../mg/MgAdminConsole';
 import { ImageGalleryModal } from './ImageGalleryModal';
+import { m, smoothEase } from '../ui/MotionPrimitives';
 import { StorageService, subscribe } from '../../services/storage';
 import {
   calculateMaxRedemption,
@@ -108,7 +109,7 @@ export const AdminPanel: React.FC = () => {
         'dashboard', 'orders', 'membership', 'leveltracking',
         'mg_dashboard', 'mg_plans', 'mg_approvals', 'mg_members', 'mg_referrals',
         'mg_levels', 'mg_seniority', 'mg_incentives', 'mg_wallets',
-        'mg_withdrawals', 'mg_bank_details', 'mg_email_settings', 'mg_reports_settings',
+        'mg_withdrawals', 'mg_bank_details', 'mg_email_settings', 'mg_reports_settings', 'mg_company_account',
         'products', 'categories', 'gallery', 'banners', 'customers',
         'coins', 'payments', 'partners', 'inventory', 'reports', 'settings', 'database'
       ];
@@ -1961,12 +1962,19 @@ export const AdminPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Dynamic View Content Area */}
-        <div className="flex-1 p-3 sm:p-6 space-y-6 overflow-y-auto">
+        {/* Dynamic View Content Area with Subtle Panel Transition */}
+        <m.div
+          key={activeSidebarTab}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: smoothEase }}
+          className="flex-1 p-3 sm:p-6 space-y-6 overflow-y-auto"
+        >
           {/* 0. EXECUTIVE DASHBOARD & LIVE STATS */}
           {activeSidebarTab === 'dashboard' && (
             <div className="space-y-6 animate-in fade-in">
-              <div className="bg-gradient-to-r from-darkbrown-900 via-darkbrown-950 to-amber-950 text-white rounded-3xl p-5 sm:p-7 shadow-xl border border-amber-900/40 relative overflow-hidden">
+              <div className="fintech-mesh-obsidian text-white rounded-3xl p-5 sm:p-7 shadow-fintech border border-emerald-500/25 relative overflow-hidden">
+                <div aria-hidden="true" className="pointer-events-none absolute -top-12 -right-12 w-56 h-56 rounded-full bg-amber-500/15 blur-3xl" />
                 <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full text-xs font-black uppercase tracking-wider mb-2">
@@ -1981,7 +1989,7 @@ export const AdminPanel: React.FC = () => {
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       onClick={() => handleSelectSidebarTab('orders')}
-                      className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center gap-1.5"
+                      className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold rounded-xl shadow-md hover:-translate-y-0.5 active:scale-95 transition-all flex items-center gap-1.5"
                     >
                       <ShoppingBag className="w-4 h-4" />
                       <span>View Orders ({newOrdersCount} New)</span>
@@ -1991,7 +1999,7 @@ export const AdminPanel: React.FC = () => {
                         handleSelectSidebarTab('products');
                         handleOpenAddProduct();
                       }}
-                      className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center gap-1.5"
+                      className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold rounded-xl shadow-md hover:-translate-y-0.5 active:scale-95 transition-all flex items-center gap-1.5"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Add Product</span>
@@ -6741,7 +6749,7 @@ export const AdminPanel: React.FC = () => {
           </div>
         </div>
       )}
-        </div>
+        </m.div>
       </div>
 
       {/* Reusable Image Gallery Modal */}

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Home, Grid, ShoppingBag, Coins, User as UserIcon, Store, BarChart2, Shield, Share2, PackageCheck, Crown } from 'lucide-react';
+import { m } from '../ui/MotionPrimitives';
 import { UserRole } from '../../types';
 
 interface BottomNavProps {
@@ -53,37 +54,44 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const tabs = getTabs();
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-cream-300 py-1.5 px-2 md:hidden shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
+    <nav className="fixed bottom-0 left-0 right-0 z-40 fintech-glass border-t border-cream-300/90 py-1.5 px-2 md:hidden shadow-[0_-8px_24px_-6px_rgba(56,34,15,0.12)]">
       <div className="flex items-center justify-around max-w-lg mx-auto">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = currentTab === tab.id;
 
           return (
-            <button
+            <m.button
               key={tab.id}
+              type="button"
+              whileTap={{ scale: 0.92 }}
               onClick={() => onNavigate(tab.id)}
-              className={`relative flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-all duration-150 ${
+              className={`relative flex flex-col items-center justify-center py-1 px-2.5 rounded-2xl transition-colors duration-200 ${
                 isActive
-                  ? 'text-magizh-800 font-bold scale-105'
+                  ? 'text-magizh-800 font-bold bg-magizh-50/90'
                   : 'text-darkbrown-700/70 hover:text-darkbrown-900 font-medium'
               }`}
             >
               <div className="relative">
-                <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.5px] text-magizh-800' : 'stroke-[1.8px]'}`} />
+                <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.4px] text-magizh-800' : 'stroke-[1.8px]'}`} />
                 {typeof tab.badge === 'number' && tab.badge > 0 && (
-                  <span className="absolute -top-1.5 -right-2 bg-mgcoin-600 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full min-w-4 text-center shadow-sm">
+                  <span className="absolute -top-1.5 -right-2 bg-gradient-to-r from-mgcoin-500 to-mgcoin-600 text-white text-[9px] font-black tabular-nums px-1.5 py-0.2 rounded-full min-w-4 text-center shadow-sm ring-1 ring-white">
                     {tab.badge > 999 ? '999+' : tab.badge}
                   </span>
                 )}
               </div>
-              <span className={`text-[10px] mt-0.5 tracking-tight ${isActive ? 'font-bold text-magizh-900' : ''}`}>
+              <span className={`text-[10px] mt-0.5 tracking-tight ${isActive ? 'font-extrabold text-magizh-900' : ''}`}>
                 {tab.label}
               </span>
               {isActive && (
-                <span className="w-1.5 h-1.5 rounded-full bg-magizh-700 mt-0.5" />
+                <m.span
+                  initial={{ scaleX: 0, opacity: 0 }}
+                  animate={{ scaleX: 1, opacity: 1 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="w-5 h-0.5 rounded-full bg-magizh-700 mt-0.5 origin-center"
+                />
               )}
-            </button>
+            </m.button>
           );
         })}
       </div>

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { CoinRuleConfig, User } from '../../types';
+import { FintechCountUp, RevealSection, StaggerItem, m, smoothEase } from '../ui/MotionPrimitives';
 
 interface MgCoinWalletPageProps {
   onBack?: () => void;
@@ -279,51 +280,54 @@ export const MgCoinWalletPage: React.FC<MgCoinWalletPageProps> = ({
       </div>
 
       {/* Hero Balance + Total Credited / Debited */}
-      <div className="rounded-3xl bg-gradient-to-br from-mgcoin-700 via-mgcoin-600 to-amber-700 text-white p-5 sm:p-7 shadow-lg border border-amber-400/40 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <RevealSection>
+      <div className="relative overflow-hidden rounded-3xl fintech-mesh-orange text-white p-5 sm:p-7 shadow-fintech-orange border border-amber-300/35 space-y-4">
+        <div aria-hidden="true" className="pointer-events-none absolute -top-12 -right-12 w-48 h-48 rounded-full bg-amber-200/20 blur-3xl" />
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-200">
+            <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-100">
               <Coins className="w-4 h-4" />
               <span>Current MG Coin Balance</span>
             </div>
             <div className="flex items-baseline gap-2 flex-wrap">
               <span
                 data-testid="mg-coin-balance-value"
-                className="text-3xl sm:text-5xl font-mono font-black tracking-tight text-white"
+                className="text-3xl sm:text-5xl tabular-nums font-black tracking-tight text-white"
               >
-                {balance.toLocaleString('en-IN')}
+                <FintechCountUp value={balance} />
               </span>
               <span className="text-sm sm:text-base font-bold text-amber-100">
                 MG Coins (= ₹{balance.toLocaleString('en-IN')})
               </span>
             </div>
-            <p className="text-xs text-amber-100/90 max-w-md">
+            <p className="text-xs text-amber-50/90 max-w-md">
               Redeem up to {rules.maxRedemptionCapPercentage}% of eligible product value directly at checkout.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:min-w-[260px]">
-            <div className="p-3.5 rounded-2xl bg-black/20 border border-white/15">
-              <span className="text-[10px] font-bold uppercase text-emerald-200 block">Total Coins Credited</span>
+            <div className="p-3.5 rounded-2xl bg-black/20 backdrop-blur-md border border-white/20">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">Total Coins Credited</span>
               <span
                 data-testid="mg-coin-total-credited"
-                className="text-lg sm:text-xl font-mono font-black text-emerald-300 block mt-0.5"
+                className="text-lg sm:text-xl tabular-nums font-black text-emerald-300 block mt-0.5"
               >
-                +{totals.totalCredited.toLocaleString('en-IN')}
+                <FintechCountUp value={totals.totalCredited} prefix="+" />
               </span>
             </div>
-            <div className="p-3.5 rounded-2xl bg-black/20 border border-white/15">
-              <span className="text-[10px] font-bold uppercase text-rose-200 block">Total Coins Debited</span>
+            <div className="p-3.5 rounded-2xl bg-black/20 backdrop-blur-md border border-white/20">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-200 block">Total Coins Debited</span>
               <span
                 data-testid="mg-coin-total-debited"
-                className="text-lg sm:text-xl font-mono font-black text-rose-200 block mt-0.5"
+                className="text-lg sm:text-xl tabular-nums font-black text-rose-200 block mt-0.5"
               >
-                -{totals.totalDebited.toLocaleString('en-IN')}
+                <FintechCountUp value={totals.totalDebited} prefix="-" />
               </span>
             </div>
           </div>
         </div>
       </div>
+      </RevealSection>
 
       {/* Category Breakdown Cards: Purchase / Referral / Membership / Redemptions */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
@@ -421,13 +425,21 @@ export const MgCoinWalletPage: React.FC<MgCoinWalletPageProps> = ({
             </button>
           </div>
         ) : (
-          <div className="space-y-2.5" data-testid="mg-coin-tx-list">
-            {filteredTx.map((tx) => {
+          <m.div
+            key={filterBucket}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: smoothEase }}
+            className="space-y-2.5"
+            data-testid="mg-coin-tx-list"
+          >
+            {filteredTx.map((tx, txIdx) => {
               const isCredit = tx.direction === 'CREDIT';
               return (
-                <div
+                <StaggerItem
                   key={tx.id}
-                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  index={txIdx}
+                  className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-shadow hover:shadow-soft ${
                     isCredit ? 'bg-emerald-50/45 border-emerald-200' : 'bg-rose-50/45 border-rose-200'
                   }`}
                 >
@@ -483,10 +495,10 @@ export const MgCoinWalletPage: React.FC<MgCoinWalletPageProps> = ({
                       Bal: {tx.balanceAfter.toLocaleString('en-IN')} MG
                     </span>
                   </div>
-                </div>
+                </StaggerItem>
               );
             })}
-          </div>
+          </m.div>
         )}
       </div>
     </div>

@@ -49,6 +49,7 @@ export type AdminTab =
   | 'mg_bank_details'
   | 'mg_email_settings'
   | 'mg_reports_settings'
+  | 'mg_company_account'
   | 'products'
   | 'categories'
   | 'gallery'
@@ -115,6 +116,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     { id: 'mg_bank_details', label: 'Bank Details', icon: Landmark },
     { id: 'mg_email_settings', label: 'Email Settings & Logs', icon: Mail },
     { id: 'mg_reports_settings', label: 'Reports & Settings', icon: FileBarChart2 },
+    { id: 'mg_company_account', label: 'Company Account (MG786369)', icon: Landmark },
   ];
 
   const topMenuItems = [
@@ -266,10 +268,10 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
                   onSelectTab(item.id);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all duration-150 active:scale-[0.98] ${
                   isActive
                     ? 'bg-gradient-to-r from-amber-600 to-amber-700 text-white font-extrabold shadow-md'
-                    : 'text-gray-300 hover:bg-darkbrown-800/80 hover:text-white'
+                    : 'text-gray-300 hover:bg-darkbrown-800/80 hover:text-white hover:translate-x-0.5'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -372,10 +374,10 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
                   onSelectTab(item.id);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all duration-150 active:scale-[0.98] ${
                   isActive
                     ? 'bg-gradient-to-r from-amber-600 to-amber-700 text-white font-extrabold shadow-md'
-                    : 'text-gray-300 hover:bg-darkbrown-800/80 hover:text-white'
+                    : 'text-gray-300 hover:bg-darkbrown-800/80 hover:text-white hover:translate-x-0.5'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">

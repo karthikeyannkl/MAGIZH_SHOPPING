@@ -11,6 +11,7 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive 
   const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
   const [plans, setPlans] = useState<any[]>([]);
   const [referralData, setReferralData] = useState<any | null>(null);
+  const [planWiseQualification, setPlanWiseQualification] = useState<any | null>(null);
   const [allFiveLevelLedger, setAllFiveLevelLedger] = useState<any[]>([]);
   const [planScopedData, setPlanScopedData] = useState<any | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -72,6 +73,7 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive 
       const data = await res.json();
       if (data.success) {
         if (Array.isArray(data.plans)) setPlans(data.plans);
+        if (data.planWiseQualification) setPlanWiseQualification(data.planWiseQualification);
         if (data.scope === 'ALL') {
           setReferralData(data.referral);
           setAllFiveLevelLedger(data.fiveLevelLedger || []);
@@ -199,6 +201,113 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive 
           )}
         </div>
       </div>
+
+      {/* V6.6 PLAN-WISE DIRECT REFERRAL QUALIFICATION MATRIX (ONE NETWORK, INDEPENDENT PLAN COUNTS: L1=3..L7=21) */}
+      {planWiseQualification && Array.isArray(planWiseQualification.plans) && (
+        <div
+          data-testid="plan-wise-referral-qualification-matrix"
+          className="bg-white rounded-3xl border border-cream-300/90 p-4 sm:p-5 shadow-soft space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+            <div>
+              <h4 className="text-sm sm:text-base font-black text-darkbrown-900 flex items-center gap-2">
+                <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>Plan-Wise Direct Referral Qualification (L1–L7)</span>
+              </h4>
+              <p className="text-[11px] text-gray-600 mt-0.5">
+                One common Referral Network ({planWiseQualification.totalDirectReferrals} total direct referrals) evaluated independently by each Plan activated (L1: 3, L2: 6, L3: 9, L4: 12, L5: 15, L6: 18, L7: 21).
+              </p>
+            </div>
+            <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-auto shrink-0">
+              Independent Per Plan
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {planWiseQualification.plans.map((pq: any) => (
+              <div
+                key={pq.planId}
+                data-testid={`plan-ref-qual-${pq.planCode}`}
+                className={`rounded-2xl p-3.5 border space-y-2.5 ${
+                  pq.sponsorHasPlanActive
+                    ? 'bg-gradient-to-b from-emerald-50/40 to-white border-emerald-200'
+                    : 'bg-cream-50/70 border-cream-300'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs sm:text-sm font-black text-darkbrown-900">{pq.planName}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cream-200 text-darkbrown-800">
+                        {pq.durationLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-600 mt-0.5">
+                      Same-Plan Active Direct Referrals:{' '}
+                      <strong className="font-mono text-darkbrown-900" data-testid={`plan-ref-count-${pq.planCode}`}>
+                        {pq.activeDirectCount}
+                      </strong>{' '}
+                      / 21
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[10px] font-black px-2 py-0.5 rounded-full border shrink-0 ${
+                      pq.sponsorHasPlanActive
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : 'bg-amber-100 text-amber-900 border-amber-300'
+                    }`}
+                  >
+                    {pq.sponsorHasPlanActive ? 'Plan Active' : 'Activate Plan to Earn'}
+                  </span>
+                </div>
+
+                {/* Progress bar toward 21 direct referrals */}
+                <div className="w-full h-2 rounded-full bg-cream-200 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-magizh-700 transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.round((Number(pq.activeDirectCount || 0) / 21) * 100))}%` }}
+                  />
+                </div>
+
+                {/* L1 - L7 Qualification Pills */}
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {(pq.levels || []).map((lv: any) => (
+                    <div
+                      key={lv.level}
+                      title={`Level ${lv.level}: Requires ${lv.required} active direct referrals in ${pq.planName} (${lv.current}/${lv.required})`}
+                      className={`py-1 rounded-lg border text-[9px] sm:text-[10px] font-black leading-tight ${
+                        lv.qualified
+                          ? 'bg-emerald-700 text-white border-emerald-800'
+                          : lv.countMet
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-white text-gray-400 border-cream-200'
+                      }`}
+                    >
+                      <div>L{lv.level}</div>
+                      <div className="font-mono text-[8.5px] opacity-90">{lv.required}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="text-[10px] font-bold text-gray-600 flex items-center justify-between gap-2">
+                  <span>
+                    {pq.qualifiedMaxLevel > 0
+                      ? `✓ Qualified: L1–L${pq.qualifiedMaxLevel}`
+                      : pq.countQualifiedMaxLevel > 0
+                      ? `Count met for L1–L${pq.countQualifiedMaxLevel} (activate ${pq.planName} to qualify)`
+                      : `No level qualified yet (need ${pq.nextTargetRequired} in ${pq.planName})`}
+                  </span>
+                  {pq.nextTargetLevel && (
+                    <span className="font-mono text-amber-800 shrink-0">
+                      Next L{pq.nextTargetLevel}: {pq.nextTargetMissing} more
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* PLAN-WISE REFERRAL SELECTOR */}
       <div className="bg-white rounded-3xl border border-cream-200 p-4 shadow-2xs space-y-2.5">

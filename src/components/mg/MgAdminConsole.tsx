@@ -35,6 +35,7 @@ import {
 import { StorageService } from '../../services/storage';
 import { MgAdminPlanManager } from './MgAdminPlanManager';
 import { MgAdminEmailManager, MgAdminFiveLevelReferralPanel } from './MgAdminEmailAndFiveLevelManager';
+import { MgAdminCompanyAccountReport } from './MgAdminCompanyAccountReport';
 import {
   MgAdminUnifiedApprovals,
   MgAdminUnifiedMembers,
@@ -67,7 +68,8 @@ export type MgAdminSubTab =
   | 'wallets'
   | 'email'
   | 'audit'
-  | 'settings';
+  | 'settings'
+  | 'company';
 
 interface MgAdminConsoleProps {
   activeSection?: string;
@@ -104,6 +106,8 @@ const mapSidebarSectionToSubTab = (section?: string): MgAdminSubTab => {
       return 'email';
     case 'mg_reports_settings':
       return 'solvency';
+    case 'mg_company_account':
+      return 'company';
     default:
       return 'dashboard';
   }
@@ -124,6 +128,7 @@ const SECTION_LABELS: Record<MgAdminSubTab, string> = {
   email: 'Transactional Email Settings & Logs',
   solvency: 'Reports & Settings',
   audit: 'Audit History',
+  company: 'Company Account (MG786369) & Expiry Report',
 };
 
 export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, onSelectSection }) => {
@@ -777,6 +782,9 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
 
         {/* TAB 0B: TRANSACTIONAL EMAIL SETTINGS & DELIVERY LOGS */}
         {activeTab === 'email' && <MgAdminEmailManager />}
+
+        {/* TAB 0C: V6.6 COMPANY ACCOUNT (MG786369) REFERRAL & EXPIRY ACCOUNTING REPORT */}
+        {activeTab === 'company' && <MgAdminCompanyAccountReport />}
 
         {/* TAB 1: DASHBOARD */}
         {activeTab === 'dashboard' && (

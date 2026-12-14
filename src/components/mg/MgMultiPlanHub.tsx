@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { User as ShoppingUser } from '../../types';
 import { ActionFeedback, ActionFeedbackState } from '../common/ActionFeedback';
+import { RevealSection, m, smoothEase } from '../ui/MotionPrimitives';
 
 interface MgMultiPlanHubProps {
   memberId: string;
@@ -35,6 +36,7 @@ interface MgMultiPlanHubProps {
 const DURATION_BADGE: Record<string, string> = {
   '3_MONTHS': '3 Months',
   '6_MONTHS': '6 Months',
+  '9_MONTHS': '9 Months',
   '1_YEAR': '1 Year',
   '2_YEARS': '2 Years',
   LIFETIME: 'Lifetime',
@@ -838,8 +840,9 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
         )}
 
         {/* SELECTED PLAN HERO HEADER (STRICTLY SCOPED TO THIS PLAN ONLY) */}
-        <div className="bg-gradient-to-br from-darkbrown-900 via-magizh-900 to-amber-900 text-white rounded-3xl p-5 sm:p-6 shadow-xl border border-amber-500/30 space-y-4">
-          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+        <div className="relative overflow-hidden fintech-mesh-obsidian text-white rounded-3xl p-5 sm:p-6 shadow-fintech border border-amber-400/30 space-y-4">
+          <div aria-hidden="true" className="pointer-events-none absolute -top-12 -right-12 w-56 h-56 rounded-full bg-amber-400/15 blur-3xl" />
+          <div className="relative z-10 flex flex-col md:flex-row md:items-start justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-amber-300 text-[10px] font-black uppercase">
@@ -1682,25 +1685,26 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
   // =========================================================================
   return (
     <div id="mg-membership-plans-heading" className="space-y-5 scroll-mt-20" data-testid="membership-plans-list-page">
-      <div className="bg-gradient-to-r from-darkbrown-900 via-darkbrown-800 to-amber-900 text-white rounded-3xl p-5 sm:p-6 shadow-lg border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="space-y-1">
+      <div className="relative overflow-hidden fintech-mesh-obsidian text-white rounded-3xl p-5 sm:p-6 shadow-fintech border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div aria-hidden="true" className="pointer-events-none absolute -top-10 -right-10 w-48 h-48 rounded-full bg-amber-400/15 blur-3xl" />
+        <div className="relative z-10 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase">
+            <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-200 text-[10px] font-black uppercase tracking-wider">
               One Member ID ({dashboard.memberId}) • Four Independent Plans
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black">
               {activePlansCount} / {plansList.length} Active
             </span>
           </div>
-          <h3 className="text-lg sm:text-xl font-black text-white">Select a Membership Plan</h3>
-          <p className="text-xs text-cream-200">
+          <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">Select a Membership Plan</h3>
+          <p className="text-xs text-cream-200/90">
             Tap any plan below to open its dedicated plan page with isolated benefits, payment details, referral eligibility, level tracking, and income history.
           </p>
         </div>
         <button
           type="button"
           onClick={loadDashboard}
-          className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-black flex items-center gap-1.5 self-start sm:self-auto"
+          className="relative z-10 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 text-xs font-black flex items-center gap-1.5 self-start sm:self-auto transition-all active:scale-95"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span>Refresh</span>
@@ -1717,26 +1721,41 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
           const isLocked = !seq.isUnlocked && !isActive && card.displayStatus !== 'PAYMENT_SUBMITTED' && card.displayStatus !== 'PENDING_PAYMENT';
           const st = isLocked ? STATUS_LABEL.LOCKED : (STATUS_LABEL[card.displayStatus] || STATUS_LABEL.AVAILABLE);
           return (
-            <div
+            <m.div
               key={p.plan_id}
               data-testid={`plan-card-${p.plan_code}`}
               data-locked={isLocked ? 'true' : 'false'}
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.32, delay: idx * 0.06, ease: smoothEase }}
+              whileHover={{ y: -4, transition: { duration: 0.18, ease: 'easeOut' } }}
+              whileTap={{ scale: 0.985 }}
               onClick={() => handleOpenPlanPage(p.plan_id)}
-              className={`rounded-3xl p-5 border-2 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-4 ${
+              className={`relative overflow-hidden rounded-3xl p-5 border shadow-soft hover:shadow-card-hover transition-shadow duration-300 cursor-pointer flex flex-col justify-between gap-4 ${
                 isActive
-                  ? 'bg-white border-emerald-400'
+                  ? 'bg-gradient-to-b from-emerald-50/50 via-white to-white border-emerald-400 ring-1 ring-emerald-200'
                   : isLocked
-                  ? 'bg-slate-50 border-slate-200 opacity-90'
-                  : 'bg-white border-cream-200 hover:border-amber-400'
+                  ? 'bg-slate-50/90 border-slate-200 opacity-90'
+                  : 'bg-white border-cream-300 hover:border-amber-400'
               }`}
             >
-              <div className="space-y-3">
+              <span
+                aria-hidden="true"
+                className={`absolute top-0 inset-x-0 h-1 ${
+                  isActive
+                    ? 'bg-gradient-to-r from-emerald-500 to-magizh-700'
+                    : isLocked
+                    ? 'bg-slate-300'
+                    : 'bg-gradient-to-r from-amber-500 to-mgcoin-600'
+                }`}
+              />
+              <div className="space-y-3 pt-1">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-700 block">
                       STEP {seq.sequenceNumber || idx + 1} • {p.plan_code}
                     </span>
-                    <h4 className="text-base font-black text-darkbrown-900">{p.plan_name}</h4>
+                    <h4 className="text-base font-black text-darkbrown-900 tracking-tight">{p.plan_name}</h4>
                   </div>
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${st.cls}`}>
                     {st.label}
@@ -1744,22 +1763,22 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                 </div>
 
                 <div>
-                  <span className="text-2xl font-mono font-black text-darkbrown-900">
+                  <span className="text-2xl tabular-nums font-black text-darkbrown-900 tracking-tight">
                     ₹{Number(p.joining_amount || 0).toLocaleString('en-IN')}
                   </span>
                   <span className="text-[11px] font-bold text-gray-500 ml-1.5">
-                    / {DURATION_BADGE[p.duration_type] || p.duration_type}
+                    / {p.duration_months ? `${p.duration_months} Months` : (Number(p.duration_days) === 270 ? '9 Months' : (DURATION_BADGE[p.duration_type] || p.duration_type))}
                   </span>
                 </div>
 
-                <div className="space-y-1 text-[11px] text-gray-600 pt-2 border-t border-cream-200">
+                <div className="space-y-1.5 text-[11px] text-gray-600 pt-2.5 border-t border-cream-200">
                   <div className="flex justify-between">
                     <span>MG Coin Credit:</span>
-                    <strong className="font-mono text-amber-800">{Number(p.activation_mg_coins || 0)} MG</strong>
+                    <strong className="tabular-nums font-extrabold text-amber-800">{Number(p.activation_mg_coins || 0)} MG</strong>
                   </div>
                   <div className="flex justify-between">
                     <span>Shopping Cash:</span>
-                    <strong className="font-mono text-emerald-700">₹{Number(p.activation_shopping_cash || 0)}</strong>
+                    <strong className="tabular-nums font-extrabold text-emerald-700">₹{Number(p.activation_shopping_cash || 0)}</strong>
                   </div>
                   <div className="flex justify-between">
                     <span>Current Status:</span>
@@ -1799,7 +1818,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
-            </div>
+            </m.div>
           );
         })}
       </div>

@@ -23,6 +23,7 @@ import { AdminAuthGuard } from './components/common/AdminAuthGuard';
 import { RoyalCelebrationModal, CelebrationData } from './components/common/RoyalCelebrationModal';
 import { IntroVideoModal } from './components/common/IntroVideoModal';
 import { LiveCreditCelebration } from './components/common/LiveCreditCelebration';
+import { MotionProvider, PageTransition } from './components/ui/MotionPrimitives';
 import { StorageService, subscribe } from './services/storage';
 import { Product, WeightVariant, Coupon, Order, User } from './types';
 import { Store, Shield, TrendingUp, Sparkles, Heart, ExternalLink } from 'lucide-react';
@@ -654,6 +655,7 @@ export default function App() {
   const isCustomerRoute = !isAdminRoute && !isPartnerRoute;
 
   return (
+    <MotionProvider>
     <div className="min-h-screen flex flex-col bg-cream-100 text-darkbrown-900 selection:bg-magizh-100 selection:text-magizh-900">
       {/* Route-Specific Authenticated Layout Headers */}
       {isAdminRoute && (
@@ -709,8 +711,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Dynamic View */}
-      <main className="flex-1 w-full">{renderContent()}</main>
+      {/* Main Dynamic View with Smooth GPU-Only Page Transition */}
+      <main className="flex-1 w-full">
+        <PageTransition routeKey={currentTab} className="w-full">
+          {renderContent()}
+        </PageTransition>
+      </main>
 
       {/* Customer Footer (Strictly isolated to Customer view, never on Partner or Admin) */}
       {isCustomerRoute && <CustomerFooter onNavigate={navigateTo} />}
@@ -811,5 +817,6 @@ export default function App() {
         />
       )}
     </div>
+    </MotionProvider>
   );
 }

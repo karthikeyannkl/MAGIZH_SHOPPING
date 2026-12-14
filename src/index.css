@@ -4,13 +4,16 @@
 
 @layer base {
   html, body {
-    @apply bg-cream-100 text-darkbrown-900;
+    @apply bg-cream-100 text-darkbrown-900 font-sans;
     width: 100%;
     max-width: 100vw;
     overflow-x: hidden;
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   *, *::before, *::after {
@@ -24,5 +27,46 @@
     min-height: 100vh;
     display: flex;
     flex-direction: column;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fintech-glass {
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  .fintech-mesh-emerald {
+    background-image:
+      radial-gradient(at 100% 0%, rgba(74, 222, 128, 0.22) 0px, transparent 55%),
+      radial-gradient(at 0% 100%, rgba(5, 46, 22, 0.35) 0px, transparent 55%),
+      linear-gradient(135deg, #059669 0%, #166534 55%, #064E3B 100%);
+  }
+
+  .fintech-mesh-orange {
+    background-image:
+      radial-gradient(at 100% 0%, rgba(254, 215, 170, 0.26) 0px, transparent 52%),
+      radial-gradient(at 0% 100%, rgba(124, 45, 18, 0.35) 0px, transparent 55%),
+      linear-gradient(135deg, #F59E0B 0%, #EA580C 55%, #C2410C 100%);
+  }
+
+  .fintech-mesh-obsidian {
+    background-image:
+      radial-gradient(at 95% 5%, rgba(52, 211, 153, 0.22) 0px, transparent 50%),
+      radial-gradient(at 0% 100%, rgba(245, 158, 11, 0.14) 0px, transparent 55%),
+      linear-gradient(135deg, #1E130A 0%, #143322 58%, #052E16 100%);
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }
