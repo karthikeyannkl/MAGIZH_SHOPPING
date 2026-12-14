@@ -76,6 +76,12 @@ export function initMgMembershipSchema() {
     db.run(sql11);
   }
 
+  const migration012Path = path.join(__dirname, '..', '..', 'migrations', '012_v6_6_company_account_expiry_and_referral_rules.sql');
+  if (fs.existsSync(migration012Path)) {
+    const sql12 = fs.readFileSync(migration012Path, 'utf8');
+    db.run(sql12);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -87,9 +93,10 @@ export function initMgMembershipSchema() {
   seedDefaultEmailAndFiveLevelConfig(db);
   seedPlanFiveLevelConfigsAndBackfillPlanIds(db);
   seedV64CentralWithdrawalConfigAndFiveSlotsPerLevel(db);
+  seedV66CompanyAccountAndPlanDurations(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–010 Unified V6.4 Plan-Wise Claim & 2-Method Central Withdrawal) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–012 V6.6 Company Account MG786369, Per-Batch Expiry & Level-Wise Referral Rules) initialized & verified on magizh.sqlite.');
 }
 
 function seedDefaultMgLevels(db) {
@@ -541,6 +548,7 @@ function applyV4AdditiveColumnsAndMultiMobileSupport(db) {
 
   addColsIfMissing('mg_membership_plans', [
     ['referral_tier5_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['duration_months', 'INTEGER DEFAULT NULL'],
   ]);
 
   addColsIfMissing('mg_unified_wallet_transactions', [
@@ -621,6 +629,15 @@ function applyV4AdditiveColumnsAndMultiMobileSupport(db) {
     ['shopping_cash_tx_ref', "TEXT DEFAULT ''"],
     ['idempotency_key', 'TEXT'],
   ]);
+  addColsIfMissing('mg_plan_five_level_config', [
+    ['l6_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['l7_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['l6_percent', 'REAL NOT NULL DEFAULT 0.0'],
+    ['l7_percent', 'REAL NOT NULL DEFAULT 0.0'],
+    ['l6_amount', 'REAL NOT NULL DEFAULT 0.0'],
+    ['l7_amount', 'REAL NOT NULL DEFAULT 0.0'],
+  ]);
+
   try {
     db.run(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_central_wd_idempotency_key
@@ -895,5 +912,54 @@ function seedV64CentralWithdrawalConfigAndFiveSlotsPerLevel(db) {
     `, [nowIso]);
   } catch (err) {
     console.warn('[Migration 010] V6.4 seed/alignment note:', err.message);
+  }
+}
+
+function seedV66CompanyAccountAndPlanDurations(db) {
+  const nowIso = new Date().toISOString();
+  try {
+    // 1. Ensure Reserved System Company Account MG786369 (MAGIZH SHOPPING) exists
+    db.run(`
+      INSERT OR IGNORE INTO mg_company_accounts (
+        company_member_id, company_name, account_type,
+        is_system_account, is_withdrawable_via_member_flow, status, notes, created_at, updated_at
+      ) VALUES (
+        'MG786369',
+        'MAGIZH SHOPPING',
+        'COMPANY_RESERVED_SYSTEM',
+        1,
+        0,
+        'ACTIVE',
+        'Reserved System Company Account for ineligible-sponsor plan referral routing and expired membership wallet accounting.',
+        ?,
+        ?
+      )
+    `, [nowIso, nowIso]);
+
+    // 2. Align standard 4-Plan validity durations per confirmed V6.6 policy (Asia/Kolkata calendar months):
+    //    Starter = 3 Calendar Months, Growth = 6 Calendar Months, Premium = 9 Calendar Months, Elite = Unlimited / Lifetime
+    //    (Uses duration_months column alongside CHECK-compatible duration_type so zero destructive table rebuild is needed!)
+    const durationRules = [
+      ['PLAN_STARTER_1100', '3_MONTHS', 90, 3],
+      ['PLAN_GROWTH_2000', '6_MONTHS', 180, 6],
+      ['PLAN_PREMIUM_3000', 'CUSTOM', 270, 9],
+      ['PLAN_ELITE_5000', 'LIFETIME', null, null],
+    ];
+    for (const [planId, durType, durDays, durMonths] of durationRules) {
+      db.run(
+        'UPDATE mg_membership_plans SET duration_type = ?, duration_days = ?, duration_months = ?, updated_at = ? WHERE plan_id = ?',
+        [durType, durDays, durMonths, nowIso, planId]
+      );
+    }
+
+    // 3. Ensure every Plan's L1-L7 direct referral thresholds are strictly 3, 6, 9, 12, 15, 18, 21
+    for (let lvl = 1; lvl <= 7; lvl++) {
+      db.run(
+        'UPDATE mg_plan_level_configurations SET referral_qualification_required = ? WHERE level_number = ?',
+        [lvl * 3, lvl]
+      );
+    }
+  } catch (err) {
+    console.warn('[Migration 012] V6.6 seed/alignment note:', err.message);
   }
 }

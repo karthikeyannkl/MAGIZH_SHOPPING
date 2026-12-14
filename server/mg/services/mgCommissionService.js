@@ -1,5 +1,6 @@
 import { getDb, persistDatabase } from '../../db.js';
 import { membershipService } from './membershipService.js';
+import { mgCompanyAndExpiryService, COMPANY_MEMBER_ID } from './mgCompanyAndExpiryService.js';
 
 function rowToObj(res, idx = 0) {
   if (!res[0] || !res[0].values[idx]) return null;
@@ -391,100 +392,159 @@ export const mgCommissionService = {
       return { success: true, skipped: true, reason: 'Upgrading member has no sponsor' };
     }
 
-    const tiers = [
-      { level: 1, percent: Number(config.l1_percent) || 0, enabled: Boolean(config.l1_enabled) },
-      { level: 2, percent: Number(config.l2_percent) || 0, enabled: Boolean(config.l2_enabled) },
-      { level: 3, percent: Number(config.l3_percent) || 0, enabled: Boolean(config.l3_enabled) },
-      { level: 4, percent: Number(config.l4_percent) || 0, enabled: Boolean(config.l4_enabled) },
-      { level: 5, percent: Number(config.l5_percent) || 0, enabled: Boolean(config.l5_enabled) }
-    ];
+    const targetLevel = Math.max(1, Math.min(7, Number(options.targetLevel || 2)));
+    const planId = options.planId || null;
+    const tierPct = Number(config[`l${targetLevel}_percent`] ?? 0);
+    const tierEnabled = Boolean(config[`l${targetLevel}_enabled`]);
 
     const nowIso = new Date().toISOString();
     const distributed = [];
     const visited = new Set([buyer.member_id.toUpperCase()]);
     let currentSponsor = buyer.sponsor_id.trim().toUpperCase();
+    let matchedBeneficiary = null;
+
+    // Strict Level-Matched Sponsor Walk (Correction 2): walk EXACTLY targetLevel hops!
+    // Level 1 Sponsor NEVER receives Level 2+ referral/upgrade income; only the matching Level Sponsor is evaluated.
+    for (let hop = 1; hop <= targetLevel; hop++) {
+      if (!currentSponsor || visited.has(currentSponsor)) break;
+      visited.add(currentSponsor);
+
+      const spRes = db.exec(
+        'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
+        [currentSponsor]
+      );
+      if (!spRes[0] || !spRes[0].values[0]) break;
+      const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
+      if (hop === targetLevel) {
+        matchedBeneficiary = { benUserId, benMemberId, benName, benStatus };
+        break;
+      }
+      currentSponsor = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
+    }
 
     const useOuterTx = Boolean(options.inTransaction);
     if (!useOuterTx) db.run('BEGIN TRANSACTION');
     try {
-      for (const tier of tiers) {
-        if (!currentSponsor) break;
-        if (visited.has(currentSponsor)) break;
-        visited.add(currentSponsor);
+      const commissionAmount = tierEnabled && tierPct > 0
+        ? Math.round(((baseAmount * tierPct) / 100) * 100) / 100
+        : 0;
 
-        const spRes = db.exec(
-          'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
-          [currentSponsor]
-        );
-        if (!spRes[0] || !spRes[0].values[0]) break;
-        const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
-
-        const isSystemRoot = String(benMemberId || '').toUpperCase() === 'MG00000';
-        if (!isSystemRoot && tier.enabled && tier.percent > 0 && benStatus === 'ACTIVE') {
-          const commissionAmount = Math.round(((baseAmount * tier.percent) / 100) * 100) / 100;
-          if (commissionAmount > 0) {
-            const dupRes = db.exec(
-              "SELECT commission_id FROM mg_upline_commission_ledger WHERE commission_type = 'LEVEL_UPGRADE_SHOPPING_CASH' AND source_id = ? AND UPPER(beneficiary_member_id) = ? AND upline_level = ?",
-              [String(upgradeTransactionId), benMemberId.toUpperCase(), tier.level]
-            );
-            if (!dupRes[0] || !dupRes[0].values[0]) {
-              db.run(`
-                INSERT INTO mg_upline_commission_ledger (
-                  commission_type, source_id, buyer_member_id, beneficiary_member_id,
-                  upline_level, commission_percent, calculation_base_policy, calculation_base_amount,
-                  credited_amount, destination_wallet, status, created_at
-                ) VALUES ('LEVEL_UPGRADE_SHOPPING_CASH', ?, ?, ?, ?, ?, ?, ?, ?, 'SHOPPING_CASH', 'CREDITED', ?)
-              `, [
-                String(upgradeTransactionId), buyer.member_id, benMemberId,
-                tier.level, tier.percent, config.calculation_base_policy, baseAmount,
-                commissionAmount, nowIso
-              ]);
-
-              // Credit Shopping Cash Wallet strictly (NEVER mixed with MG Coin or Referral Income!)
-              db.run(`
-                INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
-                VALUES (?, ?, ?, 0.0, 0.0, 0.0, ?)
-                ON CONFLICT(member_id) DO UPDATE SET
-                  shopping_cash_balance = shopping_cash_balance + ?,
-                  updated_at = ?
-              `, [benUserId, benMemberId, commissionAmount, nowIso, commissionAmount, nowIso]);
-
-              const balRes = db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE member_id = ?', [benMemberId]);
-              const balAfter = balRes[0]?.values[0]?.[0] || commissionAmount;
-
-              db.run(`
-                INSERT INTO mg_unified_wallet_transactions (
-                  member_id, wallet_type, type, category, amount, balance_after,
-                  reference_id, description, plan_id, created_at
-                ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?, ?)
-              `, [
-                benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
-                `L${tier.level} (${tier.percent}%) Level Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
-                options.planId || null,
-                nowIso
-              ]);
-
-              distributed.push({
-                level: tier.level,
-                beneficiary: benMemberId,
-                name: benName,
-                percent: tier.percent,
-                baseAmount,
-                creditedAmount: commissionAmount,
-                wallet: 'SHOPPING_CASH'
-              });
-            }
+      if (commissionAmount > 0) {
+        let isEligible = false;
+        let routingReason = '';
+        if (!matchedBeneficiary) {
+          routingReason = `No Level ${targetLevel} upline sponsor exists for ${buyer.member_id}`;
+        } else if (
+          String(matchedBeneficiary.benMemberId).toUpperCase() === 'MG00000' ||
+          String(matchedBeneficiary.benMemberId).toUpperCase() === COMPANY_MEMBER_ID
+        ) {
+          routingReason = `Level ${targetLevel} sponsor (${matchedBeneficiary.benMemberId}) is a reserved System/Company account`;
+        } else if (matchedBeneficiary.benStatus !== 'ACTIVE') {
+          routingReason = `Level ${targetLevel} sponsor (${matchedBeneficiary.benMemberId}) is not ACTIVE`;
+        } else if (planId) {
+          const spEnr = rowToObj(
+            db.exec(
+              "SELECT enrollment_status FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? ORDER BY created_at DESC LIMIT 1",
+              [matchedBeneficiary.benMemberId.toUpperCase(), planId]
+            ),
+            0
+          );
+          if (!spEnr || (spEnr.enrollment_status !== 'ACTIVE' && spEnr.enrollment_status !== 'GRACE_PERIOD')) {
+            routingReason = `Level ${targetLevel} sponsor (${matchedBeneficiary.benMemberId}) does not have matching plan (${planId}) active`;
+          } else {
+            isEligible = true;
           }
+        } else {
+          isEligible = true;
         }
 
-        currentSponsor = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
+        if (isEligible && matchedBeneficiary) {
+          const { benUserId, benMemberId, benName } = matchedBeneficiary;
+          const dupRes = db.exec(
+            "SELECT commission_id FROM mg_upline_commission_ledger WHERE commission_type = 'LEVEL_UPGRADE_SHOPPING_CASH' AND source_id = ? AND UPPER(beneficiary_member_id) = ? AND upline_level = ?",
+            [String(upgradeTransactionId), benMemberId.toUpperCase(), targetLevel]
+          );
+          if (!dupRes[0] || !dupRes[0].values[0]) {
+            db.run(`
+              INSERT INTO mg_upline_commission_ledger (
+                commission_type, source_id, buyer_member_id, beneficiary_member_id,
+                upline_level, commission_percent, calculation_base_policy, calculation_base_amount,
+                credited_amount, destination_wallet, status, created_at
+              ) VALUES ('LEVEL_UPGRADE_SHOPPING_CASH', ?, ?, ?, ?, ?, ?, ?, ?, 'SHOPPING_CASH', 'CREDITED', ?)
+            `, [
+              String(upgradeTransactionId), buyer.member_id, benMemberId,
+              targetLevel, tierPct, config.calculation_base_policy, baseAmount,
+              commissionAmount, nowIso
+            ]);
+
+            db.run(`
+              INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+              VALUES (?, ?, ?, 0.0, 0.0, 0.0, ?)
+              ON CONFLICT(member_id) DO UPDATE SET
+                shopping_cash_balance = shopping_cash_balance + ?,
+                updated_at = ?
+            `, [benUserId, benMemberId, commissionAmount, nowIso, commissionAmount, nowIso]);
+
+            const balRes = db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE member_id = ?', [benMemberId]);
+            const balAfter = balRes[0]?.values[0]?.[0] || commissionAmount;
+
+            db.run(`
+              INSERT INTO mg_unified_wallet_transactions (
+                member_id, wallet_type, type, category, amount, balance_after,
+                reference_id, description, plan_id, created_at
+              ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?, ?)
+            `, [
+              benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
+              `L${targetLevel} (${tierPct}%) Level Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
+              planId,
+              nowIso
+            ]);
+
+            distributed.push({
+              level: targetLevel,
+              beneficiary: benMemberId,
+              name: benName,
+              percent: tierPct,
+              baseAmount,
+              creditedAmount: commissionAmount,
+              wallet: 'SHOPPING_CASH'
+            });
+          }
+        } else {
+          // Route unallocated upgrade referral commission to Company Account MG786369
+          mgCompanyAndExpiryService.recordCompanyRoutedReferral({
+            sourceTxId: String(upgradeTransactionId),
+            sourceEventType: 'LEVEL_UPGRADE_SHOPPING_CASH',
+            downlineMemberId: buyer.member_id,
+            ineligibleSponsorId: matchedBeneficiary ? matchedBeneficiary.benMemberId : null,
+            planId: planId || 'PLAN_STARTER_1100',
+            planName: planId || 'Starter',
+            referralLevel: targetLevel,
+            eligibleBaseAmount: baseAmount,
+            commissionPercent: tierPct,
+            amount: commissionAmount,
+            routingReason,
+            idempotencyKey: `UPG-COMP-REF:${upgradeTransactionId}:L${targetLevel}`,
+            createdAt: nowIso,
+            inTransaction: true,
+          });
+          distributed.push({
+            level: targetLevel,
+            beneficiary: COMPANY_MEMBER_ID,
+            percent: tierPct,
+            baseAmount,
+            creditedAmount: commissionAmount,
+            routedToCompany: true,
+            routingReason,
+          });
+        }
       }
 
       if (!useOuterTx) {
         db.run('COMMIT');
         persistDatabase();
       }
-      return { success: true, upgradeTransactionId, baseAmount, policy: config.calculation_base_policy, distributed };
+      return { success: true, upgradeTransactionId, baseAmount, targetLevel, policy: config.calculation_base_policy, distributed };
     } catch (err) {
       if (!useOuterTx) {
         try { db.run('ROLLBACK'); } catch (_) {}
@@ -511,6 +571,11 @@ export const mgCommissionService = {
     if (!member) {
       return { isMgMember: false, shoppingCashBalance: 0, mgCoinBalance: 0, maxShoppingCashAllowed: 0, maxMgCoinAllowed: 0 };
     }
+
+    // Automatically expire any due membership-origin batches before showing available checkout balance
+    try {
+      mgCompanyAndExpiryService.processExpiredBatches({ memberId: member.member_id, processedBy: 'System:CheckoutPreview' });
+    } catch (_) {}
 
     const wRes = db.exec(
       'SELECT shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?',
@@ -587,6 +652,13 @@ export const mgCommissionService = {
 
     db.run('BEGIN TRANSACTION');
     try {
+      // Automatically process any due membership-origin expiries before debiting checkout wallet
+      mgCompanyAndExpiryService.processExpiredBatches({
+        memberId: member.member_id,
+        processedBy: 'System:CheckoutDebit',
+        inTransaction: true,
+      });
+
       const balRes = db.exec(`SELECT ${col} FROM mg_unified_wallets WHERE UPPER(member_id) = ?`, [member.member_id.toUpperCase()]);
       const currentBal = Number(balRes[0]?.values[0]?.[0] || 0);
       if (currentBal < cleanAmt) {
@@ -597,6 +669,14 @@ export const mgCommissionService = {
       db.run(`UPDATE mg_unified_wallets SET ${col} = ?, updated_at = ? WHERE UPPER(member_id) = ?`, [
         newBal, nowIso, member.member_id.toUpperCase()
       ]);
+
+      // Mark redeemed membership batch units used in FIFO order so already-used amounts are NEVER expired later
+      mgCompanyAndExpiryService.consumeBatchesFifoOnCheckout({
+        memberId: member.member_id,
+        walletType,
+        amount: cleanAmt,
+        inTransaction: true,
+      });
 
       db.run(`
         INSERT INTO mg_checkout_wallet_debits (

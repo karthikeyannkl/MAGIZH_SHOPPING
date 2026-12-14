@@ -14,6 +14,7 @@ import { mgCommissionService } from './services/mgCommissionService.js';
 import { mgMultiPlanService } from './services/mgMultiPlanService.js';
 import { mgEmailService, CUSTOMER_EMAIL_EVENTS, ADMIN_EMAIL_EVENTS } from './services/mgEmailService.js';
 import { mgCentralIncentiveService, CENTRAL_MIN_WITHDRAWAL } from './services/mgCentralIncentiveService.js';
+import { mgCompanyAndExpiryService } from './services/mgCompanyAndExpiryService.js';
 
 export const mgApiRouter = express.Router();
 
@@ -1696,6 +1697,8 @@ mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
       });
     };
 
+    const planWiseQualification = mgMultiPlanService.getMemberPlanWiseReferralQualification(cleanMemberId);
+
     if (!planId || planId === 'ALL') {
       const allAttribs = rowsToArr(db.exec(`
         SELECT a.*, p.plan_name, p.plan_code, m.name AS source_member_name
@@ -1722,12 +1725,13 @@ mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
         scope: 'ALL',
         plans: allPlans,
         referral: baseSummary,
+        planWiseQualification,
         planAttributions: allAttribs,
         fiveLevelLedger: allFiveLevelLedger
       });
     }
 
-    // Strict Plan-Scoped Referral Data (NEVER leaks another plan's referral records!)
+    // Strict Plan-Scoped Referral Data (ONE common Referral Network filtered strictly by Plan activation!)
     const plan = mgMultiPlanService.getPlan(planId);
     if (!plan) return res.status(404).json({ success: false, error: 'Selected plan not found' });
 
@@ -1738,9 +1742,11 @@ mgApiRouter.get('/referral/plan-summary/:memberId', (req, res) => {
       FROM mg_member_plan_enrollments e
       LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
       LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
-      WHERE e.plan_id = ? AND UPPER(e.sponsor_id) = ?
+      WHERE e.plan_id = ?
+        AND (UPPER(COALESCE(m.sponsor_id, '')) = ? OR UPPER(COALESCE(e.sponsor_id, '')) = ?)
+        AND UPPER(e.member_id) != ?
       ORDER BY e.created_at DESC
-    `, [plan.plan_id, cleanMemberId]));
+    `, [plan.plan_id, cleanMemberId, cleanMemberId, cleanMemberId]));
 
     const planAttributions = rowsToArr(db.exec(`
       SELECT a.*, p.plan_name, p.plan_code, m.name AS source_member_name
@@ -2701,5 +2707,66 @@ mgApiRouter.post('/notifications/mark-seen', (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(err.message.startsWith('Unauthorized') ? 403 : 400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 18. V6.6 PLAN-WISE REFERRAL QUALIFICATION, WALLET BATCHES & COMPANY ACCOUNT (MG786369)
+// ===========================================================================
+mgApiRouter.get('/referral/plan-qualification/:memberId', (req, res) => {
+  try {
+    const cleanId = String(req.params.memberId || '').trim().toUpperCase();
+    const qualification = mgMultiPlanService.getMemberPlanWiseReferralQualification(cleanId);
+    if (!qualification) return res.status(404).json({ success: false, error: 'Member not found.' });
+    res.json({ success: true, qualification });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/wallets/:memberId/batches', (req, res) => {
+  try {
+    const cleanId = String(req.params.memberId || '').trim().toUpperCase();
+    const batches = mgCompanyAndExpiryService.getMemberCreditBatches(cleanId);
+    res.json({ success: true, memberId: cleanId, batches });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/company-account/report', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const report = mgCompanyAndExpiryService.getCompanyAccountReport({
+      planId: String(req.query.planId || 'ALL'),
+      memberId: String(req.query.memberId || ''),
+      startDate: String(req.query.startDate || ''),
+      endDate: String(req.query.endDate || ''),
+      limit: Number(req.query.limit) || 200,
+    });
+    const plans = mgMultiPlanService.listPlans({ includeInactive: true });
+    res.json({ success: true, report, plans });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/company-account/process-expiry', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const { memberId = null, nowOverride = null } = req.body || {};
+    const result = mgCompanyAndExpiryService.processExpiredBatches({
+      memberId: memberId ? String(memberId).trim().toUpperCase() : null,
+      nowOverride: nowOverride || null,
+      processedBy: `Admin:${adminId}`,
+    });
+    res.json({
+      success: true,
+      result,
+      message: result.expiredBatchesCount > 0
+        ? `Processed ${result.expiredBatchesCount} expired membership batch(es): ₹${result.expiredShoppingCashTotal} Shopping Cash & ${result.expiredMgCoinsTotal} MG Coins transferred to Company Account MG786369.`
+        : 'No newly expired membership wallet credits found.',
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });

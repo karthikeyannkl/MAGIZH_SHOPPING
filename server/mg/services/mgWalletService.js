@@ -1,13 +1,17 @@
 import { getDb, persistDatabase } from '../../db.js';
 import { mgEmailService } from './mgEmailService.js';
+import { mgCompanyAndExpiryService } from './mgCompanyAndExpiryService.js';
 
 export const mgWalletService = {
-  // 1. Get Member Wallets
+  // 1. Get Member Wallets (auto-runs idempotent expiry sweep for expired membership credits)
   getWallets(memberId) {
     const db = getDb();
     if (!db) return null;
 
     const cleanMemberId = memberId.trim().toUpperCase();
+    try {
+      mgCompanyAndExpiryService.processExpiredBatches({ memberId: cleanMemberId, processedBy: 'System:WalletRead' });
+    } catch (_) {}
     const res = db.exec('SELECT * FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanMemberId]);
     if (!res[0] || !res[0].values[0]) {
       return {
@@ -158,6 +162,9 @@ export const mgWalletService = {
     if (!db) throw new Error('Database not initialized');
 
     const cleanMemberId = memberId.trim().toUpperCase();
+    if (mgCompanyAndExpiryService.isReservedCompanyAccount(cleanMemberId)) {
+      throw new Error('Company Account MG786369 is a reserved system account and cannot be withdrawn through ordinary member withdrawal flows.');
+    }
     const reqAmount = Number(amount);
 
     if (isNaN(reqAmount) || reqAmount < 1000) {

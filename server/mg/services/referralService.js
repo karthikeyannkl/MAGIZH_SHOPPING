@@ -13,9 +13,10 @@ export const referralService = {
 
     while (exists && attempts < 1000) {
       attempts++;
-      // Secure random 5-digit number (e.g. 09865, 48219)
+      // Secure random 5-digit number (e.g. 09865, 48219) — strictly exclude reserved System/Company IDs
       const randomNum = crypto.randomInt(10000, 99999);
       uniqueId = `MG${String(randomNum).padStart(5, '0')}`;
+      if (uniqueId === 'MG00000' || uniqueId === 'MG786369') continue;
       const checkMg = db.exec('SELECT id FROM mg_members WHERE UPPER(member_id) = ?', [uniqueId]);
       const checkUsr = db.exec("SELECT id FROM users WHERE UPPER(COALESCE(member_id, '')) = ? OR UPPER(COALESCE(customer_code, '')) = ?", [uniqueId, uniqueId]);
       const mgTaken = Boolean(checkMg[0] && checkMg[0].values && checkMg[0].values.length > 0);

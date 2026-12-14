@@ -17,6 +17,7 @@ import { ORIGINAL_STARTER_PLAN_ID } from '../mgSchema.js';
 import { mgCommissionService } from './mgCommissionService.js';
 import { mgSeniorityQueueService } from './mgSeniorityQueueService.js';
 import { membershipService } from './membershipService.js';
+import { mgCompanyAndExpiryService } from './mgCompanyAndExpiryService.js';
 
 export const CENTRAL_MIN_WITHDRAWAL = 1000;
 
@@ -937,6 +938,9 @@ export const mgCentralIncentiveService = {
     if (!db) throw new Error('Database not initialized');
 
     const cleanId = String(memberId || '').trim().toUpperCase();
+    if (mgCompanyAndExpiryService.isReservedCompanyAccount(cleanId)) {
+      throw new Error('Company Account MG786369 is a reserved system account and cannot be withdrawn through ordinary member withdrawal flows.');
+    }
     const choice = String(choiceType || '').trim().toUpperCase();
     if (!['OPTION_A_FULL_WITHDRAWAL', 'OPTION_B_NEXT_LEVEL_UPGRADE', 'OPTION_C_UPGRADE_AND_WITHDRAW'].includes(choice)) {
       throw new Error('Invalid choice. Select Option A (Full Withdrawal), Option B (Next Level Upgrade), or Option C (Upgrade + Withdraw Remaining).');
@@ -1699,8 +1703,24 @@ export const mgCentralIncentiveService = {
           upgradeTxCode,
           cleanId,
           upgradeAllocated,
-          { inTransaction: true, planId: cleanPlanId }
+          { inTransaction: true, planId: cleanPlanId, targetLevel: summary.nextLevelNumber }
         );
+
+        // V6.6 Correction 2 & 5: Level-Matched Referral Income for Level 2..7 upgrade (ONLY matching-level sponsor, or Company MG786369 if ineligible)
+        try {
+          mgMultiPlanService.distributeLevelMatchedReferralIncome({
+            sourceEventId: upgradeTxCode,
+            sourceEventType: 'LEVEL_UPGRADE',
+            planId: cleanPlanId,
+            downlineMemberId: cleanId,
+            directSponsorId: member?.sponsor_id || null,
+            targetLevel: summary.nextLevelNumber,
+            eligibleBaseAmountOverride: upgradeAllocated,
+            skipPersist: true,
+          });
+        } catch (_) {}
+
+        const planMeta = mgMultiPlanService.getPlan(cleanPlanId);
 
         // Atomically credit Admin-configured Next Level Shopping Cash & MG Coin benefits strictly to this Member ID & Plan ID
         scCredited = round2(summary.nextLevelShoppingCashBenefit || 0);
@@ -1724,6 +1744,21 @@ export const mgCentralIncentiveService = {
             `[${summary.planName}] Level ${summary.nextLevelNumber} Upgrade Shopping Cash Benefit`,
             cleanPlanId, nowIso
           ]);
+          mgCompanyAndExpiryService.recordMembershipCreditBatch({
+            memberId: cleanId,
+            planId: cleanPlanId,
+            planCode: planMeta?.plan_code || '',
+            planName: summary.planName,
+            enrollmentId: summary.enrollmentId,
+            walletType: 'SHOPPING_CASH',
+            creditOrigin: 'MEMBERSHIP_UPGRADE_BENEFIT',
+            amount: scCredited,
+            creditedAt: nowIso,
+            durationType: planMeta?.duration_type || '3_MONTHS',
+            durationDays: planMeta?.duration_days ?? null,
+            idempotencyKey: `MCB:${upgradeTxCode}:SHOPPING_CASH`,
+            inTransaction: true,
+          });
         }
 
         if (mcCredited > 0) {
@@ -1744,6 +1779,21 @@ export const mgCentralIncentiveService = {
             `[${summary.planName}] Level ${summary.nextLevelNumber} Upgrade MG Coin Benefit`,
             cleanPlanId, nowIso
           ]);
+          mgCompanyAndExpiryService.recordMembershipCreditBatch({
+            memberId: cleanId,
+            planId: cleanPlanId,
+            planCode: planMeta?.plan_code || '',
+            planName: summary.planName,
+            enrollmentId: summary.enrollmentId,
+            walletType: 'MG_COIN',
+            creditOrigin: 'MEMBERSHIP_UPGRADE_BENEFIT',
+            amount: mcCredited,
+            creditedAt: nowIso,
+            durationType: planMeta?.duration_type || '3_MONTHS',
+            durationDays: planMeta?.duration_days ?? null,
+            idempotencyKey: `MCB:${upgradeTxCode}:MG_COIN`,
+            inTransaction: true,
+          });
         }
       } else {
         // Option 2: CLAIM_TO_CENTRAL (no upgrade allocation, full amount stays in Central Incentive Balance)
@@ -1822,6 +1872,9 @@ export const mgCentralIncentiveService = {
     if (!db) throw new Error('Database not initialized');
 
     const cleanId = String(memberId || '').trim().toUpperCase();
+    if (mgCompanyAndExpiryService.isReservedCompanyAccount(cleanId)) {
+      throw new Error('Company Account MG786369 is a reserved system account and cannot be withdrawn through ordinary member withdrawal flows.');
+    }
     const cleanMethod = String(method || '').trim().toUpperCase();
     const cleanIdemKey = idempotencyKey ? String(idempotencyKey).trim() : '';
 

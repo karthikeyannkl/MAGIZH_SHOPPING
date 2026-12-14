@@ -10,6 +10,7 @@ import { apiRouter } from './api.js';
 import { backupService } from './backupService.js';
 import { initMgMembershipSchema } from './mg/mgSchema.js';
 import { mgApiRouter } from './mg/mgApi.js';
+import { mgCompanyAndExpiryService } from './mg/services/mgCompanyAndExpiryService.js';
 
 dotenv.config();
 
@@ -117,6 +118,20 @@ async function start() {
   try {
     await initDatabase();
     initMgMembershipSchema();
+    // V6.6 Automatic idempotent membership wallet expiry sweep (startup + hourly)
+    try {
+      const sweep = mgCompanyAndExpiryService.processExpiredBatches({ processedBy: 'System:StartupSweep' });
+      if (sweep.expiredBatchesCount > 0) {
+        console.log(`[ExpirySweep] Settled ${sweep.expiredBatchesCount} expired batch(es) to Company Account MG786369.`);
+      }
+      setInterval(() => {
+        try {
+          mgCompanyAndExpiryService.processExpiredBatches({ processedBy: 'System:HourlySweep' });
+        } catch (_) {}
+      }, 60 * 60 * 1000).unref();
+    } catch (e) {
+      console.warn('[ExpirySweep] Startup note:', e.message);
+    }
     backupService.startScheduler();
     app.listen(PORT, '0.0.0.0', () => {
       console.log('========================================================================');
