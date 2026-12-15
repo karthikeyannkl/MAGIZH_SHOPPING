@@ -46,9 +46,11 @@ function enrichWithCanonicalMgIdentity(userObj, req) {
   const wallets = mgWalletService.getWallets(mgMember.member_id);
   const transactions = mgWalletService.getTransactions(mgMember.member_id, 50);
   let totalEarnings = 0;
+  let incentiveSummary = null;
   try {
     const incDash = mgCentralIncentiveService.getIncentiveDashboard(mgMember.member_id);
     totalEarnings = Number(incDash?.summary?.totalEarned || 0);
+    incentiveSummary = incDash?.summary || null;
   } catch (_) {}
   return {
     ...userObj,
@@ -74,8 +76,14 @@ function enrichWithCanonicalMgIdentity(userObj, req) {
       mgCoinBalance: Number(wallets?.mgCoinBalance || 0),
       withdrawalCashBalance: Number(wallets?.withdrawalCashBalance || 0),
       lifetimeEarnings: Number(wallets?.lifetimeEarnings || 0),
-      totalEarnings
+      totalEarnings,
+      pendingClaim: Number(incentiveSummary?.pendingClaim || 0),
+      alreadyClaimed: Number(incentiveSummary?.alreadyClaimedOrAllocated || 0),
+      availableWithdrawalBalance: Number(incentiveSummary?.availableWithdrawalBalance || 0),
+      reservedForPayments: Number(incentiveSummary?.reservedForPayments || 0),
+      paidAmount: Number(incentiveSummary?.paidAmount || 0),
     },
+    incentiveSummary,
     mgTransactions: transactions
   };
 }
@@ -212,6 +220,56 @@ export function requirePartnerAuth(req, res, next) {
     next();
   } catch (err) {
     res.status(500).json({ error: 'Failed to verify partner authorization.' });
+  }
+}
+
+// Strict Partner Ownership Guard (Correction 3): Partner can ONLY edit their own store settings/images!
+export function requirePartnerOwnOrAdmin(req, res, next) {
+  try {
+    const targetPartnerId = String(req.params.id || '').trim();
+    const authHeader = req.headers.authorization || req.headers['x-partner-token'] || req.headers['x-admin-token'];
+    if (!authHeader) {
+      return res.status(401).json({
+        success: false,
+        error: 'Partner Authorization Required. Please sign in to the Partner Portal to update your store settings.',
+      });
+    }
+
+    // 1. Check Partner Token first
+    const partnerPayload = verifyPartnerToken(authHeader);
+    if (partnerPayload) {
+      const partner = dbService.getPartnerById(partnerPayload.partnerId) || dbService.findPartnerByMobile(partnerPayload.mobile);
+      if (!partner || partner.status !== 'approved') {
+        return res.status(403).json({ success: false, error: 'Access Denied: Partner account is not active or approved.' });
+      }
+      if (String(partner.id) !== targetPartnerId) {
+        return res.status(403).json({
+          success: false,
+          error: 'Forbidden: Partners are only authorized to modify their own store settings.',
+        });
+      }
+      req.partner = partner;
+      req.actorRole = 'partner';
+      return next();
+    }
+
+    // 2. Fallback: valid Admin token
+    const adminPayload = verifyAdminToken(authHeader);
+    if (adminPayload) {
+      const adminUser = dbService.findUserById(adminPayload.userId) || dbService.findUserByEmail(adminPayload.email);
+      if (adminUser && adminUser.role === 'admin') {
+        req.adminUser = adminUser;
+        req.actorRole = 'admin';
+        return next();
+      }
+    }
+
+    return res.status(403).json({
+      success: false,
+      error: 'Access Denied: Invalid or expired partner authorization token.',
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'Failed to verify partner store authorization.' });
   }
 }
 
@@ -1473,6 +1531,7 @@ apiRouter.get('/orders/:id', (req, res) => {
 
 apiRouter.post('/orders', (req, res) => {
   let mgWalletDebitedOrderId = null;
+  let centralReservedOrderId = null;
   try {
     const orderData = { ...req.body };
     if (!orderData || !orderData.items || orderData.items.length === 0) {
@@ -1532,6 +1591,10 @@ apiRouter.post('/orders', (req, res) => {
 
     const shoppingCashUsed = Math.max(0, Number(orderData.shoppingCashUsed || orderData.shopping_cash_used) || 0);
     const coinsRedeemed = Math.max(0, Number(orderData.coinsRedeemed || orderData.coins_redeemed) || 0);
+    const centralWithdrawalUsed = Math.max(
+      0,
+      Math.round((Number(orderData.centralWithdrawalUsed || orderData.central_withdrawal_used) || 0) * 100) / 100
+    );
 
     // RULE: Mutual Exclusion - Shopping Cash & MG/Reward Coins cannot be combined in the same order
     if (shoppingCashUsed > 0 && coinsRedeemed > 0) {
@@ -1586,11 +1649,36 @@ apiRouter.post('/orders', (req, res) => {
     // Authoritative server-side Final Payable calculation:
     // Product payable = max(0, eligibleMerchandiseAmount - shoppingCashUsed - coinsRedeemed)
     // Delivery charge = separate amount ALWAYS payable by customer (never covered by Shopping Cash!)
+    // Eligible Central Withdrawal Balance may cover up to 100% of remaining order payable!
     const productPayableAmount = Math.max(
       0,
       Math.round((eligibleMerchandiseAmount - shoppingCashUsed - coinsRedeemed) * 100) / 100
     );
-    const authoritativeFinalPayable = Math.round((productPayableAmount + deliveryCharge) * 100) / 100;
+    const payableBeforeCentral = Math.round((productPayableAmount + deliveryCharge) * 100) / 100;
+
+    if (centralWithdrawalUsed > 0) {
+      if (!authoritativeMemberId) {
+        return res.status(400).json({
+          error: 'An active MG Member ID is required to spend Central Withdrawal Balance.',
+        });
+      }
+      if (centralWithdrawalUsed > payableBeforeCentral) {
+        return res.status(400).json({
+          error: `Central Withdrawal Balance amount (₹${centralWithdrawalUsed}) cannot exceed the payable order total (₹${payableBeforeCentral}).`,
+        });
+      }
+      const centralPool = mgCentralIncentiveService.getCentralPoolBalances(authoritativeMemberId);
+      if (centralWithdrawalUsed > centralPool.availableWithdrawalBalance) {
+        return res.status(400).json({
+          error: `Insufficient Central Withdrawal Balance (Available: ₹${centralPool.availableWithdrawalBalance}, Requested: ₹${centralWithdrawalUsed}).`,
+        });
+      }
+    }
+
+    const authoritativeFinalPayable = Math.max(
+      0,
+      Math.round((payableBeforeCentral - centralWithdrawalUsed) * 100) / 100
+    );
 
     orderData.merchandiseSubtotal = merchandiseSubtotal;
     orderData.couponDiscount = couponDiscount;
@@ -1598,6 +1686,8 @@ apiRouter.post('/orders', (req, res) => {
     orderData.deliveryCharge = deliveryCharge;
     orderData.shoppingCashUsed = shoppingCashUsed;
     orderData.shopping_cash_used = shoppingCashUsed;
+    orderData.centralWithdrawalUsed = centralWithdrawalUsed;
+    orderData.central_withdrawal_used = centralWithdrawalUsed;
     orderData.coinsRedeemed = coinsRedeemed;
     orderData.coinDiscountAmount = coinsRedeemed;
     orderData.finalPayableAmount = authoritativeFinalPayable;
@@ -1615,6 +1705,11 @@ apiRouter.post('/orders', (req, res) => {
           error: `This 12-digit UTR (${utr}) has already been submitted for Order #${existingUtrOrder.orderNumber}. Duplicate UTRs are not permitted.`,
         });
       }
+    } else if (authoritativeFinalPayable === 0 && centralWithdrawalUsed > 0) {
+      // 100% covered by Central Withdrawal Balance (or Shopping Cash/Coins + Central Withdrawal Balance)
+      orderData.paymentMethod = shoppingCashUsed > 0 ? 'Shopping Cash + Central Withdrawal Balance' : 'Central Withdrawal Balance';
+      orderData.paymentStatus = 'Paid';
+      orderData.orderStatus = 'Confirmed';
     } else if (authoritativeFinalPayable === 0 && shoppingCashUsed > 0) {
       // 100% covered by Shopping Cash Wallet
       orderData.paymentMethod = 'Shopping Cash Wallet';
@@ -1676,7 +1771,30 @@ apiRouter.post('/orders', (req, res) => {
         });
         mgWalletDebitedOrderId = orderData.id;
       }
-    } else {
+    }
+
+    // Atomic Central Withdrawal Balance Reservation / Immediate Confirmation (Correction 7)
+    let centralUsageResult = null;
+    if (centralWithdrawalUsed > 0 && authoritativeMemberId) {
+      centralUsageResult = mgCentralIncentiveService.reserveCentralBalanceForPayment({
+        memberId: authoritativeMemberId,
+        shoppingUserId: authoritativeCustomerId,
+        usageType: 'SHOPPING_PURCHASE',
+        referenceId: orderData.id,
+        referenceNumber: orderData.orderNumber,
+        amount: centralWithdrawalUsed,
+        idempotencyKey: `ORD-CWU:${idempotencyKey}`,
+        notes: authoritativeFinalPayable === 0
+          ? `Full order paid via Central Withdrawal Balance`
+          : `Partial payment reserved alongside ₹${authoritativeFinalPayable} UPI`,
+        confirmImmediately: authoritativeFinalPayable === 0,
+      });
+      orderData.centralUsageId = centralUsageResult.usageId || null;
+      orderData.central_usage_id = centralUsageResult.usageId || null;
+      centralReservedOrderId = orderData.id;
+    }
+
+    if (!mgPreview.isMgMember) {
       // Legacy Non-Member Shopping Cash deduction if used
       if (shoppingCashUsed > 0 && orderData.customerId) {
         const sc = membershipService.getShoppingCashWallet(orderData.customerId);
@@ -1798,6 +1916,7 @@ apiRouter.post('/orders', (req, res) => {
 
     const createdOrder = dbService.createOrder(orderData);
     mgWalletDebitedOrderId = null; // Order persisted cleanly
+    centralReservedOrderId = null; // Reservation linked to persisted order
 
     // IMPORTANT: Product Purchase Referral MG Coin Commission is NEVER triggered on Pending/Unpaid orders!
     // It triggers ONLY once payment is Paid / Admin-Verified / Delivered.
@@ -1830,7 +1949,17 @@ apiRouter.post('/orders', (req, res) => {
       purchaseCommission: purchaseCommissionResult
     });
   } catch (err) {
-    // Safe rollback if MG wallet was debited before order persistence failed
+    // Safe rollback if MG wallet or Central Withdrawal Balance was debited/reserved before order persistence failed
+    if (centralReservedOrderId) {
+      try {
+        mgCentralIncentiveService.releaseCentralBalanceReservation({
+          referenceId: centralReservedOrderId,
+          usageType: 'SHOPPING_PURCHASE',
+          reason: 'Safe rollback due to order creation failure',
+          markFailed: true,
+        });
+      } catch (_) {}
+    }
     if (mgWalletDebitedOrderId) {
       try {
         mgCommissionService.reverseCheckoutWalletAtomic({
@@ -1996,6 +2125,13 @@ const handleUpdateOrderStatus = (req, res) => {
       } catch (err) {
         console.warn('[Order Status Update] Sponsor reward reversal note:', err.message);
       }
+      try {
+        mgCentralIncentiveService.releaseCentralBalanceReservation({
+          referenceId: updated.id,
+          usageType: 'SHOPPING_PURCHASE',
+          reason: `Order status changed to ${updated.orderStatus}`,
+        });
+      } catch (_) {}
     }
 
     res.json({
@@ -2021,6 +2157,18 @@ apiRouter.post('/admin/orders/:id/verify-payment', requireAdminAuth, (req, res) 
     const adminName = req.adminUser?.name || 'Administrator';
     const updated = dbService.verifyOrderPayment(req.params.id, adminName, notes);
     if (!updated) return res.status(404).json({ error: 'Order not found.' });
+
+    // Confirm any RESERVED Central Withdrawal Balance on verified Paid order!
+    let centralUsageConfirmed = null;
+    try {
+      centralUsageConfirmed = mgCentralIncentiveService.confirmCentralBalanceUsage({
+        referenceId: updated.id,
+        usageType: 'SHOPPING_PURCHASE',
+        notes: `Order payment verified by ${adminName}`,
+      });
+    } catch (cErr) {
+      console.warn('[Verify Order Payment] Central balance confirm note:', cErr.message);
+    }
 
     // Trigger MG Product Purchase Referral MG Coin Commission on verified Paid order!
     let purchaseCommission = null;
@@ -2075,14 +2223,21 @@ apiRouter.post('/admin/orders/:id/reject-payment', requireAdminAuth, (req, res) 
       `Payment rejected by admin: ${reason || 'Invalid or duplicate UTR'}`
     );
 
-    // Reverse any MG checkout wallet debit and any MG purchase commission on rejected payment
+    // Reverse any MG checkout wallet debit, release any Central Withdrawal reservation, and reverse purchase commission on rejected payment
     let mgWalletReversal = null;
     let mgCommissionReversal = null;
+    let centralUsageReleased = null;
     try {
       mgWalletReversal = mgCommissionService.reverseCheckoutWalletAtomic({
         orderId: order.id,
         orderNumber: order.orderNumber,
         reason: `Payment rejected: ${reason || 'Invalid or duplicate UTR'}`
+      });
+      centralUsageReleased = mgCentralIncentiveService.releaseCentralBalanceReservation({
+        referenceId: order.id,
+        usageType: 'SHOPPING_PURCHASE',
+        reason: `Payment rejected: ${reason || 'Invalid or duplicate UTR'}`,
+        markFailed: true,
       });
       mgCommissionReversal = mgCommissionService.reverseProductPurchaseCommission(
         order.id,
@@ -2374,11 +2529,15 @@ apiRouter.get('/d1/status', async (req, res) => {
 // -------------------------------------------------------------
 
 apiRouter.get('/partners', (req, res) => {
-  const partners = dbService.getPartners();
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  let partners = dbService.getPartners();
+  if (String(req.query.approvedOnly || '').toLowerCase() === 'true') {
+    partners = partners.filter((p) => p.status === 'approved');
+  }
   res.json({ success: true, count: partners.length, partners });
 });
 
-// Partner Registration (Submits Application with status PENDING)
+// Partner Registration (Submits Application with status PENDING — never auto-approved!)
 apiRouter.post('/partners/register', (req, res) => {
   try {
     const {
@@ -2392,6 +2551,9 @@ apiRouter.post('/partners/register', (req, res) => {
       pinCode,
       merchantUpiId,
       gstNumber,
+      fssaiNumber,
+      fssaiCertificateUrl,
+      storeImages,
       password,
       documents,
     } = req.body;
@@ -2432,6 +2594,9 @@ apiRouter.post('/partners/register', (req, res) => {
       pinCode,
       merchantUpiId,
       gstNumber,
+      fssaiNumber: fssaiNumber || null,
+      fssaiCertificateUrl: fssaiCertificateUrl || null,
+      storeImages: Array.isArray(storeImages) ? storeImages.slice(0, 4) : [],
       password,
       documents: documents || [],
     });
@@ -2671,17 +2836,50 @@ apiRouter.post('/admin/partners/create', requireAdminAuth, (req, res) => {
 // E. Partner Shop Billing System & Customer Approval Flow
 // -------------------------------------------------------------
 
-// Customer Search by Mobile for Partner POS
-apiRouter.get('/partners/customer-lookup', (req, res) => {
-  const mobile = String(req.query.mobile || req.query.query || req.query.phone || '').trim();
-  if (!mobile || !/^\d{10}$/.test(mobile)) {
-    return res.status(400).json({ error: 'Please enter a valid 10-digit customer mobile number.' });
+// Helper: Enrich Partner Bill with live server-verified MG Coin balance, partner cap & Central Withdrawal Balance
+function enrichPartnerBillWithLiveWallets(bill) {
+  if (!bill) return bill;
+  const partner = dbService.getPartnerById(bill.partnerId);
+  const capPct = Math.min(50, Math.max(0, Number(partner?.partnerRedemptionCapPercentage ?? 50)));
+  const authCoins = dbService.getAuthoritativeCustomerCoins(bill.customerId, bill.memberId || null);
+  const maxCapCoins = Math.floor(Number(bill.originalBillAmount || 0) * (capPct / 100));
+  const maxRedeemableCoins = Math.min(authCoins.availableBalance, maxCapCoins);
+
+  let centralWithdrawalAvailable = 0;
+  if (authCoins.memberId) {
+    try {
+      const pool = mgCentralIncentiveService.getCentralPoolBalances(authCoins.memberId);
+      centralWithdrawalAvailable = Number(pool?.availableWithdrawalBalance || 0);
+    } catch (_) {}
   }
 
-  const customer = dbService.lookupCustomerForPartner(mobile);
+  return {
+    ...bill,
+    memberId: authCoins.memberId || bill.memberId || null,
+    partnerRedemptionCapPercentage: capPct,
+    customerAvailableMgCoins: authCoins.availableBalance,
+    maxCapCoins,
+    maxRedeemableCoins,
+    centralWithdrawalAvailable,
+  };
+}
+
+// Customer Search by Mobile OR MG Member ID for Partner POS (Correction 6)
+apiRouter.get('/partners/customer-lookup', (req, res) => {
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+  const query = String(req.query.mobile || req.query.query || req.query.phone || req.query.memberId || '').trim();
+  const isMobile = /^\d{10}$/.test(query);
+  const isMemberId = /^MG\d{5}$/i.test(query);
+  if (!query || (!isMobile && !isMemberId)) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit customer mobile number or MG Member ID (e.g. MG90228).' });
+  }
+
+  const customer = dbService.lookupCustomerForPartner(query);
   if (!customer) {
     return res.status(404).json({
-      error: `No registered customer found with mobile +91 ${mobile}. Please ask the customer to register on Magizh Shopping.`,
+      error: isMemberId
+        ? `No registered MG member found with Member ID ${query.toUpperCase()}.`
+        : `No registered customer found with mobile +91 ${query}. Please ask the customer to register on Magizh Shopping.`,
     });
   }
 
@@ -2694,6 +2892,7 @@ apiRouter.post(['/partners/bills/create', '/partners/bills'], (req, res) => {
     const {
       partnerId,
       customerId,
+      memberId,
       customerPhone,
       customerMobile,
       originalBillAmount,
@@ -2714,6 +2913,7 @@ apiRouter.post(['/partners/bills/create', '/partners/bills'], (req, res) => {
     const bill = dbService.createPartnerBill({
       partnerId,
       customerId,
+      memberId,
       customerPhone: finalPhone,
       originalBillAmount: finalAmount,
       coinsToRedeem,
@@ -2729,7 +2929,7 @@ apiRouter.post(['/partners/bills/create', '/partners/bills'], (req, res) => {
 
     res.status(201).json({
       success: true,
-      bill,
+      bill: enrichPartnerBillWithLiveWallets(bill),
       message: 'Bill created successfully. Sent to customer for in-store payment selection.',
     });
   } catch (err) {
@@ -2753,7 +2953,7 @@ apiRouter.get('/customer/pending-bills', (req, res) => {
     }
   }
 
-  const bills = dbService.getCustomerPendingBills(customerId, phone);
+  const bills = dbService.getCustomerPendingBills(customerId, phone).map(enrichPartnerBillWithLiveWallets);
   res.json({ success: true, count: bills.length, bills });
 });
 
@@ -2772,11 +2972,11 @@ apiRouter.get('/customer/all-bills', (req, res) => {
     }
   }
 
-  const bills = dbService.getCustomerAllBills(customerId, phone);
+  const bills = dbService.getCustomerAllBills(customerId, phone).map(enrichPartnerBillWithLiveWallets);
   res.json({ success: true, count: bills.length, bills });
 });
 
-// Single Bill Details for Customer (Live Status)
+// Single Bill Details for Customer (Live Status + Live Wallet Eligibility)
 apiRouter.get('/customer/bills/:id', (req, res) => {
   res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.set('Pragma', 'no-cache');
@@ -2784,14 +2984,14 @@ apiRouter.get('/customer/bills/:id', (req, res) => {
 
   const bill = dbService.getBillById(req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  res.json({ success: true, bill });
+  res.json({ success: true, bill: enrichPartnerBillWithLiveWallets(bill) });
 });
 
 // Single Bill Details for Partner
 apiRouter.get('/partners/bills/:id', (req, res) => {
   const bill = dbService.getBillById(req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  res.json({ success: true, bill });
+  res.json({ success: true, bill: enrichPartnerBillWithLiveWallets(bill) });
 });
 
 // Customer Selects Payment Choice (CASH or UPI / GPay) - Sets state without completing
@@ -2814,7 +3014,7 @@ apiRouter.post('/customer/bills/:id/select-payment', (req, res) => {
 
     res.json({
       success: true,
-      bill: updated,
+      bill: enrichPartnerBillWithLiveWallets(updated),
       upiDeepLink,
       upiQrTarget,
       merchantUpiId: updated.merchantUpiId,
@@ -2826,32 +3026,95 @@ apiRouter.post('/customer/bills/:id/select-payment', (req, res) => {
   }
 });
 
-// Customer Confirms Payment (Button: "I Have Paid Cash" or "I Have Completed UPI Payment")
+// Customer Confirms Payment (Supports customer-chosen MG Coins + Central Withdrawal Balance reservation + UPI/Cash)
 apiRouter.post('/customer/bills/:id/confirm-payment', (req, res) => {
+  let reservedUsageId = null;
   try {
-    const { customerId, paymentMethod, utrNumber } = req.body;
-    if (!paymentMethod) {
-      return res.status(400).json({ error: 'Payment method is required.' });
+    const { customerId, memberId, paymentMethod, utrNumber, coinsToRedeem, centralWithdrawalUsed, idempotencyKey } = req.body;
+    const existingBill = dbService.getBillById(req.params.id);
+    if (!existingBill) return res.status(404).json({ success: false, error: 'Bill not found.' });
+
+    const authCoins = dbService.getAuthoritativeCustomerCoins(existingBill.customerId, existingBill.memberId || memberId || null);
+    const cleanCentral = Math.max(0, Math.round((Number(centralWithdrawalUsed || 0)) * 100) / 100);
+
+    // Pre-validate MG Coin choice & Central Withdrawal amount before reserving
+    const partner = dbService.getPartnerById(existingBill.partnerId);
+    const capPct = Math.min(50, Math.max(0, Number(partner?.partnerRedemptionCapPercentage ?? 50)));
+    const maxCap = Math.floor(Number(existingBill.originalBillAmount || 0) * (capPct / 100));
+    const chosenCoins =
+      coinsToRedeem !== undefined && coinsToRedeem !== null && coinsToRedeem !== ''
+        ? Math.floor(Number(coinsToRedeem))
+        : Number(existingBill.coinsToRedeem || 0);
+    if (chosenCoins < 0 || chosenCoins > maxCap || chosenCoins > authCoins.availableBalance) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid MG Coin redemption (${chosenCoins}). Available: ${authCoins.availableBalance}, Max allowed (${capPct}%): ${maxCap}.`,
+      });
+    }
+    const afterCoins = Math.max(0, Math.round((Number(existingBill.originalBillAmount) - chosenCoins) * 100) / 100);
+    if (cleanCentral > afterCoins) {
+      return res.status(400).json({
+        success: false,
+        error: `Central Withdrawal Balance amount (₹${cleanCentral}) cannot exceed remaining bill amount (₹${afterCoins}).`,
+      });
     }
 
+    // Reserve Central Withdrawal Balance atomically if requested (prevents concurrent double-spending!)
+    if (cleanCentral > 0) {
+      if (!authCoins.memberId) {
+        return res.status(400).json({ success: false, error: 'An active MG Member ID is required to use Central Withdrawal Balance.' });
+      }
+      const resv = mgCentralIncentiveService.reserveCentralBalanceForPayment({
+        memberId: authCoins.memberId,
+        shoppingUserId: existingBill.customerId,
+        usageType: 'PARTNER_BILL_PAYMENT',
+        referenceId: existingBill.id,
+        referenceNumber: existingBill.billNumber,
+        partnerId: existingBill.partnerId,
+        partnerName: existingBill.partnerName,
+        amount: cleanCentral,
+        idempotencyKey: idempotencyKey || `BILL-CWU:${existingBill.id}`,
+        notes: `Reserved for Partner Bill #${existingBill.billNumber} at ${existingBill.partnerName}`,
+        confirmImmediately: false,
+      });
+      reservedUsageId = resv.usageId;
+    }
+
+    const finalMethod = paymentMethod || (Math.max(0, afterCoins - cleanCentral) === 0 ? 'central_wallet' : 'upi');
     const updated = dbService.customerConfirmBillPayment(
       req.params.id,
       customerId,
-      paymentMethod,
-      utrNumber || ''
+      finalMethod,
+      utrNumber || '',
+      {
+        coinsToRedeem: chosenCoins,
+        centralWithdrawalUsed: cleanCentral,
+        centralUsageId: reservedUsageId,
+        memberId: authCoins.memberId || memberId || null,
+      }
     );
+    reservedUsageId = null; // Persisted cleanly on bill
 
     res.json({
       success: true,
-      bill: updated,
-      message: `Payment confirmed via ${paymentMethod.toUpperCase()}. Sent to store cashier for verification.`,
+      bill: enrichPartnerBillWithLiveWallets(updated),
+      message: `Payment confirmed (${updated.coinsToRedeem} MG Coins${updated.centralWithdrawalUsed > 0 ? ` + ₹${updated.centralWithdrawalUsed} Central Balance` : ''}${updated.payableAmount > 0 ? ` + ₹${updated.payableAmount} via ${String(updated.paymentMethod).toUpperCase()}` : ''}). Sent to store cashier for verification.`,
     });
   } catch (err) {
+    if (reservedUsageId) {
+      try {
+        mgCentralIncentiveService.releaseCentralBalanceReservation({
+          usageId: reservedUsageId,
+          reason: 'Rollback due to bill confirmation failure',
+          markFailed: true,
+        });
+      } catch (_) {}
+    }
     res.status(400).json({ success: false, error: err.message });
   }
 });
 
-// Partner Approves Payment Received (Deducts MG Coins and Marks COMPLETED)
+// Partner Approves Payment Received (Atomically Deducts MG Coins + Confirms Reserved Central Withdrawal Balance)
 apiRouter.post('/partners/bills/:id/approve', (req, res) => {
   try {
     const partnerId = req.body.partnerId;
@@ -2859,17 +3122,32 @@ apiRouter.post('/partners/bills/:id/approve', (req, res) => {
     if (!partnerId) return res.status(400).json({ error: 'Partner ID is required.' });
 
     const updated = dbService.partnerApproveBill(req.params.id, partnerId, notes);
+
+    // Confirm any RESERVED Central Withdrawal Balance atomically once approved
+    if (Number(updated.centralWithdrawalUsed || 0) > 0) {
+      try {
+        mgCentralIncentiveService.confirmCentralBalanceUsage({
+          referenceId: updated.id,
+          usageType: 'PARTNER_BILL_PAYMENT',
+          usageId: updated.centralUsageId || null,
+          notes: `Approved by partner ${updated.partnerName}`,
+        });
+      } catch (cErr) {
+        console.warn('[Partner Approve Bill] Central balance confirm note:', cErr.message);
+      }
+    }
+
     res.json({
       success: true,
-      bill: updated,
-      message: `Payment confirmed for Bill #${updated.billNumber}! Receipt #${updated.receiptNumber} issued, ${updated.coinsToRedeem} MG Coins deducted, and ${updated.partnerRewardCoins || 0} Partner Reward Coins granted.`,
+      bill: enrichPartnerBillWithLiveWallets(updated),
+      message: `Payment confirmed for Bill #${updated.billNumber}! Receipt #${updated.receiptNumber} issued, ${updated.coinsToRedeem} MG Coins deducted${updated.centralWithdrawalUsed > 0 ? `, ₹${updated.centralWithdrawalUsed} Central Balance confirmed` : ''}, and ${updated.partnerRewardCoins || 0} Partner Reward Coins granted.`,
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
 });
 
-// Partner Cancels / Rejects / Disputes Bill
+// Partner Cancels / Rejects / Disputes Bill (Automatically Releases Any Reserved Central Withdrawal Balance)
 apiRouter.post(['/partners/bills/:id/reject', '/partners/bills/:id/dispute', '/partners/bills/:id/cancel'], (req, res) => {
   try {
     const partnerId = req.body.partnerId;
@@ -2877,32 +3155,59 @@ apiRouter.post(['/partners/bills/:id/reject', '/partners/bills/:id/dispute', '/p
     if (!partnerId) return res.status(400).json({ error: 'Partner ID is required.' });
 
     const updated = dbService.partnerRejectBill(req.params.id, partnerId, reason);
+
+    // Release any RESERVED Central Withdrawal Balance back to customer pool immediately!
+    let centralReleased = null;
+    try {
+      centralReleased = mgCentralIncentiveService.releaseCentralBalanceReservation({
+        referenceId: updated.id,
+        usageType: 'PARTNER_BILL_PAYMENT',
+        usageId: updated.centralUsageId || null,
+        reason,
+      });
+    } catch (_) {}
+
     res.json({
       success: true,
-      bill: updated,
-      message: `Bill #${updated.billNumber} has been rejected/disputed. Zero coins deducted.`,
+      bill: enrichPartnerBillWithLiveWallets(updated),
+      centralReleased,
+      message: `Bill #${updated.billNumber} has been rejected/disputed. Zero coins deducted and any reserved wallet balance was released.`,
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
 });
 
-// Partner Updates Store Settings & Single UPI ID
-apiRouter.put(['/partners/:id/settings', '/partners/:id/upi'], (req, res) => {
+// Partner Updates Own Permitted Store Settings & UPI ID (Correction 3: Strictly Authenticated & Ownership-Scoped!)
+apiRouter.put(['/partners/:id/settings', '/partners/:id/upi'], requirePartnerOwnOrAdmin, (req, res) => {
   try {
-    const updated = dbService.updatePartnerSettings(req.params.id, req.body);
+    // Strip protected / platform-level fields so a Partner can NEVER self-approve or alter global rules
+    const {
+      status,
+      applicationStatus,
+      application_status,
+      totalSales,
+      totalOrders,
+      totalCommissionPaid,
+      unsettledAmount,
+      verifiedBy,
+      verifiedAt,
+      ...permittedSettings
+    } = req.body || {};
+
+    const updated = dbService.updatePartnerSettings(req.params.id, permittedSettings);
     res.json({
       success: true,
       partner: updated,
-      message: 'Store settings and UPI configuration updated successfully.',
+      message: 'Partner store settings updated successfully.',
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
 });
 
-// Partner Updates Store Images (up to 4 photos)
-apiRouter.post(['/partners/:id/store-images', '/partners/:id/images'], (req, res) => {
+// Partner Updates Own Store Images (up to 4 photos, Strictly Authenticated & Ownership-Scoped!)
+apiRouter.post(['/partners/:id/store-images', '/partners/:id/images'], requirePartnerOwnOrAdmin, (req, res) => {
   try {
     const { images } = req.body;
     if (!Array.isArray(images)) {
@@ -2946,6 +3251,7 @@ apiRouter.post('/partners/bills/:id/confirm-payment-received', (req, res) => {
 
 // Partner Details
 apiRouter.get('/partners/:id', (req, res) => {
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
   const partner = dbService.getPartnerById(req.params.id);
   if (!partner) return res.status(404).json({ error: 'Partner shop not found' });
   res.json({ success: true, partner });
@@ -2984,13 +3290,34 @@ apiRouter.post('/admin/bills/:id/decision', requireAdminAuth, (req, res) => {
       notes || ''
     );
 
+    // Confirm or Release any RESERVED Central Withdrawal Balance on Admin decision
+    if (Number(updated.centralWithdrawalUsed || 0) > 0) {
+      try {
+        if (decision === 'approve') {
+          mgCentralIncentiveService.confirmCentralBalanceUsage({
+            referenceId: updated.id,
+            usageType: 'PARTNER_BILL_PAYMENT',
+            usageId: updated.centralUsageId || null,
+            notes: `Admin approved by ${req.adminUser?.name || 'Administrator'}`,
+          });
+        } else {
+          mgCentralIncentiveService.releaseCentralBalanceReservation({
+            referenceId: updated.id,
+            usageType: 'PARTNER_BILL_PAYMENT',
+            usageId: updated.centralUsageId || null,
+            reason: notes || 'Bill rejected by Admin',
+          });
+        }
+      } catch (_) {}
+    }
+
     res.json({
       success: true,
-      bill: updated,
+      bill: enrichPartnerBillWithLiveWallets(updated),
       message:
         decision === 'approve'
           ? `Bill #${updated.billNumber} approved! Receipt #${updated.receiptNumber} issued and ${updated.coinsToRedeem} MG Coins deducted.`
-          : `Bill #${updated.billNumber} was rejected. No coins were deducted.`,
+          : `Bill #${updated.billNumber} was rejected. No coins were deducted and any reserved wallet balance was released.`,
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });

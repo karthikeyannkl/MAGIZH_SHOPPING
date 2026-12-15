@@ -92,17 +92,28 @@ mgApiRouter.get('/bridge/status/:shoppingUserId', (req, res) => {
     const referral = referralService.getReferralSummary(member.member_id);
     const incomeSummary = buildIncomeDisplaySummary(member.member_id, wallets);
     let totalEarnings = 0;
+    let incentiveSummary = null;
     try {
       const incDash = mgCentralIncentiveService.getIncentiveDashboard(member.member_id);
       totalEarnings = Number(incDash?.summary?.totalEarned || 0);
+      incentiveSummary = incDash?.summary || null;
     } catch (_) {}
 
     return res.json({
       success: true,
       hasMembershipProfile: true,
       member,
-      wallets: { ...wallets, totalEarnings },
+      wallets: {
+        ...wallets,
+        totalEarnings,
+        pendingClaim: Number(incentiveSummary?.pendingClaim || 0),
+        alreadyClaimed: Number(incentiveSummary?.alreadyClaimedOrAllocated || 0),
+        availableWithdrawalBalance: Number(incentiveSummary?.availableWithdrawalBalance || 0),
+        reservedForPayments: Number(incentiveSummary?.reservedForPayments || 0),
+        paidAmount: Number(incentiveSummary?.paidAmount || 0),
+      },
       totalEarnings,
+      incentiveSummary,
       referral,
       incomeSummary
     });
@@ -2768,5 +2779,26 @@ mgApiRouter.post('/admin/company-account/process-expiry', requireUnifiedAdminAut
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 19. CORRECTION 7: ADMIN CENTRAL WITHDRAWAL USAGE & RECONCILIATION REPORT
+// Distinguishes: Bank Withdrawals, Shopping Purchases, Partner Bill Payments,
+// Pending/Reserved Amounts, and Released/Failed Transactions.
+// ===========================================================================
+mgApiRouter.get('/admin/central-withdrawal/usage-history', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const memberId = String(req.query.memberId || '').trim().toUpperCase();
+    const category = String(req.query.category || 'ALL').trim().toUpperCase();
+    const limit = Number(req.query.limit) || 200;
+    const report = mgCentralIncentiveService.getAdminCentralWithdrawalUsageHistory({
+      memberId,
+      category,
+      limit,
+    });
+    res.json({ success: true, report });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });

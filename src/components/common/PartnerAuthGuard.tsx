@@ -71,9 +71,27 @@ export const PartnerAuthGuard: React.FC<PartnerAuthGuardProps> = ({
   const [state, setState] = useState('Tamil Nadu');
   const [merchantUpiId, setMerchantUpiId] = useState('');
   const [gstNumber, setGstNumber] = useState('');
+  const [fssaiNumber, setFssaiNumber] = useState('');
+  const [fssaiCertificateUrl, setFssaiCertificateUrl] = useState('');
+  const [fssaiCertName, setFssaiCertName] = useState('');
+  const [regStoreImages, setRegStoreImages] = useState<string[]>([]);
+  const [extraDocUrl, setExtraDocUrl] = useState('');
+  const [extraDocName, setExtraDocName] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
-  const [docNotes, setDocNotes] = useState('FSSAI / Trade License verified');
+  const [docNotes, setDocNotes] = useState('');
+
+  const readFileAsDataUrl = (file: File, maxSizeMb = 4): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (file.size > maxSizeMb * 1024 * 1024) {
+        reject(new Error(`File "${file.name}" exceeds ${maxSizeMb} MB limit.`));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read selected file.'));
+      reader.readAsDataURL(file);
+    });
   const [isPinLoading, setIsPinLoading] = useState(false);
   const [pinVerified, setPinVerified] = useState(false);
   const [regError, setRegError] = useState('');
@@ -196,6 +214,32 @@ export const PartnerAuthGuard: React.FC<PartnerAuthGuardProps> = ({
     setIsRegistering(true);
 
     try {
+      const submittedDocs: any[] = [];
+      if (fssaiCertificateUrl) {
+        submittedDocs.push({
+          type: 'FSSAI_CERTIFICATE',
+          label: fssaiCertName || 'FSSAI Certificate / License',
+          url: fssaiCertificateUrl,
+          uploadedAt: new Date().toISOString(),
+        });
+      }
+      if (extraDocUrl) {
+        submittedDocs.push({
+          type: 'OTHER_VERIFICATION_DOCUMENT',
+          label: extraDocName || 'Additional Business Document',
+          url: extraDocUrl,
+          uploadedAt: new Date().toISOString(),
+        });
+      }
+      if (docNotes.trim()) {
+        submittedDocs.push({
+          type: 'NOTE',
+          label: 'Applicant Verification Notes',
+          note: docNotes.trim(),
+          uploadedAt: new Date().toISOString(),
+        });
+      }
+
       const res = await fetch('/api/partners/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -210,8 +254,11 @@ export const PartnerAuthGuard: React.FC<PartnerAuthGuardProps> = ({
           pinCode: pinCode.trim(),
           merchantUpiId: merchantUpiId.trim(),
           gstNumber: gstNumber.trim(),
+          fssaiNumber: fssaiNumber.trim() || null,
+          fssaiCertificateUrl: fssaiCertificateUrl || null,
+          storeImages: regStoreImages.slice(0, 4),
           password: regPassword,
-          documents: { note: docNotes.trim(), submittedAt: new Date().toISOString() },
+          documents: submittedDocs,
         }),
       });
 
@@ -631,21 +678,129 @@ export const PartnerAuthGuard: React.FC<PartnerAuthGuardProps> = ({
                   </div>
                 </div>
 
-                {/* Document Verification Notice */}
-                <div className="p-3 bg-cream-50 border border-cream-200 rounded-xl text-[11px] text-gray-600 space-y-1">
+                {/* Verification Documents & Shop Images (Correction 4) */}
+                <div className="p-3.5 bg-cream-50 border border-cream-200 rounded-2xl text-[11px] text-gray-600 space-y-3">
                   <div className="flex items-center gap-1.5 font-bold text-darkbrown-900">
                     <FileText className="w-3.5 h-3.5 text-emerald-800" />
-                    <span>KYC & License Documentation</span>
+                    <span>KYC, FSSAI License &amp; Shop Photos (For Admin Verification)</span>
                   </div>
+
+                  <div>
+                    <label className="block font-bold text-darkbrown-900 mb-1">
+                      FSSAI Registration Number (If Applicable)
+                    </label>
+                    <input
+                      type="text"
+                      value={fssaiNumber}
+                      onChange={(e) => setFssaiNumber(e.target.value)}
+                      placeholder="14-digit FSSAI Registration / License Number"
+                      className="w-full p-2 bg-white border border-cream-300 rounded-lg font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block font-bold text-darkbrown-900 mb-1">
+                        Upload FSSAI Certificate / License
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*,.pdf"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const url = await readFileAsDataUrl(file, 4);
+                            setFssaiCertificateUrl(url);
+                            setFssaiCertName(file.name);
+                          } catch (err: any) {
+                            setRegError(err.message);
+                          }
+                        }}
+                        className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-emerald-100 file:text-emerald-900 file:font-bold"
+                      />
+                      {fssaiCertName && (
+                        <span className="text-[10px] text-emerald-700 font-bold block mt-0.5 truncate">
+                          Attached: {fssaiCertName}
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-darkbrown-900 mb-1">
+                        Other Verification Document (Optional)
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*,.pdf"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const url = await readFileAsDataUrl(file, 4);
+                            setExtraDocUrl(url);
+                            setExtraDocName(file.name);
+                          } catch (err: any) {
+                            setRegError(err.message);
+                          }
+                        }}
+                        className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-amber-100 file:text-amber-900 file:font-bold"
+                      />
+                      {extraDocName && (
+                        <span className="text-[10px] text-emerald-700 font-bold block mt-0.5 truncate">
+                          Attached: {extraDocName}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-darkbrown-900 mb-1">
+                      Upload Shop Images (Up to 4 Photos)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []).slice(0, 4);
+                        if (!files.length) return;
+                        try {
+                          const urls = await Promise.all(files.map((f) => readFileAsDataUrl(f, 4)));
+                          setRegStoreImages((prev) => [...prev, ...urls].slice(0, 4));
+                        } catch (err: any) {
+                          setRegError(err.message);
+                        }
+                      }}
+                      className="w-full text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-blue-100 file:text-blue-900 file:font-bold"
+                    />
+                    {regStoreImages.length > 0 && (
+                      <div className="grid grid-cols-4 gap-1.5 mt-2">
+                        {regStoreImages.map((src, idx) => (
+                          <div key={idx} className="relative h-12 rounded-lg overflow-hidden border border-cream-300">
+                            <img src={src} alt={`Shop ${idx + 1}`} className="w-full h-full object-cover" />
+                            <button
+                              type="button"
+                              onClick={() => setRegStoreImages((prev) => prev.filter((_, i) => i !== idx))}
+                              className="absolute top-0.5 right-0.5 bg-black/70 text-white rounded-full w-4 h-4 text-[10px] leading-none flex items-center justify-center"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <input
                     type="text"
                     value={docNotes}
                     onChange={(e) => setDocNotes(e.target.value)}
-                    placeholder="e.g. FSSAI License # 12423000000000"
+                    placeholder="Optional notes for Admin verification (e.g. Trade License details)"
                     className="w-full p-2 bg-white border border-cream-300 rounded-lg text-xs"
                   />
                   <p className="text-[10px] text-gray-500">
-                    Magizh Admin verifies partner shops prior to activation. You cannot log in until approved.
+                    Magizh Admin inspects all submitted documents and shop images before approval. Applications remain pending until verified.
                   </p>
                 </div>
 

@@ -584,14 +584,40 @@ export const mgCommissionService = {
     const shoppingCashBalance = Number(wRes[0]?.values[0]?.[0] || 0);
     const mgCoinBalance = Number(wRes[0]?.values[0]?.[1] || 0);
 
+    // Compute authoritative Central Withdrawal Balance (eligible for checkout payment alongside bank withdrawal)
+    let centralWithdrawalAvailable = 0;
+    try {
+      const claimTot = Number(
+        db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_incentive_claims WHERE UPPER(member_id) = ? AND status = 'CLAIMED'", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
+      );
+      const upgTot = Number(
+        db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_central_withdrawal_ledger WHERE UPPER(member_id) = ? AND entry_type = 'UPGRADE_ALLOCATION'", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
+      );
+      const convTot = Number(
+        db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_central_withdrawal_ledger WHERE UPPER(member_id) = ? AND entry_type IN ('SHOPPING_CASH_CONVERSION', 'SHOPPING_CASH_SPLIT')", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
+      );
+      const wdTot = Number(
+        db.exec("SELECT COALESCE(SUM(withdrawal_amount), 0) FROM mg_central_withdrawal_requests WHERE UPPER(member_id) = ? AND status IN ('PENDING', 'APPROVED', 'PAID')", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
+      );
+      let usageTot = 0;
+      try {
+        usageTot = Number(
+          db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? AND status IN ('RESERVED', 'CONFIRMED')", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
+        );
+      } catch (_) {}
+      centralWithdrawalAvailable = Math.max(0, Math.round((claimTot - upgTot - convTot - wdTot - usageTot) * 100) / 100);
+    } catch (_) {}
+
     const cleanSub = Math.max(0, Number(eligibleSubtotal) || 0);
     const cleanDel = Math.max(0, Number(deliveryCharge) || 0);
 
-    // Approved wallet checkout rules (Delivery charge strictly excluded from wallet coverage):
+    // Approved wallet checkout rules (Delivery charge strictly excluded from Shopping Cash/MG Coin coverage):
     // - Shopping Cash can cover up to 100% of eligible PRODUCT subtotal ONLY (NEVER covers delivery charge!)
     // - MG Coins can cover up to 50% of eligible merchandise subtotal (1 Coin = ₹1, mutually exclusive with Shopping Cash)
+    // - Central Withdrawal Balance (eligible claimed cash balance) can cover up to 100% of remaining order total
     const maxShoppingCashAllowed = Math.min(shoppingCashBalance, cleanSub);
     const maxMgCoinAllowed = Math.min(mgCoinBalance, Math.floor(cleanSub * 0.50));
+    const maxCentralWithdrawalAllowed = Math.min(centralWithdrawalAvailable, Math.round((cleanSub + cleanDel) * 100) / 100);
 
     return {
       isMgMember: true,
@@ -600,11 +626,13 @@ export const mgCommissionService = {
       shoppingCashBalance,
       mgCoinBalance,
       withdrawalCashBalance: Number(wRes[0]?.values[0]?.[2] || 0),
+      centralWithdrawalAvailable,
       maxShoppingCashAllowed,
       maxMgCoinAllowed,
+      maxCentralWithdrawalAllowed,
       deliveryCharge: cleanDel,
       deliveryChargeExcludedFromWallet: true,
-      mutualExclusionRule: 'Shopping Cash and MG Coins cannot be combined on the same order. Delivery charges must be paid separately.'
+      mutualExclusionRule: 'Shopping Cash and MG Coins cannot be combined on the same order. Delivery charges must be paid separately from Shopping Cash.'
     };
   },
 

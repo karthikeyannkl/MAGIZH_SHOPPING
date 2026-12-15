@@ -212,6 +212,11 @@ export const AdminPanel: React.FC = () => {
   const [isCreatingPartner, setIsCreatingPartner] = useState(false);
   const [partnerCreateError, setPartnerCreateError] = useState<string | null>(null);
 
+  // Correction 4: Full Partner Application Verification Modal & Document Lightbox State
+  const [inspectingPartnerApp, setInspectingPartnerApp] = useState<any | null>(null);
+  const [partnerVerifyReason, setPartnerVerifyReason] = useState<string>('');
+  const [partnerDocLightbox, setPartnerDocLightbox] = useState<{ url: string; title: string } | null>(null);
+
   // Commission Settings State (Section 9)
   const [commissionSettings, setCommissionSettings] = useState({
     partnerCommissionRate: 8.0,
@@ -974,12 +979,16 @@ export const AdminPanel: React.FC = () => {
     } catch (_) {}
   };
 
-  const handleDecidePartnerApplication = async (appId: string, decision: 'approve' | 'reject') => {
-    let reason = '';
-    if (decision === 'reject') {
-      const promptRes = prompt('Please enter rejection reason for this partner application:');
+  const handleDecidePartnerApplication = async (
+    appId: string,
+    decision: 'approve' | 'reject',
+    explicitReason?: string
+  ) => {
+    let reason = explicitReason !== undefined ? explicitReason.trim() : '';
+    if (explicitReason === undefined && decision === 'reject') {
+      const promptRes = prompt('Please enter rejection reason for this partner application (optional):');
       if (promptRes === null) return;
-      reason = promptRes.trim() || 'Incomplete or unverified documents';
+      reason = promptRes.trim();
     }
 
     setDecidingAppId(appId);
@@ -996,6 +1005,8 @@ export const AdminPanel: React.FC = () => {
       } else {
         showNotification(data.message || `Partner application ${decision}d!`);
         StorageService.updatePartnerStatus(appId, decision === 'approve' ? 'approved' : 'rejected');
+        setInspectingPartnerApp(null);
+        setPartnerVerifyReason('');
         loadPartnerApplications();
         fetch('/api/partners')
           .then((r) => r.json())
@@ -1005,6 +1016,12 @@ export const AdminPanel: React.FC = () => {
             }
           })
           .catch(() => setPartners(StorageService.getPartners()));
+        fetch('/api/audit-logs', { headers })
+          .then((r) => r.json())
+          .then((al) => {
+            if (al.success && Array.isArray(al.logs)) setAuditLogs(al.logs);
+          })
+          .catch(() => {});
       }
     } catch (err: any) {
       showNotification(err.message || 'Network error.');
@@ -2414,6 +2431,19 @@ export const AdminPanel: React.FC = () => {
                               GSTIN: {app.gstNumber}
                             </div>
                           )}
+                          {app.fssaiNumber && (
+                            <div className="col-span-2 text-[10px] text-emerald-800 font-mono font-bold">
+                              FSSAI: {app.fssaiNumber}
+                            </div>
+                          )}
+                          <div className="col-span-2 flex flex-wrap gap-1.5 pt-1">
+                            <span className="px-2 py-0.5 rounded-full bg-cream-100 border border-cream-300 text-[10px] font-bold text-darkbrown-800">
+                              Shop Images: {Array.isArray(app.storeImages) ? app.storeImages.filter(Boolean).length : 0}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-cream-100 border border-cream-300 text-[10px] font-bold text-darkbrown-800">
+                              FSSAI Cert: {app.fssaiCertificateUrl ? 'Uploaded' : 'Not Uploaded'}
+                            </span>
+                          </div>
                           {app.rejectionReason && (
                             <div className="col-span-2 p-2 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-[10px]">
                               <strong>Rejection Note:</strong> {app.rejectionReason}
@@ -2422,53 +2452,345 @@ export const AdminPanel: React.FC = () => {
                         </div>
                       </div>
 
-                      {isPending && (
-                        <div className="flex gap-2 pt-2 border-t border-cream-200">
-                          <button
-                            onClick={() => handleDecidePartnerApplication(app.id, 'reject')}
-                            disabled={decidingAppId === app.id}
-                            className="flex-1 py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-xl font-bold text-xs transition-all disabled:opacity-50"
-                          >
-                            Reject Partner
-                          </button>
-                          <button
-                            onClick={() => handleDecidePartnerApplication(app.id, 'approve')}
-                            disabled={decidingAppId === app.id}
-                            className="flex-1 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-bold text-xs shadow-xs transition-all disabled:opacity-50"
-                          >
-                            Approve Partner
-                          </button>
-                        </div>
-                      )}
+                      <div className="space-y-2 pt-2 border-t border-cream-200">
+                        <button
+                          type="button"
+                          data-testid={`inspect-partner-app-${app.id}`}
+                          onClick={() => {
+                            setInspectingPartnerApp(app);
+                            setPartnerVerifyReason(app.verificationNotes || app.rejectionReason || '');
+                          }}
+                          className="w-full py-2 bg-darkbrown-900 hover:bg-black text-amber-300 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-1.5"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Inspect Full Application, Documents &amp; Images</span>
+                        </button>
 
-                      {isApproved && (
-                        <div className="flex justify-end pt-2 border-t border-cream-200">
-                          <button
-                            onClick={() => handleTogglePartner(app)}
-                            className="px-3 py-1.5 rounded-xl font-bold text-xs bg-amber-100 text-amber-900 hover:bg-amber-200 transition-all"
-                          >
-                            Suspend Shop
-                          </button>
-                        </div>
-                      )}
+                        {isPending && (
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => {
+                                setInspectingPartnerApp(app);
+                                setPartnerVerifyReason('');
+                              }}
+                              disabled={decidingAppId === app.id}
+                              className="flex-1 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-bold text-xs shadow-xs transition-all disabled:opacity-50"
+                            >
+                              Verify &amp; Decide
+                            </button>
+                          </div>
+                        )}
 
-                      {isRejected && (
-                        <div className="flex justify-end pt-2 border-t border-cream-200">
-                          <button
-                            onClick={() => handleDecidePartnerApplication(app.id, 'approve')}
-                            disabled={decidingAppId === app.id}
-                            className="px-3 py-1.5 rounded-xl font-bold text-xs bg-emerald-700 text-white hover:bg-emerald-800 transition-all"
-                          >
-                            Re-Approve Partner
-                          </button>
-                        </div>
-                      )}
+                        {isApproved && (
+                          <div className="flex justify-end">
+                            <button
+                              onClick={() => handleTogglePartner(app)}
+                              className="px-3 py-1.5 rounded-xl font-bold text-xs bg-amber-100 text-amber-900 hover:bg-amber-200 transition-all"
+                            >
+                              Suspend Shop
+                            </button>
+                          </div>
+                        )}
+
+                        {isRejected && (
+                          <div className="flex justify-end">
+                            <button
+                              onClick={() => {
+                                setInspectingPartnerApp(app);
+                                setPartnerVerifyReason('');
+                              }}
+                              disabled={decidingAppId === app.id}
+                              className="px-3 py-1.5 rounded-xl font-bold text-xs bg-emerald-700 text-white hover:bg-emerald-800 transition-all"
+                            >
+                              Review &amp; Re-Approve
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
               </div>
             );
           })()}
+
+          {/* CORRECTION 4: COMPLETE PARTNER APPLICATION VERIFICATION MODAL */}
+          {inspectingPartnerApp && (() => {
+            const app = inspectingPartnerApp;
+            const shopImgs: string[] = Array.isArray(app.storeImages) ? app.storeImages.filter(Boolean).slice(0, 4) : [];
+            const rawDocs: any[] = Array.isArray(app.documents) ? app.documents : (app.documents && typeof app.documents === 'object' ? [app.documents] : []);
+            const relatedAudits = auditLogs.filter((l) =>
+              String(l.details || '').includes(app.id) ||
+              (app.partnerCode && String(l.details || '').includes(app.partnerCode)) ||
+              (app.shopName && String(l.details || '').includes(app.shopName))
+            ).slice(0, 10);
+
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-darkbrown-950/75 backdrop-blur-sm">
+                <div
+                  data-testid="admin-partner-verification-modal"
+                  className="bg-white rounded-3xl border border-cream-300 shadow-2xl w-full max-w-3xl max-h-[92vh] overflow-y-auto"
+                >
+                  <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-darkbrown-950 text-white p-5 flex items-start justify-between gap-3 sticky top-0 z-10">
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-amber-300 block">
+                        Partner Application Verification Desk
+                      </span>
+                      <h3 className="text-lg font-black mt-0.5">{app.shopName}</h3>
+                      <p className="text-xs text-emerald-200">
+                        Partner ID: <span className="font-mono font-bold">{app.partnerCode || app.id}</span> &bull; Status:{' '}
+                        <strong className="uppercase">{(app.applicationStatus || app.status || 'pending')}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setInspectingPartnerApp(null)}
+                      className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <div className="p-5 space-y-5 text-xs">
+                    {/* 1. Complete Business & Contact Details */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-cream-50 p-4 rounded-2xl border border-cream-200">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Partner / Business Name</span>
+                        <strong className="text-sm text-darkbrown-900">{app.shopName}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Owner Name</span>
+                        <strong className="text-sm text-darkbrown-900">{app.ownerName}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Mobile Number</span>
+                        <strong className="font-mono text-darkbrown-900">+91 {app.mobile}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Email Address</span>
+                        <strong className="text-darkbrown-900 break-all">{app.email}</strong>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Full Shop Address</span>
+                        <strong className="text-darkbrown-900">
+                          {app.address || 'Not provided'}, {app.city || app.district || ''}, {app.district || ''} - {app.pinCode || ''}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Merchant UPI ID</span>
+                        <strong className="font-mono text-blue-900">{app.merchantUpiId || 'Not provided'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">GSTIN</span>
+                        <strong className="font-mono text-darkbrown-900">{app.gstNumber || 'Not provided'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">FSSAI Registration Number</span>
+                        <strong className="font-mono text-emerald-900">{app.fssaiNumber || 'Not provided'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-500 block">Submitted On</span>
+                        <strong className="text-darkbrown-900">
+                          {app.createdAt ? new Date(app.createdAt).toLocaleString('en-IN') : '—'}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {/* 2. Uploaded FSSAI Certificate & Verification Documents */}
+                    <div className="space-y-2.5">
+                      <h4 className="font-black text-darkbrown-900 uppercase text-[11px] tracking-wider">
+                        Uploaded Verification Documents &amp; Licenses
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="p-3.5 rounded-2xl border border-cream-300 bg-white space-y-2">
+                          <span className="text-[10px] font-black uppercase text-gray-500 block">
+                            FSSAI Certificate / License
+                          </span>
+                          {app.fssaiCertificateUrl ? (
+                            app.fssaiCertificateUrl.startsWith('data:application/pdf') || app.fssaiCertificateUrl.toLowerCase().endsWith('.pdf') ? (
+                              <a
+                                href={app.fssaiCertificateUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-900 font-bold border border-emerald-200"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Open FSSAI PDF Certificate</span>
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setPartnerDocLightbox({ url: app.fssaiCertificateUrl, title: `FSSAI Certificate — ${app.shopName}` })}
+                                className="w-full text-left group"
+                              >
+                                <img
+                                  src={app.fssaiCertificateUrl}
+                                  alt="FSSAI Certificate"
+                                  className="w-full h-36 object-cover rounded-xl border border-cream-200 group-hover:opacity-90"
+                                />
+                                <span className="text-[10px] font-bold text-emerald-800 block mt-1 underline">
+                                  Click to inspect full resolution
+                                </span>
+                              </button>
+                            )
+                          ) : (
+                            <p className="text-[11px] text-gray-400 italic">No FSSAI certificate uploaded.</p>
+                          )}
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl border border-cream-300 bg-white space-y-2">
+                          <span className="text-[10px] font-black uppercase text-gray-500 block">
+                            Other Submitted Documents ({rawDocs.length})
+                          </span>
+                          {rawDocs.length === 0 ? (
+                            <p className="text-[11px] text-gray-400 italic">No additional documents submitted.</p>
+                          ) : (
+                            <div className="space-y-2">
+                              {rawDocs.map((doc: any, idx: number) => (
+                                <div key={idx} className="p-2 rounded-xl bg-cream-50 border border-cream-200 space-y-1">
+                                  <span className="font-bold text-darkbrown-900 block">
+                                    {doc.label || doc.type || `Document #${idx + 1}`}
+                                  </span>
+                                  {doc.note && <p className="text-[11px] text-gray-600">{doc.note}</p>}
+                                  {doc.url && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPartnerDocLightbox({ url: doc.url, title: doc.label || `Document #${idx + 1}` })}
+                                      className="text-[10px] font-black text-blue-800 underline flex items-center gap-1"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      <span>Open &amp; Inspect Document</span>
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3. Uploaded Shop Images (Up to 4) */}
+                    <div className="space-y-2">
+                      <h4 className="font-black text-darkbrown-900 uppercase text-[11px] tracking-wider">
+                        Uploaded Shop Images ({shopImgs.length} / 4)
+                      </h4>
+                      {shopImgs.length === 0 ? (
+                        <p className="text-[11px] text-gray-400 italic bg-cream-50 p-3 rounded-xl border border-cream-200">
+                          No shop images uploaded with this application yet.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          {shopImgs.map((imgUrl, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setPartnerDocLightbox({ url: imgUrl, title: `${app.shopName} — Shop Image ${idx + 1}` })}
+                              className="rounded-xl overflow-hidden border border-cream-300 hover:ring-2 hover:ring-emerald-600 transition-all text-left"
+                            >
+                              <img src={imgUrl} alt={`Shop ${idx + 1}`} className="w-full h-24 object-cover" />
+                              <span className="text-[10px] font-bold text-darkbrown-800 px-2 py-1 block bg-cream-50">
+                                Photo {idx + 1} (Zoom)
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 4. Verification Decision & Optional Reason */}
+                    <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+                      <label className="block font-black text-darkbrown-900 text-[11px] uppercase">
+                        Admin Verification Notes / Optional Rejection Reason
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={partnerVerifyReason}
+                        onChange={(e) => setPartnerVerifyReason(e.target.value)}
+                        placeholder="Enter verification remarks or reason for approval / rejection (recorded in Admin Audit History)..."
+                        className="w-full p-2.5 bg-white border border-amber-300 rounded-xl text-xs text-darkbrown-900"
+                      />
+                      <div className="flex flex-wrap gap-2.5">
+                        <button
+                          type="button"
+                          disabled={decidingAppId === app.id}
+                          onClick={() => handleDecidePartnerApplication(app.id, 'approve', partnerVerifyReason)}
+                          className="flex-1 py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-black text-xs shadow-sm disabled:opacity-50"
+                        >
+                          Verify &amp; Approve Partner
+                        </button>
+                        <button
+                          type="button"
+                          disabled={decidingAppId === app.id}
+                          onClick={() => handleDecidePartnerApplication(app.id, 'reject', partnerVerifyReason)}
+                          className="flex-1 py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-xs shadow-sm disabled:opacity-50"
+                        >
+                          Reject Partner Application
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 5. Admin Verification Audit History */}
+                    <div className="space-y-2 border-t border-cream-200 pt-3">
+                      <h4 className="font-black text-[11px] text-gray-500 uppercase tracking-wider">
+                        Partner Verification Audit History ({relatedAudits.length})
+                      </h4>
+                      {app.verifiedBy && (
+                        <div className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                          Last verified by <strong>{app.verifiedBy}</strong> on{' '}
+                          {app.verifiedAt ? new Date(app.verifiedAt).toLocaleString('en-IN') : '—'}
+                          {app.verificationNotes ? ` — ${app.verificationNotes}` : ''}
+                        </div>
+                      )}
+                      {relatedAudits.length === 0 ? (
+                        <p className="text-[11px] text-gray-400">No verification audit entries recorded for this partner yet.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                          {relatedAudits.map((log) => (
+                            <div key={log.id} className="p-2 rounded-xl bg-cream-50 border border-cream-200 text-[11px] flex justify-between gap-2">
+                              <div>
+                                <span className="font-black text-darkbrown-900">{log.action}</span> by{' '}
+                                <span className="font-bold">{log.actorName}</span>: {log.details}
+                              </div>
+                              <span className="text-[10px] text-gray-400 shrink-0">
+                                {log.timestamp ? new Date(log.timestamp).toLocaleString('en-IN') : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Full-Resolution Lightbox for Partner Documents & Shop Images */}
+          {partnerDocLightbox && (
+            <div
+              className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm"
+              onClick={() => setPartnerDocLightbox(null)}
+            >
+              <div className="max-w-4xl w-full space-y-3" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between text-white">
+                  <span className="text-sm font-black">{partnerDocLightbox.title}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPartnerDocLightbox(null)}
+                    className="px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold"
+                  >
+                    Close
+                  </button>
+                </div>
+                <img
+                  src={partnerDocLightbox.url}
+                  alt={partnerDocLightbox.title}
+                  className="max-h-[80vh] w-auto mx-auto rounded-2xl border border-white/20 shadow-2xl object-contain bg-black"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

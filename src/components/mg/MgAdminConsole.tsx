@@ -36,6 +36,7 @@ import { StorageService } from '../../services/storage';
 import { MgAdminPlanManager } from './MgAdminPlanManager';
 import { MgAdminEmailManager, MgAdminFiveLevelReferralPanel } from './MgAdminEmailAndFiveLevelManager';
 import { MgAdminCompanyAccountReport } from './MgAdminCompanyAccountReport';
+import { MgAdminCentralWithdrawalUsage } from './MgAdminCentralWithdrawalUsage';
 import {
   MgAdminUnifiedApprovals,
   MgAdminUnifiedMembers,
@@ -843,10 +844,13 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
 
         {/* TAB 5: INCENTIVE PAYOUTS & WITHDRAWALS (UNIFIED 4-PLAN) */}
         {activeTab === 'payouts' && (
-          <MgAdminUnifiedWithdrawals
-            onReviewPayout={handleOpenPayoutReviewModal}
-            onViewMemberDetails={handleOpenMemberDetails}
-          />
+          <div className="space-y-6">
+            <MgAdminUnifiedWithdrawals
+              onReviewPayout={handleOpenPayoutReviewModal}
+              onViewMemberDetails={handleOpenMemberDetails}
+            />
+            <MgAdminCentralWithdrawalUsage />
+          </div>
         )}
 
         {/* TAB 6: LEVEL RULES & CONFIG (UNIFIED 4-PLAN) */}

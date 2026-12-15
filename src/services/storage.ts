@@ -447,6 +447,12 @@ export const StorageService = {
 
       const p = data.profile;
       const isMgMember = Boolean(p.isMgMember && p.mgMemberId);
+      const authoritativeTotalEarnings = Number(
+        p.incentiveSummary?.totalEarned ??
+        p.mgWallets?.totalEarnings ??
+        p.totalEarnings ??
+        0
+      );
       const mgStatus = {
         shoppingUserId: targetId,
         isMgMember,
@@ -458,12 +464,22 @@ export const StorageService = {
         referralLink: p.mgMemberId
           ? `${typeof window !== 'undefined' ? window.location.origin : ''}/join/${p.mgMemberId}`
           : '',
+        totalEarnings: authoritativeTotalEarnings,
+        incentiveSummary: p.incentiveSummary || null,
         wallets: isMgMember && p.mgWallets
           ? {
               shoppingCashBalance: Number(p.mgWallets.shoppingCashBalance || 0),
               mgCoinBalance: Number(p.mgWallets.mgCoinBalance || 0),
               withdrawalCashBalance: Number(p.mgWallets.withdrawalCashBalance || 0),
               lifetimeEarnings: Number(p.mgWallets.lifetimeEarnings || 0),
+              totalEarnings: authoritativeTotalEarnings,
+              pendingClaim: Number(p.incentiveSummary?.pendingClaim ?? p.mgWallets.pendingClaim ?? 0),
+              alreadyClaimed: Number(p.incentiveSummary?.alreadyClaimedOrAllocated ?? p.mgWallets.alreadyClaimed ?? 0),
+              availableWithdrawalBalance: Number(
+                p.incentiveSummary?.availableWithdrawalBalance ?? p.mgWallets.availableWithdrawalBalance ?? 0
+              ),
+              reservedForPayments: Number(p.incentiveSummary?.reservedForPayments ?? p.mgWallets.reservedForPayments ?? 0),
+              paidAmount: Number(p.incentiveSummary?.paidAmount ?? p.mgWallets.paidAmount ?? 0),
             }
           : null,
         mgTransactions: Array.isArray(p.mgTransactions) ? p.mgTransactions : [],

@@ -223,6 +223,8 @@ export interface Order {
   timeline: OrderTimeline[];
   productCoinRedemptions?: ProductCoinRedemption[];
   shoppingCashUsed?: number;
+  centralWithdrawalUsed?: number;
+  centralUsageId?: string;
   sponsorRewardCredited?: boolean;
   partnerId?: string;
 }
@@ -311,6 +313,11 @@ export interface PartnerShop {
   unsettledAmount: number;
   storeCategory?: string;
   storeImages?: string[];
+  fssaiNumber?: string;
+  fssaiCertificateUrl?: string;
+  verificationNotes?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
 }
 
 export type PartnerBillStatus =
@@ -332,12 +339,20 @@ export interface PartnerBill {
   partnerName: string;
   merchantUpiId?: string;
   customerId: string;
+  memberId?: string;
   customerName: string;
   customerPhone: string;
   billAmount: number;
   originalBillAmount?: number;
   coinsToRedeem: number;
   discountAmount?: number;
+  centralWithdrawalUsed?: number;
+  centralUsageId?: string;
+  customerAvailableMgCoins?: number;
+  partnerRedemptionCapPercentage?: number;
+  maxCapCoins?: number;
+  maxRedeemableCoins?: number;
+  centralWithdrawalAvailable?: number;
   payableAmount: number;
   itemsSummary?: string;
   paymentMethod?: string;

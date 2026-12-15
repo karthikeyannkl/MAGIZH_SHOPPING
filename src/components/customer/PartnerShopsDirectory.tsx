@@ -18,11 +18,13 @@ import {
   Clock,
   RefreshCw,
   ExternalLink,
+  ChevronLeft,
   ChevronRight,
   CreditCard,
   XCircle,
   Loader2,
   Image as ImageIcon,
+  Wallet,
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { PartnerShop, PartnerBill, User } from '../../types';
@@ -36,19 +38,95 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
   const [partners, setPartners] = useState<PartnerShop[]>(StorageService.getApprovedPartners());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDistrict, setSelectedDistrict] = useState('All');
-  const [coinBalance, setCoinBalance] = useState(
-    StorageService.getCoinAccount(currentUser?.id || '').availableBalance
-  );
+  const [coinBalance, setCoinBalance] = useState(() => {
+    const cachedMg = StorageService.getCachedMgStatus();
+    if (cachedMg?.isMgMember && cachedMg?.wallets) {
+      return Number(cachedMg.wallets.mgCoinBalance || 0);
+    }
+    return StorageService.getCoinAccount(currentUser?.id || '').availableBalance;
+  });
+  const [centralWithdrawalBalance, setCentralWithdrawalBalance] = useState<number>(() => {
+    const cachedMg = StorageService.getCachedMgStatus();
+    return Number(cachedMg?.wallets?.availableWithdrawalBalance ?? cachedMg?.incentiveSummary?.availableWithdrawalBalance ?? 0);
+  });
 
   // In-Store Live Bills State (from Server DB)
   const [pendingBills, setPendingBills] = useState<PartnerBill[]>([]);
   const [activeBillModal, setActiveBillModal] = useState<PartnerBill | null>(null);
+  const [billCoinsInput, setBillCoinsInput] = useState<number>(0);
+  const [useBillCentralWallet, setUseBillCentralWallet] = useState<boolean>(false);
+  const [billCentralInput, setBillCentralInput] = useState<string>('');
   const [selectedPaymentMode, setSelectedPaymentMode] = useState<'upi' | 'cash' | null>(null);
   const [isUpdatingPaymentMode, setIsUpdatingPaymentMode] = useState(false);
   const [completedBillReceipt, setCompletedBillReceipt] = useState<PartnerBill | null>(null);
   const [upiUtrInput, setUpiUtrInput] = useState('');
   const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+
+  // Fetch fresh approved partner stores directly from live server (Correction 2 — ensures uploaded shop images & updated partner settings appear immediately)
+  const fetchLivePartners = async () => {
+    try {
+      const res = await fetch(`/api/partners?approvedOnly=true&_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success && Array.isArray(data.partners)) {
+        const approved = data.partners.filter((p: PartnerShop) => p.status === 'approved');
+        setPartners(approved);
+        data.partners.forEach((p: PartnerShop) => StorageService.savePartner(p));
+      }
+    } catch {}
+  };
+
+  // Sync authoritative server MG Coin & Central Withdrawal Balances (Corrections 6 & 7)
+  const syncLiveCustomerWallets = async () => {
+    if (!currentUser?.id || currentUser.isGuest) return;
+    const st = await StorageService.syncUnifiedMemberProfile(currentUser.id).catch(() => null);
+    if (st?.isMgMember && st?.wallets) {
+      setCoinBalance(Number(st.wallets.mgCoinBalance || 0));
+      setCentralWithdrawalBalance(Number(st.wallets.availableWithdrawalBalance ?? st.incentiveSummary?.availableWithdrawalBalance ?? 0));
+    } else {
+      setCoinBalance(StorageService.getCoinAccount(currentUser.id).availableBalance);
+      setCentralWithdrawalBalance(0);
+    }
+  };
+
+  // Open Store Details modal with fresh store images from server (Correction 2)
+  const handleOpenStoreDetails = async (shop: PartnerShop) => {
+    setActiveStoreImageIdx(0);
+    setSelectedStoreModal(shop);
+    try {
+      const res = await fetch(`/api/partners/${encodeURIComponent(shop.id)}?_t=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.partner) {
+          setSelectedStoreModal(data.partner);
+        }
+      }
+    } catch {}
+  };
+
+  // Initialize customer coin & central withdrawal controls whenever a bill modal opens
+  useEffect(() => {
+    if (!activeBillModal) return;
+    const liveAvailCoins =
+      activeBillModal.customerAvailableMgCoins !== undefined
+        ? Number(activeBillModal.customerAvailableMgCoins)
+        : coinBalance;
+    const capPct = Math.min(50, Math.max(0, Number(activeBillModal.partnerRedemptionCapPercentage ?? 50)));
+    const billAmt = Number(activeBillModal.originalBillAmount || activeBillModal.billAmount || 0);
+    const maxRedeemable = Math.min(liveAvailCoins, Math.floor(billAmt * (capPct / 100)));
+    const initialCoins = Math.min(maxRedeemable, Math.max(0, Number(activeBillModal.coinsToRedeem ?? maxRedeemable)));
+    setBillCoinsInput(initialCoins);
+    const prevCentral = Number(activeBillModal.centralWithdrawalUsed || 0);
+    setUseBillCentralWallet(prevCentral > 0);
+    setBillCentralInput(prevCentral > 0 ? String(prevCentral) : '');
+    if (activeBillModal.customerAvailableMgCoins !== undefined) {
+      setCoinBalance(Number(activeBillModal.customerAvailableMgCoins));
+    }
+    if (activeBillModal.centralWithdrawalAvailable !== undefined) {
+      setCentralWithdrawalBalance(Number(activeBillModal.centralWithdrawalAvailable));
+    }
+  }, [activeBillModal?.id]);
 
   // In-Store Estimate Calculator State
   const [activeShopForPay, setActiveShopForPay] = useState<PartnerShop | null>(null);
@@ -146,7 +224,9 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
   };
 
   useEffect(() => {
-    // Initial fetch
+    // Initial live fetch of approved partners (for fresh images & settings), authoritative wallets, and bills
+    fetchLivePartners();
+    syncLiveCustomerWallets();
     fetchPendingBills();
     fetchPastBills();
 
@@ -156,25 +236,46 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     const unsubUser = subscribe('currentUserChanged', (u: User) => {
       const activeUser = u || StorageService.getCustomerUser();
       setCurrentUser(activeUser);
-      setCoinBalance(StorageService.getCoinAccount(activeUser?.id || '').availableBalance);
-      // Immediately clear old bills
       setPendingBills([]);
       setActiveBillModal(null);
       setCompletedBillReceipt(null);
+      if (activeUser?.id && !activeUser.isGuest) {
+        StorageService.syncUnifiedMemberProfile(activeUser.id).then((st) => {
+          if (st?.isMgMember && st?.wallets) {
+            setCoinBalance(Number(st.wallets.mgCoinBalance || 0));
+            setCentralWithdrawalBalance(Number(st.wallets.availableWithdrawalBalance ?? st.incentiveSummary?.availableWithdrawalBalance ?? 0));
+          } else {
+            setCoinBalance(StorageService.getCoinAccount(activeUser.id).availableBalance);
+            setCentralWithdrawalBalance(0);
+          }
+        });
+      }
     });
 
     const unsubPartners = subscribe('partnersChanged', () => {
       setPartners(StorageService.getApprovedPartners());
     });
+    const unsubMg = subscribe('mgUnifiedStatusChanged', (st: any) => {
+      if (st?.isMgMember && st?.wallets) {
+        setCoinBalance(Number(st.wallets.mgCoinBalance || 0));
+        setCentralWithdrawalBalance(Number(st.wallets.availableWithdrawalBalance ?? st.incentiveSummary?.availableWithdrawalBalance ?? 0));
+      }
+    });
     const unsubCoin = subscribe('coinAccountChanged', () => {
-      const activeUser = StorageService.getCustomerUser();
-      setCoinBalance(StorageService.getCoinAccount(activeUser?.id || '').availableBalance);
+      const cachedMg = StorageService.getCachedMgStatus();
+      if (cachedMg?.isMgMember && cachedMg?.wallets) {
+        setCoinBalance(Number(cachedMg.wallets.mgCoinBalance || 0));
+      } else {
+        const activeUser = StorageService.getCustomerUser();
+        setCoinBalance(StorageService.getCoinAccount(activeUser?.id || '').availableBalance);
+      }
     });
 
     return () => {
       clearInterval(interval);
       unsubUser();
       unsubPartners();
+      unsubMg();
       unsubCoin();
     };
   }, [currentUser?.id, currentUser?.mobile, activeBillModal?.id]);
@@ -220,19 +321,30 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     setConfirmError(null);
   };
 
-  // Customer Confirmation Action (I Have Paid Cash / I Have Completed UPI Payment)
-  const handleConfirmCustomerPayment = async (method: 'upi' | 'cash') => {
+  // Customer Confirmation Action (I Have Paid Cash / I Have Completed UPI Payment / Full Wallet Payment)
+  const handleConfirmCustomerPayment = async (
+    method: 'upi' | 'cash' | 'central_wallet',
+    chosenCoinsOverride?: number,
+    centralAmountOverride?: number
+  ) => {
     if (!activeBillModal) return;
     setIsConfirmingPayment(true);
     setConfirmError(null);
     try {
+      const explicitMid =
+        activeBillModal.memberId ||
+        (currentUser as any)?.memberId ||
+        (/^MG\d{5}$/i.test(currentUser?.customerCode || '') ? currentUser.customerCode : undefined);
       const res = await fetch(`/api/customer/bills/${activeBillModal.id}/confirm-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerId: currentUser.id,
+          memberId: explicitMid,
           paymentMethod: method,
           utrNumber: method === 'upi' ? upiUtrInput.trim() : '',
+          coinsToRedeem: chosenCoinsOverride !== undefined ? chosenCoinsOverride : billCoinsInput,
+          centralWithdrawalUsed: centralAmountOverride !== undefined ? centralAmountOverride : 0,
         }),
       });
       const data = await res.json();
@@ -241,6 +353,7 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
       } else {
         setActiveBillModal(data.bill);
         fetchPendingBills();
+        syncLiveCustomerWallets();
       }
     } catch (err: any) {
       setConfirmError(err.message || 'Network error confirming payment.');
@@ -249,20 +362,21 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     }
   };
 
-  // Helper to generate UPI URI according to NPCI specifications
-  const getUpiUrl = (bill: PartnerBill) => {
+  // Helper to generate UPI URI according to NPCI specifications (uses dynamic payable amount if provided)
+  const getUpiUrl = (bill: PartnerBill, payableOverride?: number) => {
     const shop = partners.find((p) => p.id === bill.partnerId);
     const storeUpi = bill.merchantUpiId || shop?.merchantUpiId || 'magizhcafee-3@okhdfcbank';
     const pn = encodeURIComponent(bill.partnerName || shop?.shopName || 'Magizh Partner');
     const tr = encodeURIComponent(bill.billNumber.replace(/[^A-Za-z0-9]/g, ''));
     const tn = encodeURIComponent(`Bill ${bill.billNumber} Magizh`);
-    const am = Number(bill.payableAmount).toFixed(2);
+    const finalAmt = payableOverride !== undefined ? payableOverride : Number(bill.payableAmount);
+    const am = Math.max(0, Number(finalAmt)).toFixed(2);
     return `upi://pay?pa=${encodeURIComponent(storeUpi)}&pn=${pn}&am=${am}&cu=INR&tr=${tr}&tn=${tn}&mc=5411`;
   };
 
   // Helper to get QR code image URL
-  const getQrImageUrl = (bill: PartnerBill) => {
-    const upiUri = getUpiUrl(bill);
+  const getQrImageUrl = (bill: PartnerBill, payableOverride?: number) => {
+    const upiUri = getUpiUrl(bill, payableOverride);
     return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=${encodeURIComponent(upiUri)}`;
   };
 
@@ -664,11 +778,200 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                   );
                 }
 
+                const billOriginalAmt = Number(activeBillModal.originalBillAmount || activeBillModal.billAmount || 0);
+                const liveAvailCoins =
+                  activeBillModal.customerAvailableMgCoins !== undefined
+                    ? Number(activeBillModal.customerAvailableMgCoins)
+                    : coinBalance;
+                const livePartnerCapPct = Math.min(50, Math.max(0, Number(activeBillModal.partnerRedemptionCapPercentage ?? 50)));
+                const maxCapCoins = Math.floor(billOriginalAmt * (livePartnerCapPct / 100));
+                const maxRedeemableCoins = Math.min(liveAvailCoins, maxCapCoins);
+                const effectiveCoins = Math.min(maxRedeemableCoins, Math.max(0, Math.floor(billCoinsInput || 0)));
+                const afterCoinsAmt = Math.max(0, Math.round((billOriginalAmt - effectiveCoins) * 100) / 100);
+                const liveCentralAvail =
+                  activeBillModal.centralWithdrawalAvailable !== undefined
+                    ? Number(activeBillModal.centralWithdrawalAvailable)
+                    : centralWithdrawalBalance;
+                const maxCentralForBill = Math.min(liveCentralAvail, afterCoinsAmt);
+                const parsedBillCentral =
+                  billCentralInput.trim() === '' ? maxCentralForBill : Math.max(0, Number(billCentralInput) || 0);
+                const effectiveCentralUsed = useBillCentralWallet
+                  ? Math.round(Math.min(maxCentralForBill, parsedBillCentral) * 100) / 100
+                  : 0;
+                const dynamicPayable = Math.max(0, Math.round((afterCoinsAmt - effectiveCentralUsed) * 100) / 100);
+
                 return (
                   <div className="space-y-4">
+                    {/* CORRECTION 6: LIVE AUTHORITATIVE MG COIN SELECTOR (1 MG Coin = ₹1, Partner Cap Enforced) */}
+                    <div className="p-3.5 bg-gradient-to-br from-amber-50 to-orange-50/70 rounded-2xl border border-amber-300 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Coins className="w-4 h-4 text-amber-700" />
+                          <span className="text-xs font-black text-darkbrown-900">
+                            Redeem MG Coins (1 Coin = ₹1)
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-bold text-amber-900 bg-white px-2.5 py-0.5 rounded-full border border-amber-200">
+                          Available: <strong className="font-mono">{liveAvailCoins.toLocaleString('en-IN')}</strong> MG Coins
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-700">
+                        <span>
+                          Partner Redemption Limit: <strong>{livePartnerCapPct}%</strong> (Max Eligible: <strong className="font-mono text-amber-900">{maxRedeemableCoins} Coins / ₹{maxRedeemableCoins}</strong>)
+                        </span>
+                      </div>
+                      {maxRedeemableCoins > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <input
+                            type="number"
+                            min={0}
+                            max={maxRedeemableCoins}
+                            value={effectiveCoins}
+                            onChange={(e) => {
+                              const v = Math.min(maxRedeemableCoins, Math.max(0, Math.floor(Number(e.target.value) || 0)));
+                              setBillCoinsInput(v);
+                            }}
+                            className="w-28 px-3 py-1.5 bg-white border border-amber-300 rounded-xl font-mono text-xs font-black text-darkbrown-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setBillCoinsInput(maxRedeemableCoins)}
+                            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-[11px] font-black"
+                          >
+                            Use Max ({maxRedeemableCoins})
+                          </button>
+                          {effectiveCoins > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setBillCoinsInput(0)}
+                              className="px-2.5 py-1.5 bg-white border border-amber-300 text-amber-900 rounded-xl text-[11px] font-bold"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <span className="text-[11px] font-bold text-emerald-800 ml-auto">
+                            Discount: -₹{effectiveCoins}
+                          </span>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-amber-900">
+                          {liveAvailCoins <= 0
+                            ? 'You currently have 0 MG Coins available.'
+                            : 'This store has a 0% MG Coin redemption cap.'}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* CORRECTION 7: ELIGIBLE CENTRAL WITHDRAWAL BALANCE OPTION FOR PARTNER BILL */}
+                    {liveCentralAvail > 0 && afterCoinsAmt > 0 && (
+                      <div className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                        useBillCentralWallet ? 'bg-emerald-50/80 border-emerald-400' : 'bg-cream-50 border-cream-300'
+                      }`}>
+                        <label className="flex items-center justify-between gap-2 cursor-pointer">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={useBillCentralWallet}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                setUseBillCentralWallet(on);
+                                setBillCentralInput(on ? String(maxCentralForBill) : '');
+                              }}
+                              className="w-4 h-4 text-emerald-700 rounded"
+                            />
+                            <Wallet className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <div>
+                              <span className="text-xs font-black text-darkbrown-900 block">
+                                Pay with Central Withdrawal Balance
+                              </span>
+                              <span className="text-[11px] text-gray-600">
+                                Available: <strong className="font-mono text-emerald-800">₹{liveCentralAvail.toLocaleString('en-IN')}</strong>
+                              </span>
+                            </div>
+                          </div>
+                          {effectiveCentralUsed > 0 && (
+                            <span className="text-[11px] font-black text-emerald-900 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full">
+                              -₹{effectiveCentralUsed}
+                            </span>
+                          )}
+                        </label>
+                        {useBillCentralWallet && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-200">
+                            <input
+                              type="number"
+                              min={0}
+                              max={maxCentralForBill}
+                              step="1"
+                              value={billCentralInput}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                if (raw === '') { setBillCentralInput(''); return; }
+                                const v = Math.min(maxCentralForBill, Math.max(0, Number(raw) || 0));
+                                setBillCentralInput(String(v));
+                              }}
+                              className="w-28 px-3 py-1.5 bg-white border border-emerald-300 rounded-xl font-mono text-xs font-black text-darkbrown-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setBillCentralInput(String(maxCentralForBill))}
+                              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-[11px] font-black"
+                            >
+                              Max (₹{maxCentralForBill})
+                            </button>
+                            <span className="text-[11px] font-bold text-darkbrown-800 ml-auto">
+                              Remaining: ₹{dynamicPayable}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* LIVE BILL SUMMARY */}
+                    <div className="bg-cream-50 p-3 rounded-2xl border border-cream-200 text-xs space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Bill Amount:</span>
+                        <span className="font-mono font-bold">₹{billOriginalAmt}</span>
+                      </div>
+                      {effectiveCoins > 0 && (
+                        <div className="flex justify-between text-amber-800 font-bold">
+                          <span>MG Coins Applied:</span>
+                          <span className="font-mono">-₹{effectiveCoins} ({effectiveCoins} Coins)</span>
+                        </div>
+                      )}
+                      {effectiveCentralUsed > 0 && (
+                        <div className="flex justify-between text-emerald-800 font-bold">
+                          <span>Central Withdrawal Balance:</span>
+                          <span className="font-mono">-₹{effectiveCentralUsed}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between pt-1 border-t border-cream-300 text-sm font-black text-darkbrown-900">
+                        <span>Remaining Payable (UPI / Cash):</span>
+                        <span className="font-mono text-emerald-800">₹{dynamicPayable}</span>
+                      </div>
+                    </div>
+
+                    {dynamicPayable === 0 ? (
+                      <div className="space-y-3">
+                        {confirmError && (
+                          <div className="p-3 bg-red-50 border border-red-200 text-red-900 rounded-xl text-xs font-bold">
+                            {confirmError}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmCustomerPayment('central_wallet', effectiveCoins, effectiveCentralUsed)}
+                          disabled={isConfirmingPayment}
+                          className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-700 to-teal-800 hover:from-emerald-800 hover:to-teal-900 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                        >
+                          {isConfirmingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-emerald-200" />}
+                          <span>Confirm Full Wallet Payment (₹0 Remaining)</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <>
                     <div className="space-y-2">
                       <label className="block text-xs font-black text-darkbrown-900 uppercase tracking-wider">
-                        Step 1: Choose Payment Method:
+                        Step 1: Choose Payment Method for Remaining ₹{dynamicPayable}:
                       </label>
 
                       <div className="grid grid-cols-2 gap-3">
@@ -744,7 +1047,7 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                           {/* Dynamic QR Code */}
                           <div className="shrink-0 text-center">
                             <img
-                              src={getQrImageUrl(activeBillModal)}
+                              src={getQrImageUrl(activeBillModal, dynamicPayable)}
                               alt="Store UPI QR Code"
                               className="w-36 h-36 rounded-lg border border-gray-200 mx-auto shadow-xs"
                             />
@@ -769,13 +1072,13 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                                 Prefilled Payable Amount
                               </span>
                               <span className="text-lg font-black text-emerald-800 font-mono">
-                                ₹{Number(activeBillModal.payableAmount).toFixed(2)}
+                                ₹{Number(dynamicPayable).toFixed(2)}
                               </span>
                             </div>
 
                             {/* Direct GPay / UPI App Button */}
                             <a
-                              href={getUpiUrl(activeBillModal)}
+                              href={getUpiUrl(activeBillModal, dynamicPayable)}
                               className="w-full py-2.5 px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-2 transition-all"
                             >
                               <Smartphone className="w-4 h-4" />
@@ -805,12 +1108,12 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                         {/* Customer Confirmation Button */}
                         <button
                           type="button"
-                          onClick={() => handleConfirmCustomerPayment('upi')}
+                          onClick={() => handleConfirmCustomerPayment('upi', effectiveCoins, effectiveCentralUsed)}
                           disabled={isConfirmingPayment}
                           className="w-full py-3.5 px-4 bg-gradient-to-r from-blue-700 via-indigo-700 to-emerald-700 hover:from-blue-800 hover:to-emerald-800 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-2 transition-all disabled:opacity-50"
                         >
                           {isConfirmingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-emerald-300" />}
-                          <span>I Have Completed UPI Payment (₹{activeBillModal.payableAmount})</span>
+                          <span>I Have Completed UPI Payment (₹{dynamicPayable})</span>
                         </button>
                       </div>
                     )}
@@ -829,14 +1132,14 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                           <div className="flex justify-between items-center">
                             <span className="text-xs text-gray-600 font-medium">Exact Cash to Hand Over:</span>
                             <span className="text-xl font-black text-emerald-800 font-mono">
-                              ₹{activeBillModal.payableAmount}
+                              ₹{dynamicPayable}
                             </span>
                           </div>
 
                           <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-950 space-y-1">
                             <p className="font-bold">Instructions for Customer:</p>
                             <p className="text-[11px] text-emerald-900">
-                              Please hand <strong>₹{activeBillModal.payableAmount}</strong> cash to the counter cashier. After paying, click the confirmation button below.
+                              Please hand <strong>₹{dynamicPayable}</strong> cash to the counter cashier. After paying, click the confirmation button below.
                             </p>
                           </div>
                         </div>
@@ -844,14 +1147,16 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                         {/* Customer Confirmation Button */}
                         <button
                           type="button"
-                          onClick={() => handleConfirmCustomerPayment('cash')}
+                          onClick={() => handleConfirmCustomerPayment('cash', effectiveCoins, effectiveCentralUsed)}
                           disabled={isConfirmingPayment}
                           className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-700 to-teal-800 hover:from-emerald-800 hover:to-teal-900 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-2 transition-all disabled:opacity-50"
                         >
                           {isConfirmingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-emerald-200" />}
-                          <span>I Have Paid Cash (₹{activeBillModal.payableAmount})</span>
+                          <span>I Have Paid Cash (₹{dynamicPayable})</span>
                         </button>
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
                 );
@@ -1030,9 +1335,9 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                       <span>+91 {shop.mobile}</span>
                     </div>
 
-                    {/* View Store Option (Coin Collector replaced with View Store Details) */}
+                    {/* View Store Option (fetches live store images & resets carousel index) */}
                     <button
-                      onClick={() => setSelectedStoreModal(shop)}
+                      onClick={() => handleOpenStoreDetails(shop)}
                       className="px-4 py-2 bg-gradient-to-r from-magizh-800 to-magizh-900 hover:from-magizh-900 hover:to-black text-white rounded-xl text-xs font-black shadow-sm transition-all flex items-center gap-1.5"
                     >
                       <Store className="w-3.5 h-3.5 text-mgcoin-400" />
@@ -1161,56 +1466,73 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
             </div>
 
             <div className="p-5 space-y-4 text-xs">
-              {/* Store Photo / 4-Image Showcase Gallery */}
-              {selectedStoreModal.storeImages && selectedStoreModal.storeImages.filter(Boolean).length > 0 ? (
-                <div className="space-y-2">
-                  <div className="relative rounded-2xl overflow-hidden bg-black h-48 sm:h-56 w-full border border-cream-300 shadow-md">
-                    <img
-                      src={selectedStoreModal.storeImages[activeStoreImageIdx] || selectedStoreModal.storeImages[0]}
-                      alt={`${selectedStoreModal.shopName} Photo`}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute top-2.5 right-2.5 bg-black/70 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md">
-                      <ImageIcon className="w-3 h-3 text-amber-300" />
-                      <span>{activeStoreImageIdx + 1} / {selectedStoreModal.storeImages.filter(Boolean).length}</span>
+              {/* Store Photo / Up-to-4 Uploaded Image Carousel (Correction 2: Real uploaded images only; hidden when empty!) */}
+              {(() => {
+                const realImages = Array.isArray(selectedStoreModal.storeImages)
+                  ? selectedStoreModal.storeImages.filter((u) => typeof u === 'string' && u.trim().length > 0).slice(0, 4)
+                  : [];
+                if (realImages.length === 0) return null;
+                const safeIdx = Math.min(activeStoreImageIdx, realImages.length - 1);
+                return (
+                  <div className="space-y-2" data-testid="partner-store-gallery">
+                    <div className="relative rounded-2xl overflow-hidden bg-black h-48 sm:h-56 w-full border border-cream-300 shadow-md">
+                      <img
+                        src={realImages[safeIdx]}
+                        alt={`${selectedStoreModal.shopName} Photo ${safeIdx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute top-2.5 right-2.5 bg-black/70 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md">
+                        <ImageIcon className="w-3 h-3 text-amber-300" />
+                        <span>{safeIdx + 1} / {realImages.length}</span>
+                      </div>
+                      {realImages.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Previous store photo"
+                            onClick={() => setActiveStoreImageIdx((safeIdx - 1 + realImages.length) % realImages.length)}
+                            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center shadow-md"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Next store photo"
+                            onClick={() => setActiveStoreImageIdx((safeIdx + 1) % realImages.length)}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center shadow-md"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </div>
 
-                  {/* Thumbnails row (Up to 4 images) */}
-                  {selectedStoreModal.storeImages.filter(Boolean).length > 1 && (
-                    <div className="grid grid-cols-4 gap-2">
-                      {selectedStoreModal.storeImages.filter(Boolean).map((imgUrl, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setActiveStoreImageIdx(idx)}
-                          className={`relative h-14 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
-                            activeStoreImageIdx === idx
-                              ? 'border-emerald-600 ring-2 ring-emerald-300 shadow-sm'
-                              : 'border-cream-300 opacity-70 hover:opacity-100'
-                          }`}
-                        >
-                          <img
-                            src={imgUrl}
-                            alt={`Thumbnail ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="relative rounded-2xl overflow-hidden bg-gradient-to-br from-emerald-900 to-darkbrown-900 h-36 flex items-center justify-center text-white border border-cream-300 shadow-inner">
-                  <div className="text-center space-y-1">
-                    <div className="w-12 h-12 rounded-full bg-white/20 flex items-center justify-center mx-auto shadow-md">
-                      <Store className="w-6 h-6 text-emerald-300" />
-                    </div>
-                    <h4 className="font-extrabold text-sm">{selectedStoreModal.shopName}</h4>
-                    <p className="text-[11px] text-cream-200">Traditional Organic Millets, Oils &amp; Authentic Groceries</p>
+                    {/* Thumbnails row (Up to 4 real uploaded images) */}
+                    {realImages.length > 1 && (
+                      <div className="grid grid-cols-4 gap-2">
+                        {realImages.map((imgUrl, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setActiveStoreImageIdx(idx)}
+                            className={`relative h-14 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                              safeIdx === idx
+                                ? 'border-emerald-600 ring-2 ring-emerald-300 shadow-sm'
+                                : 'border-cream-300 opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={`Store Photo ${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Store Address & Contact */}
               <div className="bg-cream-50 p-4 rounded-2xl border border-cream-200 space-y-2.5">

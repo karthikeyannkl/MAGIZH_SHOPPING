@@ -548,9 +548,52 @@ export const mgCentralIncentiveService = {
       )[0]?.values?.[0]?.[0] || 0
     );
 
+    let reservedForPayments = 0;
+    let shoppingPurchasesPaid = 0;
+    let partnerBillsPaid = 0;
+    let releasedPayments = 0;
+    try {
+      reservedForPayments = round2(
+        db.exec(
+          "SELECT COALESCE(SUM(amount), 0) FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? AND status = 'RESERVED'",
+          [cleanId]
+        )[0]?.values?.[0]?.[0] || 0
+      );
+      shoppingPurchasesPaid = round2(
+        db.exec(
+          "SELECT COALESCE(SUM(amount), 0) FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? AND usage_type = 'SHOPPING_PURCHASE' AND status = 'CONFIRMED'",
+          [cleanId]
+        )[0]?.values?.[0]?.[0] || 0
+      );
+      partnerBillsPaid = round2(
+        db.exec(
+          "SELECT COALESCE(SUM(amount), 0) FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? AND usage_type = 'PARTNER_BILL_PAYMENT' AND status = 'CONFIRMED'",
+          [cleanId]
+        )[0]?.values?.[0]?.[0] || 0
+      );
+      releasedPayments = round2(
+        db.exec(
+          "SELECT COALESCE(SUM(amount), 0) FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? AND status IN ('RELEASED', 'FAILED')",
+          [cleanId]
+        )[0]?.values?.[0]?.[0] || 0
+      );
+    } catch (_) {
+      // Table not yet initialized
+    }
+
+    const totalWalletPaymentsSpent = round2(shoppingPurchasesPaid + partnerBillsPaid);
+
     const availableWithdrawalBalance = Math.max(
       0,
-      round2(totalClaimed - upgradeAllocated - shoppingCashConverted - pendingWithdrawal - paidAmount)
+      round2(
+        totalClaimed -
+          upgradeAllocated -
+          shoppingCashConverted -
+          pendingWithdrawal -
+          paidAmount -
+          reservedForPayments -
+          totalWalletPaymentsSpent
+      )
     );
 
     return {
@@ -560,6 +603,11 @@ export const mgCentralIncentiveService = {
       shoppingCashConverted,
       pendingWithdrawal,
       paidAmount,
+      reservedForPayments,
+      shoppingPurchasesPaid,
+      partnerBillsPaid,
+      totalWalletPaymentsSpent,
+      releasedPayments,
       availableWithdrawalBalance,
     };
   },
@@ -759,8 +807,18 @@ export const mgCentralIncentiveService = {
       `, [cleanId])
     );
 
+    let centralUsageHistory = [];
+    try {
+      centralUsageHistory = rowsToArr(
+        db.exec(
+          `SELECT * FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? ORDER BY created_at DESC LIMIT 150`,
+          [cleanId]
+        )
+      );
+    } catch (_) {}
+
     // Already Claimed / Allocated = Total Claimed into Central Pool + any legacy pre-V6.2 settled payouts
-    // Available Withdrawal Balance = Total Claimed - Upgrade Allocations - Shopping Cash Conversions/Splits - Pending Withdrawals - Paid Withdrawals
+    // Available Withdrawal Balance = Total Claimed - Upgrade Allocations - Shopping Cash Conversions/Splits - Pending Withdrawals - Paid Withdrawals - Reserved Payments - Confirmed Shopping/Partner Payments
     // (ZERO double-subtraction!)
     return {
       memberId: cleanId,
@@ -775,6 +833,11 @@ export const mgCentralIncentiveService = {
         shoppingCashConverted: pool.shoppingCashConverted,
         pendingWithdrawal: pool.pendingWithdrawal,
         paidAmount: pool.paidAmount,
+        reservedForPayments: pool.reservedForPayments,
+        shoppingPurchasesPaid: pool.shoppingPurchasesPaid,
+        partnerBillsPaid: pool.partnerBillsPaid,
+        totalWalletPaymentsSpent: pool.totalWalletPaymentsSpent,
+        releasedPayments: pool.releasedPayments,
         availableWithdrawalBalance: pool.availableWithdrawalBalance,
         canWithdrawNow: pool.availableWithdrawalBalance >= minWd,
       },
@@ -788,6 +851,9 @@ export const mgCentralIncentiveService = {
         shoppingCashConvertedAmount: pool.shoppingCashConverted,
         pendingWithdrawalAmount: pool.pendingWithdrawal,
         paidAmount: pool.paidAmount,
+        reservedForPaymentsAmount: pool.reservedForPayments,
+        shoppingPurchasesPaidAmount: pool.shoppingPurchasesPaid,
+        partnerBillsPaidAmount: pool.partnerBillsPaid,
         availableWithdrawalBalance: pool.availableWithdrawalBalance,
       },
       byCategory: catStats,
@@ -796,6 +862,7 @@ export const mgCentralIncentiveService = {
       planLevelDecisions,
       nextLevelUpgradeOptions,
       centralLedger,
+      centralUsageHistory,
       withdrawalRequests,
     };
   },
@@ -2399,5 +2466,436 @@ export const mgCentralIncentiveService = {
     }
 
     return { success: true, markedCount: keys.length };
+  },
+
+  // ===========================================================================
+  // CORRECTION 7: CENTRAL WITHDRAWAL BALANCE — ATOMIC RESERVE / CONFIRM / RELEASE
+  // Authorizes using eligible Central Withdrawal Balance for:
+  //   1. MAGIZH Shopping Product Purchases ('SHOPPING_PURCHASE')
+  //   2. Partner Store Bill Payments ('PARTNER_BILL_PAYMENT')
+  // Guarantees ZERO double-spending (atomic check + reservation subtracted immediately
+  // from availableWithdrawalBalance) and automatic release on failure/rejection/cancel.
+  // ===========================================================================
+  reserveCentralBalanceForPayment({
+    memberId,
+    shoppingUserId = null,
+    usageType,
+    referenceId,
+    referenceNumber = null,
+    partnerId = null,
+    partnerName = null,
+    amount,
+    idempotencyKey = null,
+    notes = '',
+    confirmImmediately = false,
+  }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const cleanId = String(memberId || '').trim().toUpperCase();
+    if (!cleanId) throw new Error('Authenticated Member ID is required to use Central Withdrawal Balance.');
+    if (cleanId === 'MG786369') {
+      throw new Error('Reserved Company Account MG786369 cannot spend Central Withdrawal Balance.');
+    }
+
+    const cleanType = String(usageType || '').trim().toUpperCase();
+    if (cleanType !== 'SHOPPING_PURCHASE' && cleanType !== 'PARTNER_BILL_PAYMENT') {
+      throw new Error(`Invalid Central Withdrawal usage type: ${usageType}`);
+    }
+
+    const cleanAmt = round2(amount);
+    if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+      return { success: true, reserved: false, amount: 0, usageId: null };
+    }
+
+    const cleanRefId = String(referenceId || '').trim();
+    if (!cleanRefId) throw new Error('Payment referenceId is required.');
+
+    const idemKey = String(idempotencyKey || `${cleanType}:${cleanRefId}`).trim();
+
+    // Idempotency check: prevent duplicate reservation for same idempotencyKey or active reference
+    const existing = rowToObj(
+      db.exec(
+        `SELECT * FROM mg_central_wallet_usage_ledger
+         WHERE idempotency_key = ?
+            OR (reference_id = ? AND usage_type = ? AND status IN ('RESERVED', 'CONFIRMED'))
+         LIMIT 1`,
+        [idemKey, cleanRefId, cleanType]
+      ),
+      0
+    );
+    if (existing) {
+      const poolNow = this.getCentralPoolBalances(cleanId);
+      return {
+        success: true,
+        duplicatePrevented: true,
+        usageId: existing.usage_id,
+        status: existing.status,
+        amount: round2(existing.amount),
+        availableAfter: poolNow.availableWithdrawalBalance,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const usageId = genTxId(cleanType === 'SHOPPING_PURCHASE' ? 'CWU-ORD' : 'CWU-BIL');
+    const targetStatus = confirmImmediately ? 'CONFIRMED' : 'RESERVED';
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      const pool = this.getCentralPoolBalances(cleanId);
+      if (pool.availableWithdrawalBalance < cleanAmt) {
+        throw new Error(
+          `Insufficient Central Withdrawal Balance (Available: ₹${pool.availableWithdrawalBalance.toLocaleString('en-IN')}, Requested: ₹${cleanAmt.toLocaleString('en-IN')}).`
+        );
+      }
+
+      db.run(
+        `INSERT INTO mg_central_wallet_usage_ledger (
+          usage_id, idempotency_key, member_id, shopping_user_id, usage_type,
+          reference_id, reference_number, partner_id, partner_name,
+          amount, status, notes, created_at, resolved_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          usageId,
+          idemKey,
+          cleanId,
+          shoppingUserId ? String(shoppingUserId) : null,
+          cleanType,
+          cleanRefId,
+          referenceNumber ? String(referenceNumber) : cleanRefId,
+          partnerId ? String(partnerId) : null,
+          partnerName ? String(partnerName) : null,
+          cleanAmt,
+          targetStatus,
+          String(notes || ''),
+          nowIso,
+          confirmImmediately ? nowIso : null,
+        ]
+      );
+
+      const balanceAfter = Math.max(0, round2(pool.availableWithdrawalBalance - cleanAmt));
+      const entryType =
+        cleanType === 'SHOPPING_PURCHASE'
+          ? confirmImmediately
+            ? 'SHOPPING_PURCHASE_PAYMENT'
+            : 'SHOPPING_PURCHASE_RESERVE'
+          : confirmImmediately
+          ? 'PARTNER_BILL_PAYMENT'
+          : 'PARTNER_BILL_RESERVE';
+      const desc =
+        cleanType === 'SHOPPING_PURCHASE'
+          ? `₹${cleanAmt} Central Withdrawal Balance ${confirmImmediately ? 'paid' : 'reserved'} for MAGIZH Shopping Order #${referenceNumber || cleanRefId}`
+          : `₹${cleanAmt} Central Withdrawal Balance ${confirmImmediately ? 'paid' : 'reserved'} for Partner Bill #${referenceNumber || cleanRefId}${partnerName ? ` at ${partnerName}` : ''}`;
+
+      db.run(
+        `INSERT INTO mg_central_withdrawal_ledger (
+          tx_code, member_id, entry_type, direction, amount, balance_after,
+          plan_id, level_number, reference_code, description, created_at
+        ) VALUES (?, ?, ?, 'DEBIT', ?, ?, NULL, 0, ?, ?, ?)`,
+        [usageId, cleanId, entryType, cleanAmt, balanceAfter, referenceNumber || cleanRefId, desc, nowIso]
+      );
+
+      db.run('COMMIT');
+      persistDatabase();
+
+      return {
+        success: true,
+        reserved: !confirmImmediately,
+        confirmed: Boolean(confirmImmediately),
+        duplicatePrevented: false,
+        usageId,
+        status: targetStatus,
+        amount: cleanAmt,
+        availableAfter: balanceAfter,
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  confirmCentralBalanceUsage({ referenceId = null, usageType = null, usageId = null, notes = '' }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    let row = null;
+    if (usageId) {
+      row = rowToObj(db.exec('SELECT * FROM mg_central_wallet_usage_ledger WHERE usage_id = ? LIMIT 1', [String(usageId)]), 0);
+    } else if (referenceId) {
+      const sql = usageType
+        ? 'SELECT * FROM mg_central_wallet_usage_ledger WHERE reference_id = ? AND usage_type = ? ORDER BY created_at DESC LIMIT 1'
+        : 'SELECT * FROM mg_central_wallet_usage_ledger WHERE reference_id = ? ORDER BY created_at DESC LIMIT 1';
+      const params = usageType ? [String(referenceId), String(usageType).toUpperCase()] : [String(referenceId)];
+      row = rowToObj(db.exec(sql, params), 0);
+    }
+    if (!row) return { success: true, confirmed: false, amount: 0 };
+
+    if (row.status === 'CONFIRMED') {
+      return { success: true, confirmed: false, alreadyConfirmed: true, usageId: row.usage_id, amount: round2(row.amount) };
+    }
+    if (row.status !== 'RESERVED') {
+      throw new Error(`Central balance usage ${row.usage_id} cannot be confirmed (current status: ${row.status}).`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const finalNotes = [row.notes, notes].filter(Boolean).join(' | ');
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(
+        `UPDATE mg_central_wallet_usage_ledger
+         SET status = 'CONFIRMED', notes = ?, resolved_at = ?
+         WHERE usage_id = ? AND status = 'RESERVED'`,
+        [finalNotes, nowIso, row.usage_id]
+      );
+
+      const pool = this.getCentralPoolBalances(row.member_id);
+      const confirmTx = `${row.usage_id}-CONF`;
+      const entryType = row.usage_type === 'SHOPPING_PURCHASE' ? 'SHOPPING_PURCHASE_PAYMENT' : 'PARTNER_BILL_PAYMENT';
+      const desc =
+        row.usage_type === 'SHOPPING_PURCHASE'
+          ? `Confirmed ₹${round2(row.amount)} Central Withdrawal Balance payment for Order #${row.reference_number || row.reference_id}`
+          : `Confirmed ₹${round2(row.amount)} Central Withdrawal Balance payment for Partner Bill #${row.reference_number || row.reference_id}${row.partner_name ? ` (${row.partner_name})` : ''}`;
+
+      db.run(
+        `INSERT OR IGNORE INTO mg_central_withdrawal_ledger (
+          tx_code, member_id, entry_type, direction, amount, balance_after,
+          plan_id, level_number, reference_code, description, created_at
+        ) VALUES (?, ?, ?, 'CONFIRMED', ?, ?, NULL, 0, ?, ?, ?)`,
+        [confirmTx, row.member_id, entryType, round2(row.amount), pool.availableWithdrawalBalance, row.reference_number || row.reference_id, desc, nowIso]
+      );
+
+      db.run('COMMIT');
+      persistDatabase();
+      return {
+        success: true,
+        confirmed: true,
+        usageId: row.usage_id,
+        memberId: row.member_id,
+        amount: round2(row.amount),
+        availableAfter: pool.availableWithdrawalBalance,
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  releaseCentralBalanceReservation({ referenceId = null, usageType = null, usageId = null, reason = 'Payment failed or cancelled', markFailed = false }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    let row = null;
+    if (usageId) {
+      row = rowToObj(db.exec('SELECT * FROM mg_central_wallet_usage_ledger WHERE usage_id = ? LIMIT 1', [String(usageId)]), 0);
+    } else if (referenceId) {
+      const sql = usageType
+        ? "SELECT * FROM mg_central_wallet_usage_ledger WHERE reference_id = ? AND usage_type = ? AND status IN ('RESERVED', 'CONFIRMED') ORDER BY created_at DESC LIMIT 1"
+        : "SELECT * FROM mg_central_wallet_usage_ledger WHERE reference_id = ? AND status IN ('RESERVED', 'CONFIRMED') ORDER BY created_at DESC LIMIT 1";
+      const params = usageType ? [String(referenceId), String(usageType).toUpperCase()] : [String(referenceId)];
+      row = rowToObj(db.exec(sql, params), 0);
+    }
+    if (!row) return { success: true, released: false, refundedAmount: 0 };
+
+    if (row.status === 'RELEASED' || row.status === 'FAILED') {
+      return { success: true, released: false, alreadyReleased: true, usageId: row.usage_id, refundedAmount: 0 };
+    }
+
+    const nowIso = new Date().toISOString();
+    const newStatus = markFailed ? 'FAILED' : 'RELEASED';
+    const finalNotes = [row.notes, reason].filter(Boolean).join(' | ');
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      db.run(
+        `UPDATE mg_central_wallet_usage_ledger
+         SET status = ?, notes = ?, resolved_at = ?
+         WHERE usage_id = ? AND status IN ('RESERVED', 'CONFIRMED')`,
+        [newStatus, finalNotes, nowIso, row.usage_id]
+      );
+
+      const pool = this.getCentralPoolBalances(row.member_id);
+      const releaseTx = `${row.usage_id}-REL`;
+      const desc = `Released ₹${round2(row.amount)} Central Withdrawal Balance back to available pool for ${row.reference_number || row.reference_id} (${reason})`;
+
+      db.run(
+        `INSERT OR IGNORE INTO mg_central_withdrawal_ledger (
+          tx_code, member_id, entry_type, direction, amount, balance_after,
+          plan_id, level_number, reference_code, description, created_at
+        ) VALUES (?, ?, 'PAYMENT_RESERVATION_RELEASED', 'CREDIT', ?, ?, NULL, 0, ?, ?, ?)`,
+        [releaseTx, row.member_id, round2(row.amount), pool.availableWithdrawalBalance, row.reference_number || row.reference_id, desc, nowIso]
+      );
+
+      db.run('COMMIT');
+      persistDatabase();
+
+      return {
+        success: true,
+        released: true,
+        usageId: row.usage_id,
+        memberId: row.member_id,
+        refundedAmount: round2(row.amount),
+        availableAfter: pool.availableWithdrawalBalance,
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  getAdminCentralWithdrawalUsageHistory({ memberId = '', category = 'ALL', limit = 200 } = {}) {
+    const db = getDb();
+    if (!db) return { summary: {}, bankWithdrawals: [], shoppingPurchases: [], partnerBillPayments: [], pendingReserved: [], releasedOrFailed: [], allEntries: [] };
+
+    const cleanMember = String(memberId || '').trim().toUpperCase();
+    const maxLim = Math.min(500, Math.max(10, Number(limit) || 200));
+
+    const bankSql = cleanMember
+      ? `SELECT r.*, COALESCE(m.name, '') AS member_name
+         FROM mg_central_withdrawal_requests r
+         LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(r.member_id)
+         WHERE UPPER(r.member_id) = ?
+         ORDER BY r.request_id DESC LIMIT ?`
+      : `SELECT r.*, COALESCE(m.name, '') AS member_name
+         FROM mg_central_withdrawal_requests r
+         LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(r.member_id)
+         ORDER BY r.request_id DESC LIMIT ?`;
+    const bankRows = rowsToArr(db.exec(bankSql, cleanMember ? [cleanMember, maxLim] : [maxLim]));
+
+    let usageRows = [];
+    try {
+      const usageSql = cleanMember
+        ? `SELECT u.*, COALESCE(m.name, '') AS member_name
+           FROM mg_central_wallet_usage_ledger u
+           LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(u.member_id)
+           WHERE UPPER(u.member_id) = ?
+           ORDER BY u.created_at DESC LIMIT ?`
+        : `SELECT u.*, COALESCE(m.name, '') AS member_name
+           FROM mg_central_wallet_usage_ledger u
+           LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(u.member_id)
+           ORDER BY u.created_at DESC LIMIT ?`;
+      usageRows = rowsToArr(db.exec(usageSql, cleanMember ? [cleanMember, maxLim] : [maxLim]));
+    } catch (_) {}
+
+    const bankWithdrawals = bankRows.filter((r) => ['PAID', 'APPROVED', 'PENDING'].includes(String(r.status || '').toUpperCase()));
+    const shoppingPurchases = usageRows.filter((u) => u.usage_type === 'SHOPPING_PURCHASE' && u.status === 'CONFIRMED');
+    const partnerBillPayments = usageRows.filter((u) => u.usage_type === 'PARTNER_BILL_PAYMENT' && u.status === 'CONFIRMED');
+    const pendingReserved = [
+      ...usageRows.filter((u) => u.status === 'RESERVED').map((u) => ({
+        id: u.usage_id,
+        category: u.usage_type === 'SHOPPING_PURCHASE' ? 'SHOPPING_PURCHASE' : 'PARTNER_BILL_PAYMENT',
+        memberId: u.member_id,
+        memberName: u.member_name,
+        referenceNumber: u.reference_number || u.reference_id,
+        partnerName: u.partner_name || null,
+        amount: round2(u.amount),
+        status: 'RESERVED',
+        notes: u.notes || '',
+        createdAt: u.created_at,
+      })),
+      ...bankRows.filter((r) => ['PENDING', 'APPROVED'].includes(String(r.status || '').toUpperCase())).map((r) => ({
+        id: r.request_code,
+        category: 'BANK_WITHDRAWAL',
+        memberId: r.member_id,
+        memberName: r.member_name,
+        referenceNumber: r.request_code,
+        partnerName: null,
+        amount: round2(r.withdrawal_amount),
+        status: r.status,
+        notes: r.admin_remarks || 'Awaiting bank payout',
+        createdAt: r.created_at,
+      })),
+    ];
+    const releasedOrFailed = [
+      ...usageRows.filter((u) => ['RELEASED', 'FAILED'].includes(u.status)).map((u) => ({
+        id: u.usage_id,
+        category: u.usage_type,
+        memberId: u.member_id,
+        memberName: u.member_name,
+        referenceNumber: u.reference_number || u.reference_id,
+        partnerName: u.partner_name || null,
+        amount: round2(u.amount),
+        status: u.status,
+        notes: u.notes || '',
+        createdAt: u.created_at,
+        resolvedAt: u.resolved_at,
+      })),
+      ...bankRows.filter((r) => ['REJECTED', 'CANCELLED'].includes(String(r.status || '').toUpperCase())).map((r) => ({
+        id: r.request_code,
+        category: 'BANK_WITHDRAWAL',
+        memberId: r.member_id,
+        memberName: r.member_name,
+        referenceNumber: r.request_code,
+        partnerName: null,
+        amount: round2(r.withdrawal_amount),
+        status: r.status,
+        notes: r.admin_remarks || 'Withdrawal rejected / cancelled',
+        createdAt: r.created_at,
+        resolvedAt: r.updated_at,
+      })),
+    ];
+
+    const allEntries = [
+      ...bankRows.map((r) => ({
+        id: r.request_code,
+        category: 'BANK_WITHDRAWAL',
+        label: 'Bank Withdrawal',
+        memberId: r.member_id,
+        memberName: r.member_name,
+        referenceNumber: r.request_code,
+        partnerName: r.bank_name || null,
+        amount: round2(r.withdrawal_amount),
+        status: r.status,
+        notes: r.payment_utr ? `UTR: ${r.payment_utr}` : (r.admin_remarks || ''),
+        createdAt: r.created_at,
+        resolvedAt: r.paid_at || r.updated_at,
+      })),
+      ...usageRows.map((u) => ({
+        id: u.usage_id,
+        category: u.usage_type,
+        label: u.usage_type === 'SHOPPING_PURCHASE' ? 'MAGIZH Shopping Purchase' : 'Partner Store Bill Payment',
+        memberId: u.member_id,
+        memberName: u.member_name,
+        referenceNumber: u.reference_number || u.reference_id,
+        partnerName: u.partner_name || null,
+        amount: round2(u.amount),
+        status: u.status,
+        notes: u.notes || '',
+        createdAt: u.created_at,
+        resolvedAt: u.resolved_at,
+      })),
+    ].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    const filteredEntries =
+      category && category !== 'ALL'
+        ? allEntries.filter((e) => {
+            if (category === 'BANK_WITHDRAWAL') return e.category === 'BANK_WITHDRAWAL';
+            if (category === 'SHOPPING_PURCHASE') return e.category === 'SHOPPING_PURCHASE' && e.status === 'CONFIRMED';
+            if (category === 'PARTNER_BILL_PAYMENT') return e.category === 'PARTNER_BILL_PAYMENT' && e.status === 'CONFIRMED';
+            if (category === 'RESERVED') return e.status === 'RESERVED' || (e.category === 'BANK_WITHDRAWAL' && ['PENDING', 'APPROVED'].includes(e.status));
+            if (category === 'RELEASED') return ['RELEASED', 'FAILED', 'REJECTED', 'CANCELLED'].includes(e.status);
+            return true;
+          })
+        : allEntries;
+
+    return {
+      summary: {
+        bankWithdrawalsPaidTotal: round2(bankRows.filter((r) => r.status === 'PAID').reduce((s, r) => s + Number(r.withdrawal_amount || 0), 0)),
+        bankWithdrawalsPendingTotal: round2(bankRows.filter((r) => ['PENDING', 'APPROVED'].includes(r.status)).reduce((s, r) => s + Number(r.withdrawal_amount || 0), 0)),
+        shoppingPurchasesTotal: round2(shoppingPurchases.reduce((s, u) => s + Number(u.amount || 0), 0)),
+        shoppingPurchasesCount: shoppingPurchases.length,
+        partnerBillPaymentsTotal: round2(partnerBillPayments.reduce((s, u) => s + Number(u.amount || 0), 0)),
+        partnerBillPaymentsCount: partnerBillPayments.length,
+        reservedTotal: round2(usageRows.filter((u) => u.status === 'RESERVED').reduce((s, u) => s + Number(u.amount || 0), 0)),
+        reservedCount: usageRows.filter((u) => u.status === 'RESERVED').length,
+        releasedOrFailedTotal: round2(releasedOrFailed.reduce((s, x) => s + Number(x.amount || 0), 0)),
+        releasedOrFailedCount: releasedOrFailed.length,
+      },
+      bankWithdrawals,
+      shoppingPurchases,
+      partnerBillPayments,
+      pendingReserved,
+      releasedOrFailed,
+      allEntries: filteredEntries.slice(0, maxLim),
+    };
   },
 };

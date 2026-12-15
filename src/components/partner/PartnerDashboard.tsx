@@ -135,15 +135,28 @@ export const PartnerDashboard: React.FC = () => {
   const [customerLookupError, setCustomerLookupError] = useState<string | null>(null);
   const [isSubmittingBill, setIsSubmittingBill] = useState(false);
 
-  // Store Settings & UPI Settings State (Section 3)
+  // Store Settings & Partner Business Configuration State (Correction 3)
   const [upiInput, setUpiInput] = useState(activePartner?.merchantUpiId || 'magizhcafee-3@okhdfcbank');
-  const [discountCapInput, setDiscountCapInput] = useState(activePartner?.partnerRedemptionCapPercentage || 50);
+  const [commissionRateInput, setCommissionRateInput] = useState<number>(activePartner?.commissionRate ?? 8);
+  const [discountCapInput, setDiscountCapInput] = useState<number>(activePartner?.partnerRedemptionCapPercentage ?? 50);
+  const [bonusMultiplierInput, setBonusMultiplierInput] = useState<number>(activePartner?.specialCoinBonusMultiplier ?? 1.5);
+  const [offerStartDateInput, setOfferStartDateInput] = useState<string>(activePartner?.partnerOfferStartDate || '');
+  const [offerEndDateInput, setOfferEndDateInput] = useState<string>(activePartner?.partnerOfferEndDate || '');
+  const [eligibilityRulesInput, setEligibilityRulesInput] = useState<string>(activePartner?.partnerEligibilityRules || '');
   const [storeCategoryInput, setStoreCategoryInput] = useState(activePartner?.storeCategory || 'Organic Groceries');
   const [shopNameInput, setShopNameInput] = useState(activePartner?.shopName || 'Kovai Natural Organics & Millet Hub');
   const [shopAddressInput, setShopAddressInput] = useState(activePartner?.address || '');
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const getPartnerAuthHeaders = () => {
+    const token = StorageService.getPartnerToken() || StorageService.getAdminToken() || '';
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
 
   // Store Showcase Images (Up to 4 images with preview, replace, delete)
   const [storeImages, setStoreImages] = useState<string[]>(() => {
@@ -210,7 +223,7 @@ export const PartnerDashboard: React.FC = () => {
     try {
       const res = await fetch(`/api/partners/${encodeURIComponent(activePartner.id)}/store-images`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getPartnerAuthHeaders(),
         body: JSON.stringify({ images: storeImages }),
       });
       const data = await res.json();
@@ -267,7 +280,12 @@ export const PartnerDashboard: React.FC = () => {
               setActivePartner(match);
               StorageService.setActivePartner(match);
               setUpiInput(match.merchantUpiId || 'magizhcafee-3@okhdfcbank');
-              setDiscountCapInput(match.partnerRedemptionCapPercentage || 50);
+              setCommissionRateInput(match.commissionRate ?? 8);
+              setDiscountCapInput(match.partnerRedemptionCapPercentage ?? 50);
+              setBonusMultiplierInput(match.specialCoinBonusMultiplier ?? 1.5);
+              setOfferStartDateInput(match.partnerOfferStartDate || '');
+              setOfferEndDateInput(match.partnerOfferEndDate || '');
+              setEligibilityRulesInput(match.partnerEligibilityRules || '');
               setStoreCategoryInput(match.storeCategory || 'Organic Groceries');
               if (Array.isArray(match.storeImages)) {
                 setStoreImages(match.storeImages.slice(0, 4));
@@ -303,8 +321,10 @@ export const PartnerDashboard: React.FC = () => {
   const handleCustomerSearch = async (phoneToLookup?: string) => {
     const raw = phoneToLookup !== undefined ? phoneToLookup : searchPhoneInput;
     const cleaned = String(raw || '').trim();
-    if (!/^\d{10}$/.test(cleaned)) {
-      setCustomerSearchError('Please enter a valid 10-digit customer mobile number.');
+    const isMobile = /^\d{10}$/.test(cleaned);
+    const isMemberId = /^MG\d{5}$/i.test(cleaned);
+    if (!isMobile && !isMemberId) {
+      setCustomerSearchError('Please enter a valid 10-digit customer mobile number or MG Member ID (e.g. MG90228).');
       setSearchedCustomer(null);
       return;
     }
@@ -313,7 +333,7 @@ export const PartnerDashboard: React.FC = () => {
     setCustomerSearchError(null);
 
     try {
-      const res = await fetch(`/api/partners/customer-lookup?mobile=${encodeURIComponent(cleaned)}`);
+      const res = await fetch(`/api/partners/customer-lookup?query=${encodeURIComponent(cleaned)}&_t=${Date.now()}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || !data.success) {
         setCustomerSearchError(data.error || 'No registered Magizh customer found with this mobile number.');
@@ -385,8 +405,8 @@ export const PartnerDashboard: React.FC = () => {
   };
 
   // Billing calculation formula (Section 5)
-  // Store Coin Discount Percentage (capped at 50% max)
-  const storeDiscountPercentage = Math.min(50, Math.max(5, activePartner.partnerRedemptionCapPercentage || 50));
+  // Store Coin Discount Percentage (0% to 50% max)
+  const storeDiscountPercentage = Math.min(50, Math.max(0, activePartner.partnerRedemptionCapPercentage ?? 50));
   const partnerCapPercent = storeDiscountPercentage; // For test compatibility
 
   const billAmountNum = Math.max(0, Number(billingAmount) || 0);
@@ -418,6 +438,7 @@ export const PartnerDashboard: React.FC = () => {
         body: JSON.stringify({
           partnerId: activePartner.id,
           customerId: searchedCustomer.id,
+          memberId: searchedCustomer.memberId || undefined,
           customerPhone: searchedCustomer.mobile,
           customerMobile: searchedCustomer.mobile,
           customerName: searchedCustomer.name,
@@ -554,7 +575,7 @@ export const PartnerDashboard: React.FC = () => {
     }
   };
 
-  // Save Store Settings & Single UPI ID (Section 3)
+  // Save Partner Store Settings & Business Configuration (Correction 3)
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSettingsError(null);
@@ -567,9 +588,21 @@ export const PartnerDashboard: React.FC = () => {
       return;
     }
 
+    const commissionRate = Number(commissionRateInput);
+    if (isNaN(commissionRate) || commissionRate < 0 || commissionRate > 50) {
+      setSettingsError('Commission Percentage must be between 0% and 50%.');
+      return;
+    }
+
     const discountCap = Number(discountCapInput);
-    if (isNaN(discountCap) || discountCap < 5 || discountCap > 50) {
-      setSettingsError('Store Coin Discount Percentage must be between 5% and 50%.');
+    if (isNaN(discountCap) || discountCap < 0 || discountCap > 50) {
+      setSettingsError('MG Coin Redemption Percentage must be between 0% and 50%.');
+      return;
+    }
+
+    const bonusMultiplier = Number(bonusMultiplierInput);
+    if (isNaN(bonusMultiplier) || bonusMultiplier < 1 || bonusMultiplier > 5) {
+      setSettingsError('Bonus Multiplier must be between 1.0x and 5.0x.');
       return;
     }
 
@@ -578,10 +611,15 @@ export const PartnerDashboard: React.FC = () => {
     try {
       const res = await fetch(`/api/partners/${encodeURIComponent(activePartner.id)}/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getPartnerAuthHeaders(),
         body: JSON.stringify({
           merchantUpiId: upi,
+          commissionRate,
           partnerRedemptionCapPercentage: discountCap,
+          specialCoinBonusMultiplier: bonusMultiplier,
+          partnerOfferStartDate: offerStartDateInput || null,
+          partnerOfferEndDate: offerEndDateInput || null,
+          partnerEligibilityRules: eligibilityRulesInput.trim() || null,
           storeCategory: storeCategoryInput.trim(),
           shopName: shopNameInput.trim(),
           address: shopAddressInput.trim(),
@@ -595,8 +633,8 @@ export const PartnerDashboard: React.FC = () => {
       } else {
         setActivePartner(data.partner);
         StorageService.setActivePartner(data.partner);
-        setSettingsSuccess('Store UPI ID and payment settings successfully updated!');
-        setTimeout(() => setSettingsSuccess(null), 4000);
+        setSettingsSuccess('Partner store settings (Commission %, MG Coin Redemption %, Bonus Multiplier & UPI) saved successfully!');
+        setTimeout(() => setSettingsSuccess(null), 4500);
       }
     } catch (err: any) {
       setSettingsError(err.message || 'Network error updating settings.');
@@ -2062,13 +2100,15 @@ export const PartnerDashboard: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-bold text-blue-950 mb-1">
-                    Store MG Coin Discount Cap Percentage (%) *
+                    MG Coin Redemption Percentage (%) *
                   </label>
                   <div className="relative">
                     <input
                       type="number"
-                      min="5"
+                      min="0"
                       max="50"
+                      step="1"
+                      data-testid="partner-setting-redemption-cap"
                       value={discountCapInput}
                       onChange={(e) => setDiscountCapInput(Number(e.target.value))}
                       className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-bold text-darkbrown-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
@@ -2077,8 +2117,106 @@ export const PartnerDashboard: React.FC = () => {
                     <span className="absolute right-3.5 top-2 text-xs font-bold text-gray-500">%</span>
                   </div>
                   <span className="text-[10px] text-gray-500 mt-1 block">
-                    Maximum bill percentage customer can redeem using MG Coins (5% to 50%).
+                    Maximum bill percentage customer can redeem using MG Coins (0% to 50%, e.g. 50%).
                   </span>
+                </div>
+              </div>
+
+              {/* CORRECTION 3: DEDICATED PARTNER PERCENTAGE & BONUS MULTIPLIER CONFIGURATION */}
+              <div className="pt-3 border-t border-blue-200/70 space-y-3" data-testid="partner-business-settings-panel">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-blue-950 uppercase tracking-wide">
+                    Partner Store Percentages &amp; Bonus Multiplier Controls
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                    Own Store Only
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">
+                      Partner Commission Percentage (%) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.5"
+                        data-testid="partner-setting-commission-rate"
+                        value={commissionRateInput}
+                        onChange={(e) => setCommissionRateInput(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-bold text-darkbrown-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                        required
+                      />
+                      <span className="absolute right-3.5 top-2 text-xs font-bold text-gray-500">%</span>
+                    </div>
+                    <span className="text-[10px] text-gray-500 mt-1 block">
+                      Store commission rate applied to your partner bills (0% to 50%, e.g. 8%).
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">
+                      Special Coin Bonus Multiplier (x) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min="1"
+                        max="5"
+                        step="0.1"
+                        data-testid="partner-setting-bonus-multiplier"
+                        value={bonusMultiplierInput}
+                        onChange={(e) => setBonusMultiplierInput(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-bold text-darkbrown-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                        required
+                      />
+                      <span className="absolute right-3.5 top-2 text-xs font-bold text-gray-500">x</span>
+                    </div>
+                    <span className="text-[10px] text-gray-500 mt-1 block">
+                      Store coin reward multiplier displayed to shoppers &amp; used in billing (1.0x to 5.0x, e.g. 1.5x).
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">
+                      Promotional Offer Start Date (Optional)
+                    </label>
+                    <input
+                      type="date"
+                      value={offerStartDateInput}
+                      onChange={(e) => setOfferStartDateInput(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-bold text-darkbrown-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">
+                      Promotional Offer End Date (Optional)
+                    </label>
+                    <input
+                      type="date"
+                      value={offerEndDateInput}
+                      onChange={(e) => setOfferEndDateInput(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-bold text-darkbrown-900"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-blue-950 mb-1">
+                    Store Offer Eligibility Rules / Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={eligibilityRulesInput}
+                    onChange={(e) => setEligibilityRulesInput(e.target.value)}
+                    placeholder="e.g. Valid on all organic groceries & millet products above ₹100"
+                    className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs text-darkbrown-900"
+                  />
                 </div>
               </div>
 

@@ -356,10 +356,15 @@ function migrateSchema() {
     { name: 'city', type: 'TEXT' },
     { name: 'merchant_upi_id', type: 'TEXT' },
     { name: 'gst_number', type: 'TEXT' },
+    { name: 'fssai_number', type: 'TEXT' },
+    { name: 'fssai_certificate_url', type: 'TEXT' },
     { name: 'documents_json', type: 'TEXT' },
     { name: 'password_hash', type: 'TEXT' },
     { name: 'application_status', type: "TEXT DEFAULT 'pending'" },
     { name: 'rejection_reason', type: 'TEXT' },
+    { name: 'verification_notes', type: 'TEXT' },
+    { name: 'verified_by', type: 'TEXT' },
+    { name: 'verified_at', type: 'TEXT' },
     { name: 'store_category', type: "TEXT DEFAULT 'Organic Groceries'" },
     { name: 'store_images_json', type: "TEXT DEFAULT '[]'" },
   ];
@@ -528,7 +533,7 @@ function migrateSchema() {
     console.warn('[DB Migration] products/users MG schema check:', err.message);
   }
 
-  // Migration for partner_bills columns: utr_number, customer_confirmed_at, partner_reward_coins
+  // Migration for partner_bills columns: utr_number, customer_confirmed_at, partner_reward_coins, member_id, central_withdrawal_used, central_usage_id
   try {
     const billInfo = db.exec("PRAGMA table_info(partner_bills);");
     if (billInfo[0]) {
@@ -542,9 +547,34 @@ function migrateSchema() {
       if (!existing.has('partner_reward_coins')) {
         try { db.run("ALTER TABLE partner_bills ADD COLUMN partner_reward_coins REAL DEFAULT 0;"); } catch (_) {}
       }
+      if (!existing.has('member_id')) {
+        try { db.run("ALTER TABLE partner_bills ADD COLUMN member_id TEXT;"); } catch (_) {}
+      }
+      if (!existing.has('central_withdrawal_used')) {
+        try { db.run("ALTER TABLE partner_bills ADD COLUMN central_withdrawal_used REAL DEFAULT 0;"); } catch (_) {}
+      }
+      if (!existing.has('central_usage_id')) {
+        try { db.run("ALTER TABLE partner_bills ADD COLUMN central_usage_id TEXT;"); } catch (_) {}
+      }
     }
   } catch (err) {
     console.warn('[DB Migration] partner_bills schema check:', err.message);
+  }
+
+  // Migration for orders columns: central_withdrawal_used, central_usage_id
+  try {
+    const ordInfo = db.exec("PRAGMA table_info(orders);");
+    if (ordInfo[0]) {
+      const existing = new Set(ordInfo[0].values.map((v) => v[1]));
+      if (!existing.has('central_withdrawal_used')) {
+        try { db.run("ALTER TABLE orders ADD COLUMN central_withdrawal_used REAL DEFAULT 0;"); } catch (_) {}
+      }
+      if (!existing.has('central_usage_id')) {
+        try { db.run("ALTER TABLE orders ADD COLUMN central_usage_id TEXT;"); } catch (_) {}
+      }
+    }
+  } catch (err) {
+    console.warn('[DB Migration] orders central withdrawal schema check:', err.message);
   }
 
   // Pre-seed merchant UPI IDs and cities for default demo partners
@@ -1395,15 +1425,18 @@ export const dbService = {
     const partnerId = `ptr-${Date.now().toString().slice(-6)}`;
     const partnerCode = `MAG-PTR-${Math.floor(100 + Math.random() * 900)}`;
     const passwordHash = p.password ? hashPassword(p.password) : hashPassword('partner123');
+    const validStoreImages = Array.isArray(p.storeImages) ? p.storeImages.filter(Boolean).slice(0, 4) : [];
+    const normalizedDocs = Array.isArray(p.documents) ? p.documents : (p.documents ? [p.documents] : []);
 
     db.run(
       `INSERT INTO partner_shops (
         id, owner_name, shop_name, mobile, email, partner_code,
         district, city, pin_code, address, merchant_upi_id, gst_number,
+        fssai_number, fssai_certificate_url, store_images_json,
         password_hash, documents_json, status, application_status,
         commission_rate, special_coin_bonus_multiplier, partner_redemption_cap_percentage,
         total_sales, total_orders, total_commission_paid, unsettled_amount, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 8.0, 1.5, 50.0, 0, 0, 0, 0, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', 8.0, 1.5, 50.0, 0, 0, 0, 0, ?)`,
       [
         partnerId,
         p.ownerName.trim(),
@@ -1417,8 +1450,11 @@ export const dbService = {
         p.address.trim(),
         p.merchantUpiId ? p.merchantUpiId.trim() : 'magizhcafee-3@okhdfcbank',
         p.gstNumber ? p.gstNumber.trim().toUpperCase() : null,
+        p.fssaiNumber ? String(p.fssaiNumber).trim() : null,
+        p.fssaiCertificateUrl ? String(p.fssaiCertificateUrl).trim() : null,
+        JSON.stringify(validStoreImages),
         passwordHash,
-        JSON.stringify(p.documents || []),
+        JSON.stringify(normalizedDocs),
         new Date().toISOString(),
       ]
     );
@@ -1427,7 +1463,7 @@ export const dbService = {
       'partner',
       p.ownerName,
       'REGISTER_PARTNER',
-      `New partner franchise application submitted for "${p.shopName}" (${partnerCode}) with status PENDING.`
+      `New partner franchise application submitted for "${p.shopName}" (${partnerCode}) with status PENDING (documents submitted: ${normalizedDocs.length}, shop images: ${validStoreImages.length}).`
     );
 
     persistDatabase();
@@ -1448,13 +1484,26 @@ export const dbService = {
     if (!partner) throw new Error('Partner shop application not found.');
 
     const newStatus = decision === 'approve' ? 'approved' : 'rejected';
+    const nowIso = new Date().toISOString();
+    const cleanNotes = String(notes || '').trim();
     db.run(
       `UPDATE partner_shops SET
          status = ?,
          application_status = ?,
-         rejection_reason = ?
+         rejection_reason = ?,
+         verification_notes = ?,
+         verified_by = ?,
+         verified_at = ?
        WHERE id = ?`,
-      [newStatus, newStatus, decision === 'reject' ? notes : null, partnerId]
+      [
+        newStatus,
+        newStatus,
+        decision === 'reject' ? (cleanNotes || 'Application did not meet verification requirements.') : null,
+        cleanNotes || (decision === 'approve' ? 'Verified and approved by Admin' : 'Rejected by Admin'),
+        adminName,
+        nowIso,
+        partnerId,
+      ]
     );
 
     // If approved, create or promote user record in users table
@@ -1481,7 +1530,7 @@ export const dbService = {
       'admin',
       adminName,
       decision === 'approve' ? 'APPROVE_PARTNER' : 'REJECT_PARTNER',
-      `Partner application for "${partner.shopName}" (${partner.id}) was ${newStatus}. ${notes}`
+      `Partner application for "${partner.shopName}" (${partner.partnerCode} / ${partner.id}) was ${newStatus.toUpperCase()} by ${adminName}.${cleanNotes ? ` Reason/Notes: ${cleanNotes}` : ''}`
     );
 
     persistDatabase();
@@ -1584,12 +1633,14 @@ export const dbService = {
     const deliveryCharge = Number(order.deliveryCharge || 0);
     const taxAmount = Number(order.taxAmount || 0);
     const shoppingCashUsed = Number(order.shoppingCashUsed || order.shopping_cash_used || 0);
+    const centralWithdrawalUsed = Number(order.centralWithdrawalUsed || order.central_withdrawal_used || 0);
+    const centralUsageId = order.centralUsageId || order.central_usage_id || null;
     const finalPayableAmount =
       order.finalPayableAmount !== undefined && order.finalPayableAmount !== null
         ? Number(order.finalPayableAmount)
         : order.totalAmount !== undefined && order.totalAmount !== null
           ? Number(order.totalAmount)
-          : Math.max(0, merchandiseSubtotal - couponDiscount - coinDiscountAmount - shoppingCashUsed + deliveryCharge);
+          : Math.max(0, merchandiseSubtotal - couponDiscount - coinDiscountAmount - shoppingCashUsed - centralWithdrawalUsed + deliveryCharge);
     const paymentMethod = order.paymentMethod || 'UPI';
     const paymentStatus = order.paymentStatus || 'Pending Payment';
     const orderStatus = order.orderStatus || 'Pending Payment';
@@ -1605,8 +1656,8 @@ export const dbService = {
     const updatedAt = order.updatedAt || new Date().toISOString();
 
     db.run(
-      `INSERT INTO orders (id, order_number, customer_id, member_id, idempotency_key, customer_name, customer_phone, shipping_address_json, merchandise_subtotal, coupon_code, coupon_discount, eligible_merchandise_amount, coins_redeemed, coin_discount_amount, delivery_charge, tax_amount, final_payable_amount, payment_method, payment_status, order_status, reward_coins_earned, reward_coins_credited, partner_id, items_json, timeline_json, payment_utr, upi_transaction_ref, product_coin_redemptions_json, shopping_cash_used, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO orders (id, order_number, customer_id, member_id, idempotency_key, customer_name, customer_phone, shipping_address_json, merchandise_subtotal, coupon_code, coupon_discount, eligible_merchandise_amount, coins_redeemed, coin_discount_amount, delivery_charge, tax_amount, final_payable_amount, payment_method, payment_status, order_status, reward_coins_earned, reward_coins_credited, partner_id, items_json, timeline_json, payment_utr, upi_transaction_ref, product_coin_redemptions_json, shopping_cash_used, central_withdrawal_used, central_usage_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         orderId,
         orderNumber,
@@ -1637,6 +1688,8 @@ export const dbService = {
         upiTransactionRef,
         productCoinRedemptionsJson,
         shoppingCashUsed,
+        centralWithdrawalUsed,
+        centralUsageId,
         createdAt,
         updatedAt,
       ]
@@ -1959,23 +2012,250 @@ export const dbService = {
   // E. In-Store Partner Bills & Admin Verification Workflow
   // -------------------------------------------------------------
 
-  lookupCustomerForPartner(mobile) {
-    if (!mobile) return null;
-    const user = this.findUserByMobile(mobile.trim());
+  /**
+   * Authoritative MG Coin balance resolver for Partner Billing (Correction 6):
+   * Reads live `mg_unified_wallets.mg_coin_balance` for MG Members (strictly scoped
+   * by explicit Member ID or shopping_user_id — NEVER by shared mobile alone),
+   * falling back to legacy `coin_accounts` only for non-MG users.
+   */
+  getAuthoritativeCustomerCoins(customerId, explicitMemberId = null) {
+    let mgMemberId = explicitMemberId ? String(explicitMemberId).trim().toUpperCase() : null;
+    try {
+      if (mgMemberId) {
+        const mRes = db.exec("SELECT member_id FROM mg_members WHERE UPPER(member_id) = ? LIMIT 1", [mgMemberId]);
+        if (!mRes[0]?.values?.[0]) mgMemberId = null;
+      }
+      if (!mgMemberId && customerId) {
+        const mRes = db.exec(
+          "SELECT member_id FROM mg_members WHERE shopping_user_id = ? OR UPPER(member_id) = UPPER(?) LIMIT 1",
+          [String(customerId).trim(), String(customerId).trim()]
+        );
+        if (mRes[0]?.values?.[0]) mgMemberId = String(mRes[0].values[0][0]).trim().toUpperCase();
+      }
+      if (mgMemberId) {
+        const wRes = db.exec(
+          "SELECT COALESCE(mg_coin_balance, 0), COALESCE(shopping_cash_balance, 0) FROM mg_unified_wallets WHERE UPPER(member_id) = ? LIMIT 1",
+          [mgMemberId]
+        );
+        const mgBal = wRes[0]?.values?.[0] ? Math.max(0, Number(wRes[0].values[0][0]) || 0) : 0;
+        const scBal = wRes[0]?.values?.[0] ? Math.max(0, Number(wRes[0].values[0][1]) || 0) : 0;
+        return {
+          isMgMember: true,
+          memberId: mgMemberId,
+          availableBalance: mgBal,
+          shoppingCashBalance: scBal,
+          source: 'mg_unified_wallets',
+        };
+      }
+    } catch (_) {
+      // mg tables not present yet — fall through
+    }
+    const legacy = this.getCoinAccount(customerId);
+    return {
+      isMgMember: false,
+      memberId: null,
+      availableBalance: Math.max(0, Number(legacy?.availableBalance || 0)),
+      shoppingCashBalance: 0,
+      source: 'coin_accounts',
+    };
+  },
+
+  /**
+   * Atomically deducts redeemed MG Coins on Partner Bill approval (Correction 6).
+   * Deducts from mg_unified_wallets + mg_unified_wallet_transactions + FIFO batches for MG Members,
+   * or coin_accounts + coin_ledger for non-MG users. Prevents negative balance & duplicate deduction.
+   */
+  deductPartnerBillCoinsAtomic(bill, nowIso) {
+    const coins = Math.max(0, Math.round(Number(bill.coinsToRedeem || 0)));
+    if (coins <= 0) return { deducted: false, coins: 0, newBalance: 0 };
+
+    const authCoins = this.getAuthoritativeCustomerCoins(bill.customerId, bill.memberId || null);
+    if (authCoins.availableBalance < coins) {
+      throw new Error(
+        `Customer has only ${authCoins.availableBalance} MG Coins available. Cannot deduct ${coins} coins.`
+      );
+    }
+
+    if (authCoins.isMgMember && authCoins.memberId) {
+      // Idempotency check against mg_unified_wallet_transactions
+      const dupRes = db.exec(
+        "SELECT tx_id FROM mg_unified_wallet_transactions WHERE UPPER(member_id) = ? AND category = 'PARTNER_BILL_MG_COIN_DEBIT' AND reference_id = ? LIMIT 1",
+        [authCoins.memberId, String(bill.id)]
+      );
+      if (dupRes[0]?.values?.[0]) {
+        return { deducted: false, duplicatePrevented: true, coins, newBalance: authCoins.availableBalance };
+      }
+
+      const newBalance = Math.max(0, Math.round((authCoins.availableBalance - coins) * 100) / 100);
+      db.run(
+        "UPDATE mg_unified_wallets SET mg_coin_balance = ?, updated_at = ? WHERE UPPER(member_id) = ?",
+        [newBalance, nowIso, authCoins.memberId]
+      );
+
+      // FIFO consume any active MG_COIN membership credit batches so spent coins are never expired later
+      try {
+        const bRes = db.exec(
+          `SELECT batch_id, remaining_amount FROM mg_membership_credit_batches
+           WHERE UPPER(member_id) = ? AND wallet_type = 'MG_COIN' AND status = 'ACTIVE' AND remaining_amount > 0
+           ORDER BY COALESCE(effective_expires_at, '9999-12-31T23:59:59.999Z') ASC, batch_id ASC`,
+          [authCoins.memberId]
+        );
+        if (bRes[0]?.values?.length) {
+          let left = coins;
+          for (const row of bRes[0].values) {
+            if (left <= 0) break;
+            const bId = row[0];
+            const rem = Number(row[1] || 0);
+            const take = Math.min(rem, left);
+            const newRem = Math.max(0, Math.round((rem - take) * 100) / 100);
+            db.run(
+              `UPDATE mg_membership_credit_batches
+               SET used_amount = used_amount + ?, remaining_amount = ?, status = CASE WHEN ? <= 0 THEN 'CONSUMED' ELSE status END, updated_at = ?
+               WHERE batch_id = ?`,
+              [take, newRem, newRem, nowIso, bId]
+            );
+            left = Math.round((left - take) * 100) / 100;
+          }
+        }
+      } catch (_) {}
+
+      db.run(
+        `INSERT INTO mg_unified_wallet_transactions (
+          member_id, wallet_type, type, category, amount, balance_after,
+          reference_id, description, created_at
+        ) VALUES (?, 'MG_COIN', 'DEBIT', 'PARTNER_BILL_MG_COIN_DEBIT', ?, ?, ?, ?, ?)`,
+        [
+          authCoins.memberId,
+          coins,
+          newBalance,
+          String(bill.id),
+          `${coins} MG Coins redeemed at ${bill.partnerName} (Bill #${bill.billNumber})`,
+          nowIso,
+        ]
+      );
+
+      // Keep coin_notifications informed for customer UX
+      this.createCoinNotification({
+        customerId: bill.customerId,
+        type: 'redemption',
+        coins,
+        previousBalance: authCoins.availableBalance,
+        newBalance,
+        title: 'MG Coins Redeemed Successfully!',
+        message: `You saved ₹${coins} using ${coins} MG Coins at ${bill.partnerName}. Remaining balance: ${newBalance} MG Coins.`,
+      });
+
+      return { deducted: true, source: 'mg_unified_wallets', memberId: authCoins.memberId, coins, previousBalance: authCoins.availableBalance, newBalance };
+    }
+
+    // Legacy non-MG user deduction
+    const coinAcc = this.getCoinAccount(bill.customerId);
+    const newBalance = Math.max(0, coinAcc.availableBalance - coins);
+    const newTotalRedeemed = coinAcc.totalRedeemed + coins;
+    db.run(
+      "UPDATE coin_accounts SET available_balance = ?, total_redeemed = ? WHERE customer_id = ?",
+      [newBalance, newTotalRedeemed, bill.customerId]
+    );
+    this.recordCoinTransaction({
+      id: `TX-BILL-${Date.now()}`,
+      customerId: bill.customerId,
+      orderId: bill.billNumber,
+      orderNumber: bill.billNumber,
+      type: 'debit',
+      amount: coins,
+      reason: `In-store purchase at ${bill.partnerName} (Bill #${bill.billNumber})`,
+      balanceAfter: newBalance,
+      status: 'completed',
+      timestamp: nowIso,
+    });
+    this.createCoinNotification({
+      customerId: bill.customerId,
+      type: 'redemption',
+      coins,
+      previousBalance: coinAcc.availableBalance,
+      newBalance,
+      title: 'MG Coins Redeemed Successfully!',
+      message: `You saved ₹${coins} using ${coins} MG Coins at ${bill.partnerName}.`,
+    });
+    return { deducted: true, source: 'coin_accounts', coins, previousBalance: coinAcc.availableBalance, newBalance };
+  },
+
+  lookupCustomerForPartner(query) {
+    if (!query) return null;
+    const clean = String(query).trim();
+    let user = null;
+    let explicitMemberId = null;
+
+    // Support direct MG Member ID lookup (e.g. MG90228) for strict Member-ID isolation!
+    if (/^MG\d{5}$/i.test(clean)) {
+      explicitMemberId = clean.toUpperCase();
+      try {
+        const mRes = db.exec(
+          "SELECT member_id, shopping_user_id, name, phone, email FROM mg_members WHERE UPPER(member_id) = ? LIMIT 1",
+          [explicitMemberId]
+        );
+        if (mRes[0]?.values?.[0]) {
+          const [mid, shopUid, mName, mPhone] = mRes[0].values[0];
+          user = shopUid ? this.findUserById(shopUid) : null;
+          if (!user) {
+            user = {
+              id: shopUid || mid,
+              name: mName,
+              mobile: mPhone,
+              customerCode: mid,
+              memberId: mid,
+            };
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!user) {
+      user = this.findUserByMobile(clean);
+    }
     if (!user) return null;
+
+    const authCoins = this.getAuthoritativeCustomerCoins(user.id, explicitMemberId || user.memberId || null);
     const coinAcc = this.getCoinAccount(user.id);
+    const effectiveBalance = authCoins.availableBalance;
+
+    // If looking up by 10-digit mobile, also surface any additional accounts sharing this mobile so partner picks the exact Member ID
+    let matchingAccounts = [];
+    if (/^\d{10}$/.test(clean)) {
+      try {
+        const uRes = db.exec("SELECT id, name, mobile, email, customer_code FROM users WHERE mobile = ?", [clean]);
+        if (uRes[0]?.values?.length) {
+          matchingAccounts = uRes[0].values.map((row) => {
+            const cInfo = this.getAuthoritativeCustomerCoins(row[0], null);
+            return {
+              id: row[0],
+              customerId: row[0],
+              memberId: cInfo.memberId || row[4],
+              name: row[1],
+              mobile: row[2],
+              email: row[3],
+              coinBalance: cInfo.availableBalance,
+            };
+          });
+        }
+      } catch (_) {}
+    }
+
     return {
       id: user.id,
       customerId: user.id,
+      memberId: authCoins.memberId || user.memberId || user.customerCode,
       name: user.name,
       customerName: user.name,
       mobile: user.mobile,
       customerPhone: user.mobile,
-      customerCode: user.customerCode,
-      coinBalance: coinAcc.availableBalance,
-      availableBalance: coinAcc.availableBalance,
-      availableCoins: coinAcc.availableBalance,
-      coinAccount: coinAcc,
+      customerCode: authCoins.memberId || user.customerCode,
+      coinBalance: effectiveBalance,
+      availableBalance: effectiveBalance,
+      availableCoins: effectiveBalance,
+      walletSource: authCoins.source,
+      coinAccount: { ...coinAcc, availableBalance: effectiveBalance },
+      matchingAccounts,
     };
   },
 
@@ -1985,7 +2265,22 @@ export const dbService = {
       throw new Error('Only approved partner shops can create in-store billing requests.');
     }
 
-    const customer = this.findUserById(data.customerId) || this.findUserByMobile(data.customerPhone);
+    const explicitMemberId = data.memberId ? String(data.memberId).trim().toUpperCase() : null;
+    let customer = this.findUserById(data.customerId);
+    if (!customer && explicitMemberId) {
+      try {
+        const mRes = db.exec("SELECT shopping_user_id, name, phone FROM mg_members WHERE UPPER(member_id) = ? LIMIT 1", [explicitMemberId]);
+        if (mRes[0]?.values?.[0]) {
+          customer = mRes[0].values[0][0] ? this.findUserById(mRes[0].values[0][0]) : null;
+          if (!customer) {
+            customer = { id: mRes[0].values[0][0] || explicitMemberId, name: mRes[0].values[0][1], mobile: mRes[0].values[0][2] };
+          }
+        }
+      } catch (_) {}
+    }
+    if (!customer && data.customerPhone) {
+      customer = this.findUserByMobile(data.customerPhone);
+    }
     if (!customer) {
       throw new Error('Customer account not found.');
     }
@@ -1995,31 +2290,35 @@ export const dbService = {
       throw new Error('Original bill amount must be greater than zero.');
     }
 
-    const coinAccount = this.getCoinAccount(customer.id);
-    const partnerCapPercent = Math.min(50, partner.partnerRedemptionCapPercentage || 50);
-    const maxCap = Math.floor(originalAmount * (partnerCapPercent / 100)); // Partner configured cap (max 50%)
-    const requestedCoins = Math.max(0, parseInt(data.coinsToRedeem, 10) || 0);
+    const authCoins = this.getAuthoritativeCustomerCoins(customer.id, explicitMemberId);
+    const partnerCapPercent = Math.min(50, Math.max(0, Number(partner.partnerRedemptionCapPercentage ?? 50)));
+    const maxCap = Math.floor(originalAmount * (partnerCapPercent / 100)); // Partner configured cap (max 50%, 1 Coin = ₹1)
+    const maxEligibleCoins = Math.min(authCoins.availableBalance, maxCap);
+    const requestedCoins =
+      data.coinsToRedeem !== undefined && data.coinsToRedeem !== null && data.coinsToRedeem !== ''
+        ? Math.max(0, parseInt(data.coinsToRedeem, 10) || 0)
+        : maxEligibleCoins;
 
     if (requestedCoins > maxCap) {
       throw new Error(`MG Coin redemption cannot exceed ${partnerCapPercent}% of the bill amount (Maximum allowed: ${maxCap} coins).`);
     }
 
-    if (requestedCoins > coinAccount.availableBalance) {
-      throw new Error(`Customer has only ${coinAccount.availableBalance} MG Coins available.`);
+    if (requestedCoins > authCoins.availableBalance) {
+      throw new Error(`Customer has only ${authCoins.availableBalance} MG Coins available.`);
     }
 
     const discountAmount = requestedCoins; // 1 MG Coin = ₹1
-    const payableAmount = originalAmount - discountAmount;
-    const billId = `bill-${Date.now()}`;
+    const payableAmount = Math.max(0, Math.round((originalAmount - discountAmount) * 100) / 100);
+    const billId = `bill-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
     const billNumber = `MAG-BILL-${Math.floor(100000 + Math.random() * 900000)}`;
 
     db.run(
       `INSERT INTO partner_bills (
         id, bill_number, partner_id, partner_name, merchant_upi_id,
-        customer_id, customer_name, customer_phone, original_bill_amount,
-        coins_to_redeem, discount_amount, payable_amount, items_summary,
+        customer_id, member_id, customer_name, customer_phone, original_bill_amount,
+        coins_to_redeem, discount_amount, payable_amount, central_withdrawal_used, items_summary,
         status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_CUSTOMER_APPROVAL', ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'PENDING_CUSTOMER_APPROVAL', ?)`,
       [
         billId,
         billNumber,
@@ -2027,6 +2326,7 @@ export const dbService = {
         partner.shopName,
         partner.merchantUpiId || 'magizhcafee-3@okhdfcbank',
         customer.id,
+        authCoins.memberId || explicitMemberId || null,
         customer.name,
         customer.mobile,
         originalAmount,
@@ -2129,7 +2429,7 @@ export const dbService = {
     return this.getBillById(bill.id);
   },
 
-  customerConfirmBillPayment(billId, customerId, paymentMethod, utrNumber = '') {
+  customerConfirmBillPayment(billId, customerId, paymentMethod, utrNumber = '', options = {}) {
     const bill = this.getBillById(billId);
     if (!bill) throw new Error('Bill not found.');
 
@@ -2140,9 +2440,49 @@ export const dbService = {
       throw new Error(`Bill #${bill.billNumber} has been ${bill.status.toLowerCase()}.`);
     }
 
-    const method = String(paymentMethod || bill.paymentMethod || 'cash').toLowerCase().trim();
-    if (method !== 'cash' && method !== 'upi') {
-      throw new Error('Please select either Cash or UPI payment method.');
+    const partner = this.getPartnerById(bill.partnerId);
+    const partnerCapPercent = Math.min(50, Math.max(0, Number(partner?.partnerRedemptionCapPercentage ?? 50)));
+    const authCoins = this.getAuthoritativeCustomerCoins(bill.customerId, bill.memberId || options.memberId || null);
+    const maxCap = Math.floor(Number(bill.originalBillAmount || 0) * (partnerCapPercent / 100));
+    const maxAllowedCoins = Math.min(authCoins.availableBalance, maxCap);
+
+    // Allow customer to choose eligible MG Coins to redeem (server-validated!)
+    let chosenCoins = Number(bill.coinsToRedeem || 0);
+    if (options.coinsToRedeem !== undefined && options.coinsToRedeem !== null && options.coinsToRedeem !== '') {
+      const parsed = Math.floor(Number(options.coinsToRedeem));
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error('MG Coins to redeem cannot be negative.');
+      }
+      if (parsed > maxCap) {
+        throw new Error(`MG Coin redemption cannot exceed ${partnerCapPercent}% of the bill (Max: ${maxCap} MG Coins).`);
+      }
+      if (parsed > authCoins.availableBalance) {
+        throw new Error(`Insufficient MG Coins (Available: ${authCoins.availableBalance}, Requested: ${parsed}).`);
+      }
+      chosenCoins = parsed;
+    } else if (chosenCoins > maxAllowedCoins) {
+      chosenCoins = maxAllowedCoins;
+    }
+
+    const afterCoinsAmount = Math.max(0, Math.round((Number(bill.originalBillAmount) - chosenCoins) * 100) / 100);
+    const centralWalletUsed = Math.max(
+      0,
+      Math.round((Number(options.centralWithdrawalUsed ?? bill.centralWithdrawalUsed ?? 0)) * 100) / 100
+    );
+    if (centralWalletUsed > afterCoinsAmount) {
+      throw new Error(
+        `Central Withdrawal Balance amount (₹${centralWalletUsed}) cannot exceed remaining bill amount (₹${afterCoinsAmount}).`
+      );
+    }
+
+    const finalPayable = Math.max(0, Math.round((afterCoinsAmount - centralWalletUsed) * 100) / 100);
+    const centralUsageId = options.centralUsageId || bill.centralUsageId || null;
+
+    let method = String(paymentMethod || bill.paymentMethod || (finalPayable === 0 ? 'wallet' : 'cash')).toLowerCase().trim();
+    if (finalPayable === 0 && centralWalletUsed > 0) {
+      method = 'central_wallet';
+    } else if (method !== 'cash' && method !== 'upi' && method !== 'central_wallet' && method !== 'wallet') {
+      throw new Error('Please select Cash, UPI, or Central Withdrawal Balance payment method.');
     }
 
     const nowIso = new Date().toISOString();
@@ -2150,20 +2490,38 @@ export const dbService = {
 
     db.run(
       `UPDATE partner_bills SET
+         coins_to_redeem = ?,
+         discount_amount = ?,
+         central_withdrawal_used = ?,
+         central_usage_id = ?,
+         payable_amount = ?,
+         member_id = COALESCE(member_id, ?),
          payment_method = ?,
          utr_number = ?,
          status = 'PENDING_PARTNER_VERIFICATION',
          customer_confirmed_at = ?,
          customer_approved_at = ?
        WHERE id = ?`,
-      [method, cleanUtr, nowIso, nowIso, bill.id]
+      [
+        chosenCoins,
+        chosenCoins,
+        centralWalletUsed,
+        centralUsageId,
+        finalPayable,
+        authCoins.memberId || options.memberId || null,
+        method,
+        cleanUtr,
+        nowIso,
+        nowIso,
+        bill.id,
+      ]
     );
 
     this.logAudit(
       'customer',
       bill.customerName,
       'CONFIRM_BILL_PAYMENT',
-      `Customer confirmed in-store payment of ₹${bill.payableAmount} via ${method.toUpperCase()}${cleanUtr ? ` (UTR: ${cleanUtr})` : ''} for Bill #${bill.billNumber}. Awaiting cashier verification.`
+      `Customer confirmed in-store Bill #${bill.billNumber}: ${chosenCoins} MG Coins, ₹${centralWalletUsed} Central Withdrawal Balance, ₹${finalPayable} via ${method.toUpperCase()}${cleanUtr ? ` (UTR: ${cleanUtr})` : ''}. Awaiting cashier verification.`
     );
 
     persistDatabase();
@@ -2202,10 +2560,36 @@ export const dbService = {
 
     if (settings.partnerRedemptionCapPercentage !== undefined) {
       const cap = parseFloat(settings.partnerRedemptionCapPercentage);
-      if (isNaN(cap) || cap < 5 || cap > 50) {
-        throw new Error('Coin discount percentage must be between 5% and 50%.');
+      if (isNaN(cap) || cap < 0 || cap > 50) {
+        throw new Error('MG Coin redemption percentage must be between 0% and 50%.');
       }
-      partner.partnerRedemptionCapPercentage = cap;
+      partner.partnerRedemptionCapPercentage = Math.round(cap * 100) / 100;
+    }
+
+    if (settings.commissionRate !== undefined) {
+      const rate = parseFloat(settings.commissionRate);
+      if (isNaN(rate) || rate < 0 || rate > 50) {
+        throw new Error('Commission percentage must be between 0% and 50%.');
+      }
+      partner.commissionRate = Math.round(rate * 100) / 100;
+    }
+
+    if (settings.specialCoinBonusMultiplier !== undefined) {
+      const mult = parseFloat(settings.specialCoinBonusMultiplier);
+      if (isNaN(mult) || mult < 1 || mult > 5) {
+        throw new Error('Bonus multiplier must be between 1.0x and 5.0x.');
+      }
+      partner.specialCoinBonusMultiplier = Math.round(mult * 100) / 100;
+    }
+
+    if (settings.partnerOfferStartDate !== undefined) {
+      partner.partnerOfferStartDate = settings.partnerOfferStartDate ? String(settings.partnerOfferStartDate).trim() : null;
+    }
+    if (settings.partnerOfferEndDate !== undefined) {
+      partner.partnerOfferEndDate = settings.partnerOfferEndDate ? String(settings.partnerOfferEndDate).trim() : null;
+    }
+    if (settings.partnerEligibilityRules !== undefined) {
+      partner.partnerEligibilityRules = settings.partnerEligibilityRules ? String(settings.partnerEligibilityRules).trim() : null;
     }
 
     if (settings.storeCategory !== undefined && String(settings.storeCategory).trim()) {
@@ -2218,7 +2602,7 @@ export const dbService = {
       partner.address = String(settings.address).trim();
     }
     if (settings.storeImages !== undefined && Array.isArray(settings.storeImages)) {
-      const validImages = settings.storeImages.slice(0, 4);
+      const validImages = settings.storeImages.filter(Boolean).slice(0, 4);
       partner.storeImages = validImages;
       db.run("UPDATE partner_shops SET store_images_json = ? WHERE id = ?", [JSON.stringify(validImages), partner.id]);
     }
@@ -2226,19 +2610,36 @@ export const dbService = {
     db.run(
       `UPDATE partner_shops SET
          merchant_upi_id = ?,
+         commission_rate = ?,
+         special_coin_bonus_multiplier = ?,
          partner_redemption_cap_percentage = ?,
+         partner_offer_start_date = ?,
+         partner_offer_end_date = ?,
+         partner_eligibility_rules = ?,
          store_category = ?,
          shop_name = ?,
          address = ?
        WHERE id = ?`,
       [
         partner.merchantUpiId,
+        partner.commissionRate,
+        partner.specialCoinBonusMultiplier,
         partner.partnerRedemptionCapPercentage,
+        partner.partnerOfferStartDate || null,
+        partner.partnerOfferEndDate || null,
+        partner.partnerEligibilityRules || null,
         partner.storeCategory || 'Organic Groceries',
         partner.shopName,
         partner.address,
         partner.id,
       ]
+    );
+
+    this.logAudit(
+      'partner',
+      partner.ownerName || partner.shopName,
+      'UPDATE_PARTNER_SETTINGS',
+      `Partner "${partner.shopName}" (${partner.id}) updated store settings: Commission=${partner.commissionRate}%, CoinRedemptionCap=${partner.partnerRedemptionCapPercentage}%, BonusMultiplier=${partner.specialCoinBonusMultiplier}x.`
     );
 
     persistDatabase();
@@ -2269,48 +2670,11 @@ export const dbService = {
 
     const nowIso = new Date().toISOString();
 
-    // Revalidate customer coin account balance before permanent deduction
-    const coinAcc = this.getCoinAccount(bill.customerId);
-    if (bill.coinsToRedeem > 0 && coinAcc.availableBalance < bill.coinsToRedeem) {
-      throw new Error(`Customer has only ${coinAcc.availableBalance} MG Coins available. Cannot deduct ${bill.coinsToRedeem} coins.`);
-    }
-
     const receiptNumber = `RCP-PTR-${Date.now().toString().slice(-6)}`;
 
-    // Deduct coins from Customer Wallet
+    // Atomically deduct redeemed MG Coins from authoritative wallet (mg_unified_wallets or coin_accounts)
     if (bill.coinsToRedeem > 0) {
-      const newBalance = coinAcc.availableBalance - bill.coinsToRedeem;
-      const newTotalRedeemed = coinAcc.totalRedeemed + bill.coinsToRedeem;
-
-      db.run(
-        "UPDATE coin_accounts SET available_balance = ?, total_redeemed = ? WHERE customer_id = ?",
-        [newBalance, newTotalRedeemed, bill.customerId]
-      );
-
-      // Record in double-entry coin ledger for customer
-      this.recordCoinTransaction({
-        id: `TX-BILL-${Date.now()}`,
-        customerId: bill.customerId,
-        orderId: bill.billNumber,
-        orderNumber: bill.billNumber,
-        type: 'debit',
-        amount: bill.coinsToRedeem,
-        reason: `In-store purchase at ${bill.partnerName} (Bill #${bill.billNumber})`,
-        balanceAfter: newBalance,
-        status: 'completed',
-        timestamp: nowIso,
-      });
-
-      // Persistent coin redemption notification for customer celebration
-      this.createCoinNotification({
-        customerId: bill.customerId,
-        type: 'redemption',
-        coins: bill.coinsToRedeem,
-        previousBalance: coinAcc.availableBalance,
-        newBalance: newBalance,
-        title: 'MG Coins Redeemed Successfully!',
-        message: `You saved ₹${bill.coinsToRedeem} using ${bill.coinsToRedeem} MG Coins at ${bill.partnerName}.`,
-      });
+      this.deductPartnerBillCoinsAtomic(bill, nowIso);
     }
 
     // Partner Reward Coins & Sales Oversight
@@ -2445,48 +2809,11 @@ export const dbService = {
     const nowIso = new Date().toISOString();
 
     if (decision === 'approve') {
-      // Revalidate customer coin account balance
-      const coinAcc = this.getCoinAccount(bill.customerId);
-      if (bill.coinsToRedeem > 0 && coinAcc.availableBalance < bill.coinsToRedeem) {
-        throw new Error(`Insufficient customer coins: requested ${bill.coinsToRedeem} but wallet has only ${coinAcc.availableBalance}.`);
-      }
-
       const receiptNumber = `RCP-PTR-${Date.now().toString().slice(-6)}`;
 
-      // Deduct coins if any were used
+      // Atomically deduct redeemed MG Coins from authoritative wallet (mg_unified_wallets or coin_accounts)
       if (bill.coinsToRedeem > 0) {
-        const newBalance = coinAcc.availableBalance - bill.coinsToRedeem;
-        const newTotalRedeemed = coinAcc.totalRedeemed + bill.coinsToRedeem;
-
-        db.run(
-          "UPDATE coin_accounts SET available_balance = ?, total_redeemed = ? WHERE customer_id = ?",
-          [newBalance, newTotalRedeemed, bill.customerId]
-        );
-
-        // Double-entry coin ledger record
-        this.recordCoinTransaction({
-          id: `TX-BILL-${Date.now()}`,
-          customerId: bill.customerId,
-          orderId: bill.billNumber,
-          orderNumber: bill.billNumber,
-          type: 'debit',
-          amount: bill.coinsToRedeem,
-          reason: `In-store purchase at ${bill.partnerName} (Bill #${bill.billNumber})`,
-          balanceAfter: newBalance,
-          status: 'completed',
-          timestamp: nowIso,
-        });
-
-        // Persistent coin redemption notification for customer celebration
-        this.createCoinNotification({
-          customerId: bill.customerId,
-          type: 'redemption',
-          coins: bill.coinsToRedeem,
-          previousBalance: coinAcc.availableBalance,
-          newBalance: newBalance,
-          title: 'MG Coins Redeemed Successfully!',
-          message: `You saved ₹${bill.coinsToRedeem} using ${bill.coinsToRedeem} MG Coins at ${bill.partnerName}.`,
-        });
+        this.deductPartnerBillCoinsAtomic(bill, nowIso);
       }
 
       // Update partner sales and commission ledger
@@ -3158,10 +3485,15 @@ function mapPartnerRow(cols, row) {
     storeCategory: cols.indexOf('store_category') !== -1 && row[cols.indexOf('store_category')] ? row[cols.indexOf('store_category')] : 'Organic Groceries',
     storeImages: cols.indexOf('store_images_json') !== -1 && row[cols.indexOf('store_images_json')] ? JSON.parse(row[cols.indexOf('store_images_json')] || '[]') : [],
     gstNumber: cols.indexOf('gst_number') !== -1 ? row[cols.indexOf('gst_number')] : null,
+    fssaiNumber: cols.indexOf('fssai_number') !== -1 ? row[cols.indexOf('fssai_number')] : null,
+    fssaiCertificateUrl: cols.indexOf('fssai_certificate_url') !== -1 ? row[cols.indexOf('fssai_certificate_url')] : null,
     documents: cols.indexOf('documents_json') !== -1 ? JSON.parse(row[cols.indexOf('documents_json')] || '[]') : [],
     passwordHash: cols.indexOf('password_hash') !== -1 ? row[cols.indexOf('password_hash')] : null,
     applicationStatus: cols.indexOf('application_status') !== -1 && row[cols.indexOf('application_status')] ? row[cols.indexOf('application_status')] : row[cols.indexOf('status')],
     rejectionReason: cols.indexOf('rejection_reason') !== -1 ? row[cols.indexOf('rejection_reason')] : null,
+    verificationNotes: cols.indexOf('verification_notes') !== -1 ? row[cols.indexOf('verification_notes')] : null,
+    verifiedBy: cols.indexOf('verified_by') !== -1 ? row[cols.indexOf('verified_by')] : null,
+    verifiedAt: cols.indexOf('verified_at') !== -1 ? row[cols.indexOf('verified_at')] : null,
     commissionRate: row[cols.indexOf('commission_rate')],
     specialCoinBonusMultiplier: row[cols.indexOf('special_coin_bonus_multiplier')],
     partnerRedemptionCapPercentage: row[cols.indexOf('partner_redemption_cap_percentage')],
@@ -3184,12 +3516,15 @@ function mapBillRow(cols, row) {
     partnerName: row[cols.indexOf('partner_name')],
     merchantUpiId: row[cols.indexOf('merchant_upi_id')],
     customerId: row[cols.indexOf('customer_id')],
+    memberId: cols.indexOf('member_id') !== -1 ? row[cols.indexOf('member_id')] : null,
     customerName: row[cols.indexOf('customer_name')],
     customerPhone: row[cols.indexOf('customer_phone')],
     originalBillAmount: row[cols.indexOf('original_bill_amount')],
     billAmount: row[cols.indexOf('original_bill_amount')],
     coinsToRedeem: row[cols.indexOf('coins_to_redeem')],
     discountAmount: row[cols.indexOf('discount_amount')],
+    centralWithdrawalUsed: cols.indexOf('central_withdrawal_used') !== -1 ? Number(row[cols.indexOf('central_withdrawal_used')] || 0) : 0,
+    centralUsageId: cols.indexOf('central_usage_id') !== -1 ? row[cols.indexOf('central_usage_id')] : null,
     payableAmount: row[cols.indexOf('payable_amount')],
     itemsSummary: row[cols.indexOf('items_summary')],
     paymentMethod: row[cols.indexOf('payment_method')],
@@ -3229,6 +3564,8 @@ function mapOrderRow(cols, row) {
   const upiRefIdx = cols.indexOf('upi_transaction_ref');
   const prodCoinsIdx = cols.indexOf('product_coin_redemptions_json');
   const scIdx = cols.indexOf('shopping_cash_used');
+  const cwIdx = cols.indexOf('central_withdrawal_used');
+  const cwUidIdx = cols.indexOf('central_usage_id');
   const spRewardIdx = cols.indexOf('sponsor_reward_credited');
   const memberIdIdx = cols.indexOf('member_id');
   const idemIdx = cols.indexOf('idempotency_key');
@@ -3257,6 +3594,8 @@ function mapOrderRow(cols, row) {
     rewardCoinsCredited: row[cols.indexOf('reward_coins_credited')] === 1,
     partnerId: row[cols.indexOf('partner_id')],
     shoppingCashUsed: scIdx >= 0 ? (Number(row[scIdx]) || 0) : 0,
+    centralWithdrawalUsed: cwIdx >= 0 ? (Number(row[cwIdx]) || 0) : 0,
+    centralUsageId: cwUidIdx >= 0 && row[cwUidIdx] ? row[cwUidIdx] : undefined,
     sponsorRewardCredited: spRewardIdx >= 0 ? row[spRewardIdx] === 1 : false,
     items: JSON.parse(row[cols.indexOf('items_json')] || '[]'),
     timeline: JSON.parse(row[cols.indexOf('timeline_json')] || '[]'),

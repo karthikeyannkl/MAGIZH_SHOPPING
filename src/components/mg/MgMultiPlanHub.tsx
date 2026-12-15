@@ -651,9 +651,46 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                     ))}
 
                     <div className="p-2.5 rounded-xl bg-amber-100/70 border border-amber-200 text-[11px] text-amber-950">
-                      <strong>Payment Instructions:</strong> Copy the Bank Details or UPI ID above, complete your{' '}
-                      <strong>₹{Number(pInfo.price || 0).toLocaleString('en-IN')}</strong> transfer in your banking/UPI app, then return here to enter the UTR Number and upload the real Payment Screenshot file.
+                      <strong>Payment Instructions:</strong> Tap <strong>Pay via UPI App</strong> below to launch Google Pay / PhonePe / Paytm with <strong>₹{Number(pInfo.price || 0).toLocaleString('en-IN')}</strong> prefilled, or copy the Bank Details / UPI ID above. After completing payment, return here to enter the UTR Number and upload your real Payment Screenshot file for Admin approval.
                     </div>
+
+                    {/* CORRECTION 5: AUTOMATIC UPI PAYMENT APP LAUNCH WITH PREFILLED AMOUNT */}
+                    {paymentConfig.upi_id && (
+                      <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-50 to-amber-50/70 border-2 border-emerald-400/70 space-y-2" data-testid="membership-upi-intent-box">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-black text-emerald-950 uppercase tracking-wide">
+                            Instant UPI Payment (Amount Prefilled)
+                          </span>
+                          <span className="font-mono font-black text-xs px-2 py-0.5 rounded-full bg-emerald-700 text-white">
+                            ₹{Number(pInfo.price || 0).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        {(() => {
+                          const upiIdClean = String(paymentConfig.upi_id || '').trim();
+                          const payeeName = String(paymentConfig.account_holder_name || paymentConfig.merchant_name || 'MAGIZH SHOPPING').trim();
+                          const amtStr = Number(pInfo.price || 0).toFixed(2);
+                          const refCode = `MG${String(memberId || '').replace(/[^A-Za-z0-9]/g, '')}${String(pInfo.planCode || 'PLAN').replace(/[^A-Za-z0-9]/g, '').slice(0, 6)}`.slice(0, 28);
+                          const noteStr = `Magizh ${pInfo.planName} Membership ${memberId || ''}`.trim();
+                          const upiIntentUri = `upi://pay?pa=${encodeURIComponent(upiIdClean)}&pn=${encodeURIComponent(payeeName)}&am=${amtStr}&cu=INR&tr=${encodeURIComponent(refCode)}&tn=${encodeURIComponent(noteStr)}`;
+                          return (
+                            <>
+                              <a
+                                href={upiIntentUri}
+                                data-testid="pay-membership-upi-btn"
+                                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-700 via-emerald-800 to-darkbrown-900 hover:from-emerald-800 hover:to-black text-white font-black text-xs sm:text-sm shadow-md flex items-center justify-center gap-2 transition-all"
+                              >
+                                <span>Pay ₹{Number(pInfo.price || 0).toLocaleString('en-IN')} via UPI App (GPay / PhonePe / Paytm)</span>
+                                <ArrowRight className="w-4 h-4 shrink-0" />
+                              </a>
+                              <p className="text-[10px] text-gray-600 leading-relaxed">
+                                Payee: <strong>{payeeName}</strong> (<span className="font-mono">{upiIdClean}</span>) &bull; Ref: <span className="font-mono">{refCode}</span>.
+                                If you are on a desktop or do not have a UPI app installed, scan the QR code or copy the Bank / UPI details above. Membership activates only after you upload payment proof and Admin approves.
+                              </p>
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-col items-center justify-center p-4 bg-white rounded-2xl border border-amber-200 space-y-2">

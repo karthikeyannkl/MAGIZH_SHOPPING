@@ -19,6 +19,7 @@ import {
   Check,
 } from 'lucide-react';
 import { UserProfile, MemberWallet, WalletTransaction } from '../../types/mg';
+import { StorageService } from '../../services/storage';
 import { ActionFeedback, ActionFeedbackState } from '../common/ActionFeedback';
 import { FintechCountUp, RevealSection } from '../ui/MotionPrimitives';
 
@@ -45,7 +46,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
       ? 'MG_COIN'
       : 'INCENTIVE'
   );
-  const [historyTab, setHistoryTab] = useState<'CLAIMS' | 'CENTRAL_LEDGER' | 'WITHDRAWALS'>('WITHDRAWALS');
+  const [historyTab, setHistoryTab] = useState<'CLAIMS' | 'CENTRAL_LEDGER' | 'WITHDRAWALS' | 'PAYMENTS'>('WITHDRAWALS');
   const [isLoading, setIsLoading] = useState(false);
 
   // Claim & Two-Method Central Withdrawal State (V6.4 — NO Plan/Level Upgrade logic here!)
@@ -97,6 +98,8 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
         const avail = Number(incData.dashboard.summary?.availableWithdrawalBalance || 0);
         setWithdrawAmountInput((prev) => (prev === '' && avail >= minWd ? String(avail) : prev));
       }
+      // Keep main User Dashboard synchronized with authoritative server totals (Correction 1)
+      StorageService.syncUnifiedMemberProfile().catch(() => {});
       if (bankRes) {
         const bData = await bankRes.json().catch(() => null);
         if (bData?.success && Array.isArray(bData.bankAccounts) && bData.bankAccounts.length > 0) {
@@ -155,6 +158,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
       } else {
         fetchAllData();
       }
+      StorageService.syncUnifiedMemberProfile().catch(() => {});
       window.dispatchEvent(new CustomEvent('magizh:credit-refresh'));
     } catch (err: any) {
       setClaimFeedbackByKey((prev) => ({
@@ -200,6 +204,7 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
   const claimableItems: any[] = incentiveDash?.claimableItems || [];
   const claimedHistory: any[] = incentiveDash?.claimedHistory || [];
   const centralLedger: any[] = incentiveDash?.centralLedger || [];
+  const centralUsageHistory: any[] = incentiveDash?.centralUsageHistory || [];
   const withdrawalRequests: any[] = incentiveDash?.withdrawalRequests || [];
   const withdrawalConfig = incentiveDash?.withdrawalConfig || {
     shoppingCashBonusPercent: 20,
@@ -928,9 +933,10 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
                 <History className="w-4 h-4 text-amber-600" />
                 <span>Incentive &amp; Central Withdrawal Ledger History</span>
               </h3>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {[
                   { id: 'WITHDRAWALS', label: `Withdrawals & Paid (${withdrawalRequests.length})` },
+                  { id: 'PAYMENTS', label: `Shopping & Partner Bills (${centralUsageHistory.length})` },
                   { id: 'CLAIMS', label: `Claim Txns (${claimedHistory.length})` },
                   { id: 'CENTRAL_LEDGER', label: `Central Ledger (${centralLedger.length})` },
                 ].map((t) => (
@@ -980,6 +986,49 @@ export const WalletsRewards: React.FC<WalletsRewardsProps> = ({
                       </div>
                       <div className="text-left sm:text-right text-[10px] text-gray-500">
                         {r.created_at ? new Date(r.created_at).toLocaleString('en-IN') : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {historyTab === 'PAYMENTS' && (
+              centralUsageHistory.length === 0 ? (
+                <p className="text-center py-6 text-gray-400">
+                  No MAGIZH Shopping or Partner Store Bill payments made from Central Withdrawal Balance yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {centralUsageHistory.map((u: any) => (
+                    <div key={u.usage_id} className="p-3.5 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-black text-darkbrown-900">{u.usage_id}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900">
+                            {u.usage_type === 'SHOPPING_PURCHASE' ? 'MAGIZH Shopping Purchase' : 'Partner Store Bill'}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            u.status === 'CONFIRMED' ? 'bg-emerald-600 text-white'
+                              : u.status === 'RESERVED' ? 'bg-amber-100 text-amber-900'
+                              : 'bg-gray-200 text-gray-700'
+                          }`}>
+                            {u.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-600 mt-0.5">
+                          Ref: <strong className="font-mono">{u.reference_number || u.reference_id}</strong>
+                          {u.partner_name ? ` • Store: ${u.partner_name}` : ''}
+                          {u.notes ? ` • ${u.notes}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right shrink-0">
+                        <span className={`font-mono font-black block ${u.status === 'RELEASED' || u.status === 'FAILED' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          {u.status === 'RELEASED' || u.status === 'FAILED' ? '+' : '-'}₹{Number(u.amount || 0).toLocaleString('en-IN')}
+                        </span>
+                        <span className="text-[10px] text-gray-500">
+                          {u.created_at ? new Date(u.created_at).toLocaleString('en-IN') : ''}
+                        </span>
                       </div>
                     </div>
                   ))}

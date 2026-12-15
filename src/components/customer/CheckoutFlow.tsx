@@ -193,17 +193,21 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const [pendingOrderRef, setPendingOrderRef] = useState('');
   const [upiUtrError, setUpiUtrError] = useState<string | null>(null);
 
-  // Shopping Cash & MG Unified Wallet State & Mutual Exclusion
+  // Shopping Cash, Central Withdrawal Balance & MG Unified Wallet State & Mutual Exclusion
   const [shoppingCashWallet, setShoppingCashWallet] = useState<{ availableBalance: number }>({ availableBalance: 0 });
   const [useShoppingCash, setUseShoppingCash] = useState(false);
+  const [useCentralWithdrawal, setUseCentralWithdrawal] = useState(false);
+  const [centralWithdrawalInput, setCentralWithdrawalInput] = useState<string>('');
   const [mgWalletPreview, setMgWalletPreview] = useState<{
     isMgMember: boolean;
     memberId?: string;
     membershipStatus?: string;
     shoppingCashBalance: number;
     mgCoinBalance: number;
+    centralWithdrawalAvailable?: number;
     maxShoppingCashAllowed: number;
     maxMgCoinAllowed: number;
+    maxCentralWithdrawalAllowed?: number;
   } | null>(null);
 
   useEffect(() => {
@@ -268,15 +272,39 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     }
   }, [coinsToRedeem, coinAccount.availableBalance, maxCapAllowed]);
 
-  // Final Calculations with Shopping Cash vs MG Coins Isolation
+  // Final Calculations with Shopping Cash vs MG Coins Isolation + Eligible Central Withdrawal Balance
   // RULE: Shopping Cash applies ONLY to eligible product value — Delivery Charge is ALWAYS payable separately!
+  // RULE: Eligible Central Withdrawal Balance can cover full or partial remaining order total (bank withdrawal OR purchase).
   const shoppingCashAvailable = shoppingCashWallet.availableBalance || 0;
   const shoppingCashDeduction = useShoppingCash ? Math.min(shoppingCashAvailable, eligibleAmount) : 0;
   const coinDiscountAmount = useShoppingCash ? 0 : Math.min(coinsToRedeem, maxRedeemableCoins);
   const allocatedProductRedemptions = allocateProductWiseRedemption(breakdown, coinDiscountAmount);
   const productPayableAmount = Math.max(0, eligibleAmount - coinDiscountAmount - shoppingCashDeduction);
-  const finalPayableAmount = productPayableAmount + deliveryCharge;
+  const payableBeforeCentral = Math.round((productPayableAmount + deliveryCharge) * 100) / 100;
+  const centralWithdrawalAvailable = Math.max(0, Number(mgWalletPreview?.centralWithdrawalAvailable || 0));
+  const maxCentralApplicable = Math.min(centralWithdrawalAvailable, payableBeforeCentral);
+  const parsedCentralInput =
+    centralWithdrawalInput.trim() === '' ? maxCentralApplicable : Math.max(0, Number(centralWithdrawalInput) || 0);
+  const centralWithdrawalDeduction = useCentralWithdrawal
+    ? Math.round(Math.min(maxCentralApplicable, parsedCentralInput) * 100) / 100
+    : 0;
+  const finalPayableAmount = Math.max(0, Math.round((payableBeforeCentral - centralWithdrawalDeduction) * 100) / 100);
   const estimatedRewardCoins = calculateRewardCoins(eligibleAmount, coinRules);
+
+  const handleToggleCentralWithdrawal = (checked: boolean) => {
+    setUseCentralWithdrawal(checked);
+    if (checked) {
+      setCentralWithdrawalInput(String(maxCentralApplicable));
+      if (maxCentralApplicable >= payableBeforeCentral && payableBeforeCentral > 0) {
+        setPaymentMethod('Central Withdrawal Balance' as PaymentMethod);
+      } else {
+        setPaymentMethod('UPI');
+      }
+    } else {
+      setCentralWithdrawalInput('');
+      setPaymentMethod(useShoppingCash && productPayableAmount === 0 && deliveryCharge === 0 ? ('Shopping Cash' as PaymentMethod) : 'UPI');
+    }
+  };
 
   const handleToggleShoppingCash = (checked: boolean) => {
     setUseShoppingCash(checked);
@@ -431,6 +459,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           coinsRedeemed: useShoppingCash ? 0 : coinsToRedeem,
           coinDiscountAmount: useShoppingCash ? 0 : coinDiscountAmount,
           shoppingCashUsed: useShoppingCash ? shoppingCashDeduction : 0,
+          centralWithdrawalUsed: useCentralWithdrawal ? centralWithdrawalDeduction : 0,
           deliveryCharge,
           taxAmount,
           finalPayableAmount,
@@ -512,9 +541,13 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       return;
     }
 
-    // Direct checkout with Shopping Cash if whole order is covered
-    if (useShoppingCash && finalPayableAmount === 0) {
-      executePlaceOrder('Shopping Cash' as PaymentMethod, '');
+    // Direct checkout if whole order is covered by Shopping Cash and/or Central Withdrawal Balance
+    if (finalPayableAmount === 0 && (useCentralWithdrawal || useShoppingCash)) {
+      const fullWalletLabel =
+        useCentralWithdrawal && centralWithdrawalDeduction > 0
+          ? (useShoppingCash && shoppingCashDeduction > 0 ? 'Shopping Cash + Central Withdrawal Balance' : 'Central Withdrawal Balance')
+          : 'Shopping Cash';
+      executePlaceOrder(fullWalletLabel as PaymentMethod, '');
       return;
     }
 
@@ -1021,10 +1054,86 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 </div>
               )}
 
+              {/* Central Withdrawal Balance Option (Correction 7) */}
+              {mgWalletPreview?.isMgMember && (
+                <div
+                  data-testid="checkout-central-withdrawal-option"
+                  className={`p-3.5 rounded-xl border transition-all space-y-2.5 ${
+                    useCentralWithdrawal
+                      ? 'border-amber-600 bg-amber-50/70 ring-2 ring-amber-500/30'
+                      : 'border-cream-300 bg-white hover:bg-cream-50'
+                  }`}
+                >
+                  <label className="flex items-center justify-between cursor-pointer gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={useCentralWithdrawal}
+                        disabled={centralWithdrawalAvailable <= 0}
+                        onChange={(e) => handleToggleCentralWithdrawal(e.target.checked)}
+                        className="w-4 h-4 text-amber-600 rounded focus:ring-amber-500 disabled:opacity-40"
+                      />
+                      <Wallet className="w-4 h-4 text-amber-700 shrink-0" />
+                      <div>
+                        <span className="text-xs font-bold text-darkbrown-900 block">
+                          Use Eligible Central Withdrawal Balance
+                        </span>
+                        <span className="text-[11px] text-gray-500">
+                          Available: <strong className="text-amber-800">₹{centralWithdrawalAvailable.toLocaleString('en-IN')}</strong>
+                          {centralWithdrawalAvailable <= 0 ? ' (Claim incentives to Central Pool first)' : ''}
+                        </span>
+                      </div>
+                    </div>
+                    {centralWithdrawalDeduction > 0 && (
+                      <span className="text-[11px] font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full shrink-0">
+                        -₹{centralWithdrawalDeduction.toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </label>
+
+                  {useCentralWithdrawal && centralWithdrawalAvailable > 0 && (
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 border-t border-amber-200/80">
+                      <div className="flex-1 flex items-center gap-2">
+                        <span className="text-[11px] font-bold text-darkbrown-800 whitespace-nowrap">Amount to use (₹):</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={maxCentralApplicable}
+                          step="1"
+                          value={centralWithdrawalInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === '') {
+                              setCentralWithdrawalInput('');
+                              return;
+                            }
+                            const val = Math.min(maxCentralApplicable, Math.max(0, Number(raw) || 0));
+                            setCentralWithdrawalInput(String(val));
+                          }}
+                          className="w-28 px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-mono font-bold text-darkbrown-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCentralWithdrawalInput(String(maxCentralApplicable))}
+                          className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-black"
+                        >
+                          Max (₹{maxCentralApplicable})
+                        </button>
+                      </div>
+                      <span className="text-[10px] text-amber-900">
+                        {finalPayableAmount > 0
+                          ? `Remaining ₹${finalPayableAmount} payable via UPI`
+                          : 'Order 100% covered!'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* UPI Option */}
               <label
                 className={`flex items-center justify-between p-3.5 rounded-xl border font-bold cursor-pointer ${
-                  !useShoppingCash || finalPayableAmount > 0
+                  finalPayableAmount > 0
                     ? 'border-magizh-700 bg-magizh-50 ring-2 ring-magizh-600/30'
                     : 'border-cream-200 bg-cream-50/50 opacity-60'
                 }`}
@@ -1033,19 +1142,19 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   <input
                     type="radio"
                     name="paymentMethod"
-                    checked={!useShoppingCash || finalPayableAmount > 0}
+                    checked={finalPayableAmount > 0}
                     readOnly
                     className="text-magizh-700 focus:ring-magizh-600"
                   />
                   <Smartphone className="w-4 h-4 text-magizh-800 shrink-0" />
                   <span className="text-xs text-darkbrown-900">
-                    {useShoppingCash && shoppingCashDeduction > 0
+                    {(shoppingCashDeduction > 0 || centralWithdrawalDeduction > 0) && finalPayableAmount > 0
                       ? `UPI for Remaining Balance (₹${finalPayableAmount})`
                       : 'UPI (Google Pay / PhonePe / Paytm / BHIM / QR)'}
                   </span>
                 </div>
                 <span className="text-[10px] text-emerald-800 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full font-bold">
-                  {useShoppingCash && finalPayableAmount === 0 ? 'Fully Covered' : 'UPI Instant'}
+                  {finalPayableAmount === 0 ? 'Fully Covered' : 'UPI Instant'}
                 </span>
               </label>
             </div>
@@ -1127,6 +1236,13 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 <div className="flex justify-between text-emerald-700 font-black">
                   <span>Shopping Cash (Products Only)</span>
                   <span>-₹{shoppingCashDeduction}</span>
+                </div>
+              )}
+
+              {centralWithdrawalDeduction > 0 && (
+                <div className="flex justify-between text-amber-800 font-black">
+                  <span>Central Withdrawal Balance</span>
+                  <span>-₹{centralWithdrawalDeduction.toLocaleString('en-IN')}</span>
                 </div>
               )}
 

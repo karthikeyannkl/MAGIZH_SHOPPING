@@ -374,8 +374,32 @@ export const MembershipActivation: React.FC<MembershipActivationProps> = ({ user
               ))}
             </div>
             <p className="text-[11px] text-gray-500 leading-relaxed">
-              Copy any bank detail or UPI ID above, pay ₹1,100 using GPay, PhonePe, Paytm or NetBanking, then return here to enter the UTR Number and upload your real Payment Screenshot file.
+              Tap <strong>Pay ₹1,100 via UPI App</strong> below or copy any bank detail / UPI ID above to pay using GPay, PhonePe, Paytm or NetBanking, then return here to enter the UTR Number and upload your real Payment Screenshot file for Admin verification.
             </p>
+
+            {/* CORRECTION 5: AUTOMATIC UPI APP OPENING WITH PREFILLED AMOUNT */}
+            {config.upi_id && (() => {
+              const upiIdClean = String(config.upi_id || '').trim();
+              const payeeName = String(config.account_holder_name || (config as any).merchant_name || 'MAGIZH SHOPPING').trim();
+              const cleanMid = String(user?.member_id || (user as any)?.memberId || '').replace(/[^A-Za-z0-9]/g, '');
+              const refCode = `MG${cleanMid || 'MEM'}STARTER`.slice(0, 28);
+              const upiIntentUri = `upi://pay?pa=${encodeURIComponent(upiIdClean)}&pn=${encodeURIComponent(payeeName)}&am=1100.00&cu=INR&tr=${encodeURIComponent(refCode)}&tn=${encodeURIComponent(`Magizh Starter Membership ${cleanMid}`.trim())}`;
+              return (
+                <div className="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-50 to-amber-50/70 border-2 border-emerald-400/70 space-y-2" data-testid="activation-upi-intent-box">
+                  <a
+                    href={upiIntentUri}
+                    data-testid="activation-pay-upi-btn"
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-700 via-emerald-800 to-darkbrown-900 hover:from-emerald-800 hover:to-black text-white font-black text-xs sm:text-sm shadow-md flex items-center justify-center gap-2 transition-all"
+                  >
+                    <span>Pay ₹1,100 via UPI App (GPay / PhonePe / Paytm)</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </a>
+                  <p className="text-[10px] text-gray-600">
+                    Opens your installed UPI app with ₹1,100 prefilled to <strong>{payeeName}</strong> (<span className="font-mono">{upiIdClean}</span>). No UPI app? Scan the QR or copy Bank details. Activation requires UTR + screenshot upload and Admin approval.
+                  </p>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Right: Scan & Download QR Code Box */}

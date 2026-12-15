@@ -82,6 +82,12 @@ export function initMgMembershipSchema() {
     db.run(sql12);
   }
 
+  const migration013Path = path.join(__dirname, '..', '..', 'migrations', '013_partner_verification_and_central_wallet_usage.sql');
+  if (fs.existsSync(migration013Path)) {
+    const sql13 = fs.readFileSync(migration013Path, 'utf8');
+    db.run(sql13);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);

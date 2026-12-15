@@ -108,6 +108,18 @@ export const HomePage: React.FC<HomePageProps> = ({
     if (isLoggedIn) {
       StorageService.syncUnifiedMemberProfile(currentUser.id);
     }
+    const handleLiveBalanceRefresh = () => {
+      const u = StorageService.getCurrentUser();
+      if (u && u.id && !u.isGuest) {
+        StorageService.syncUnifiedMemberProfile(u.id);
+      }
+    };
+    window.addEventListener('magizh:credit-refresh', handleLiveBalanceRefresh);
+    window.addEventListener('focus', handleLiveBalanceRefresh);
+    return () => {
+      window.removeEventListener('magizh:credit-refresh', handleLiveBalanceRefresh);
+      window.removeEventListener('focus', handleLiveBalanceRefresh);
+    };
   }, [currentUser?.id]);
 
   // Flash Sale Timer countdown (e.g. 5 hours 42 mins)
