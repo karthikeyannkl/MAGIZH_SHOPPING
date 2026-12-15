@@ -2943,17 +2943,30 @@ apiRouter.get('/customer/pending-bills', (req, res) => {
   res.set('Pragma', 'no-cache');
   res.set('Expires', '0');
 
-  let customerId = String(req.query.customerId || req.query.userId || '').trim();
+  const customerId = String(req.query.customerId || req.query.userId || '').trim();
+  const memberId = String(req.query.memberId || '').trim().toUpperCase();
   const phone = String(req.query.mobile || req.query.phone || '').trim();
 
   // If user is guest or not logged in, NEVER return bills
-  if (!customerId || customerId === 'guest' || customerId === 'DEFAULT_GUEST_USER') {
+  if ((!customerId || customerId === 'guest' || customerId === 'cust-guest' || customerId === 'DEFAULT_GUEST_USER') && !memberId) {
     if (!phone) {
       return res.json({ success: true, count: 0, bills: [] });
     }
   }
 
-  const bills = dbService.getCustomerPendingBills(customerId, phone).map(enrichPartnerBillWithLiveWallets);
+  // Only pass memberId if it belongs to this customerId (strict account isolation!)
+  let verifiedMemberId = null;
+  if (memberId && /^MG\d{5}$/.test(memberId)) {
+    const authInfo = customerId ? dbService.getAuthoritativeCustomerCoins(customerId, null) : null;
+    if (!customerId || !authInfo?.memberId || authInfo.memberId === memberId) {
+      verifiedMemberId = memberId;
+    }
+  } else if (customerId) {
+    const authInfo = dbService.getAuthoritativeCustomerCoins(customerId, null);
+    if (authInfo?.memberId) verifiedMemberId = authInfo.memberId;
+  }
+
+  const bills = dbService.getCustomerPendingBills(customerId, phone, verifiedMemberId).map(enrichPartnerBillWithLiveWallets);
   res.json({ success: true, count: bills.length, bills });
 });
 
@@ -2963,16 +2976,25 @@ apiRouter.get('/customer/all-bills', (req, res) => {
   res.set('Pragma', 'no-cache');
   res.set('Expires', '0');
 
-  let customerId = String(req.query.customerId || req.query.userId || '').trim();
+  const customerId = String(req.query.customerId || req.query.userId || '').trim();
+  const memberId = String(req.query.memberId || '').trim().toUpperCase();
   const phone = String(req.query.mobile || req.query.phone || '').trim();
 
-  if (!customerId || customerId === 'guest' || customerId === 'DEFAULT_GUEST_USER') {
+  if ((!customerId || customerId === 'guest' || customerId === 'cust-guest' || customerId === 'DEFAULT_GUEST_USER') && !memberId) {
     if (!phone) {
       return res.json({ success: true, count: 0, bills: [] });
     }
   }
 
-  const bills = dbService.getCustomerAllBills(customerId, phone).map(enrichPartnerBillWithLiveWallets);
+  let verifiedMemberId = null;
+  if (customerId) {
+    const authInfo = dbService.getAuthoritativeCustomerCoins(customerId, null);
+    if (authInfo?.memberId) verifiedMemberId = authInfo.memberId;
+  } else if (memberId && /^MG\d{5}$/.test(memberId)) {
+    verifiedMemberId = memberId;
+  }
+
+  const bills = dbService.getCustomerAllBills(customerId, phone, verifiedMemberId).map(enrichPartnerBillWithLiveWallets);
   res.json({ success: true, count: bills.length, bills });
 });
 

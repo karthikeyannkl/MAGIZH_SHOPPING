@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Store,
   MapPin,
@@ -62,6 +62,21 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
   const [upiUtrInput, setUpiUtrInput] = useState('');
   const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+
+  // Refs to prevent stale closures, overlapping poll races, and modal-reset flickering
+  const currentUserRef = useRef<User>(currentUser);
+  const activeBillModalRef = useRef<PartnerBill | null>(activeBillModal);
+  const billFetchSeqRef = useRef<number>(0);
+  const isFetchingBillsRef = useRef<boolean>(false);
+  const prevUserIdRef = useRef<string>(currentUser?.id || '');
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    activeBillModalRef.current = activeBillModal;
+  }, [activeBillModal]);
 
   // Fetch fresh approved partner stores directly from live server (Correction 2 — ensures uploaded shop images & updated partner settings appear immediately)
   const fetchLivePartners = async () => {
@@ -158,97 +173,172 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     } catch {}
   };
 
-  // Fetch pending bills for this customer from authoritative backend
-  const fetchPendingBills = async () => {
-    if (!currentUser || !currentUser.id || currentUser.isGuest) {
-      setPendingBills([]);
+  // Helper: Strict account ownership check (never leaks bills across same-mobile accounts)
+  const billBelongsToUser = (b: PartnerBill, u: User): boolean => {
+    if (!b || !u || !u.id || u.isGuest) return false;
+    if (b.customerId) {
+      if (String(b.customerId) === String(u.id)) return true;
+      const uMid = String((u as any)?.memberId || (/^MG\d{5}$/i.test(u.customerCode || '') ? u.customerCode : '')).trim().toUpperCase();
+      if (uMid && b.memberId && String(b.memberId).trim().toUpperCase() === uMid) return true;
+      return false;
+    }
+    return Boolean(u.mobile && b.customerPhone && String(b.customerPhone) === String(u.mobile));
+  };
+
+  // Fetch pending bills for this customer from authoritative backend (race-free, deduped, zero flicker)
+  const fetchPendingBills = useCallback(async (force = false) => {
+    const user = currentUserRef.current;
+    if (!user || !user.id || user.isGuest) {
+      setPendingBills((prev) => (prev.length === 0 ? prev : []));
       return;
     }
+    if (isFetchingBillsRef.current && !force) return;
+    isFetchingBillsRef.current = true;
+    const reqSeq = ++billFetchSeqRef.current;
+
     try {
+      const explicitMid = String(
+        (user as any)?.memberId || (/^MG\d{5}$/i.test(user.customerCode || '') ? user.customerCode : '')
+      ).trim().toUpperCase();
+      const midQs = explicitMid ? `&memberId=${encodeURIComponent(explicitMid)}` : '';
       const res = await fetch(
-        `/api/customer/pending-bills?customerId=${encodeURIComponent(currentUser.id)}&mobile=${encodeURIComponent(
-          currentUser.mobile || ''
-        )}&_t=${Date.now()}`,
+        `/api/customer/pending-bills?customerId=${encodeURIComponent(user.id)}&mobile=${encodeURIComponent(
+          user.mobile || ''
+        )}${midQs}&_t=${Date.now()}`,
         { cache: 'no-store' }
       );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.bills)) {
-          // Strict account isolation: verify bill belongs to this customer ID or phone
-          const customerBills = data.bills.filter((b: PartnerBill) => {
-            const matchId = b.customerId && b.customerId === currentUser.id;
-            const matchPhone = currentUser.mobile && b.customerPhone === currentUser.mobile;
-            return matchId || matchPhone;
-          });
-          setPendingBills(customerBills);
+      if (!res.ok) return; // Never wipe existing pending bills on transient HTTP error
+      const data = await res.json();
+      // Ignore stale responses if a newer request has already started or user switched
+      if (reqSeq !== billFetchSeqRef.current) return;
+      if (currentUserRef.current?.id !== user.id) return;
 
-          // If a modal bill is currently open, refresh its state or detect completion
-          if (activeBillModal) {
-            const updated = customerBills.find((b: PartnerBill) => b.id === activeBillModal.id);
-            if (updated) {
-              if (updated.status === 'COMPLETED') {
-                setCompletedBillReceipt(updated);
-                setActiveBillModal(null);
-                setCoinBalance(StorageService.getCoinAccount(currentUser.id).availableBalance);
-              } else {
-                setActiveBillModal(updated);
+      if (data.success && Array.isArray(data.bills)) {
+        // Strict account isolation + deduplication by bill.id + active-only filtering
+        const dedupedMap = new Map<string, PartnerBill>();
+        for (const b of data.bills as PartnerBill[]) {
+          if (!b || !b.id) continue;
+          if (!billBelongsToUser(b, user)) continue;
+          if (['COMPLETED', 'REJECTED', 'CANCELLED'].includes(String(b.status || '').toUpperCase())) continue;
+          if (!dedupedMap.has(b.id)) {
+            dedupedMap.set(b.id, b);
+          }
+        }
+        const customerBills = Array.from(dedupedMap.values());
+
+        // Stable state update: keep identical array reference if bill IDs, statuses & key amounts are unchanged (zero flicker!)
+        setPendingBills((prev) => {
+          if (
+            prev.length === customerBills.length &&
+            prev.every((p, idx) => {
+              const n = customerBills[idx];
+              return (
+                p.id === n.id &&
+                p.status === n.status &&
+                p.payableAmount === n.payableAmount &&
+                p.coinsToRedeem === n.coinsToRedeem &&
+                p.centralWithdrawalUsed === n.centralWithdrawalUsed &&
+                p.customerAvailableMgCoins === n.customerAvailableMgCoins &&
+                p.centralWithdrawalAvailable === n.centralWithdrawalAvailable &&
+                p.paymentMethod === n.paymentMethod &&
+                p.utrNumber === n.utrNumber
+              );
+            })
+          ) {
+            return prev;
+          }
+          return customerBills;
+        });
+
+        // If a bill modal is currently open, refresh its state stably without tearing down the modal
+        const openModal = activeBillModalRef.current;
+        if (openModal) {
+          const updated = customerBills.find((b) => b.id === openModal.id);
+          if (updated) {
+            setActiveBillModal((prev) => {
+              if (!prev || prev.id !== updated.id) return prev;
+              if (
+                prev.status === updated.status &&
+                prev.payableAmount === updated.payableAmount &&
+                prev.coinsToRedeem === updated.coinsToRedeem &&
+                prev.centralWithdrawalUsed === updated.centralWithdrawalUsed &&
+                prev.customerAvailableMgCoins === updated.customerAvailableMgCoins &&
+                prev.centralWithdrawalAvailable === updated.centralWithdrawalAvailable
+              ) {
+                return prev;
               }
-            } else {
-              // Direct single bill check in case it transitioned to completed
-              fetch(`/api/customer/bills/${activeBillModal.id}?_t=${Date.now()}`, { cache: 'no-store' })
-                .then((r) => r.json())
-                .then((singleData) => {
-                  if (singleData.success && singleData.bill) {
-                    const isForThisUser =
-                      singleData.bill.customerId === currentUser.id ||
-                      (currentUser.mobile && singleData.bill.customerPhone === currentUser.mobile);
-                    if (isForThisUser) {
-                      if (singleData.bill.status === 'COMPLETED') {
-                        setCompletedBillReceipt(singleData.bill);
-                        setActiveBillModal(null);
-                        setCoinBalance(StorageService.getCoinAccount(currentUser.id).availableBalance);
-                      } else {
-                        setActiveBillModal(singleData.bill);
-                      }
+              return updated;
+            });
+          } else {
+            // Check single bill endpoint ONLY to detect server-confirmed completion / rejection / cancellation
+            try {
+              const singleRes = await fetch(`/api/customer/bills/${encodeURIComponent(openModal.id)}?_t=${Date.now()}`, {
+                cache: 'no-store',
+              });
+              if (singleRes.ok && reqSeq === billFetchSeqRef.current) {
+                const singleData = await singleRes.json();
+                if (singleData.success && singleData.bill && billBelongsToUser(singleData.bill, user)) {
+                  const st = String(singleData.bill.status || '').toUpperCase();
+                  if (st === 'COMPLETED') {
+                    setCompletedBillReceipt(singleData.bill);
+                    setActiveBillModal(null);
+                    if (singleData.bill.customerAvailableMgCoins !== undefined) {
+                      setCoinBalance(Number(singleData.bill.customerAvailableMgCoins));
                     }
+                    if (singleData.bill.centralWithdrawalAvailable !== undefined) {
+                      setCentralWithdrawalBalance(Number(singleData.bill.centralWithdrawalAvailable));
+                    }
+                    fetchPastBills();
+                  } else if (st === 'REJECTED' || st === 'CANCELLED') {
+                    setActiveBillModal(singleData.bill);
+                    if (singleData.bill.centralWithdrawalAvailable !== undefined) {
+                      setCentralWithdrawalBalance(Number(singleData.bill.centralWithdrawalAvailable));
+                    }
+                  } else {
+                    setActiveBillModal(singleData.bill);
                   }
-                })
-                .catch(() => {});
-            }
+                }
+              }
+            } catch {}
           }
         }
       }
     } catch {
-      // Background sync fail silent
+      // Network hiccup: preserve existing pendingBills intact (never flash empty)
+    } finally {
+      isFetchingBillsRef.current = false;
     }
-  };
+  }, []);
 
+  // Main Effect: strictly scoped to [currentUser?.id] (NEVER re-runs on modal open/close!)
   useEffect(() => {
     // Initial live fetch of approved partners (for fresh images & settings), authoritative wallets, and bills
     fetchLivePartners();
     syncLiveCustomerWallets();
-    fetchPendingBills();
+    fetchPendingBills(true);
     fetchPastBills();
 
-    // Poll every 2.5 seconds for instant status synchronization
-    const interval = setInterval(fetchPendingBills, 2500);
+    // Stable 3-second polling interval (guarded against overlapping requests & stale responses)
+    const interval = setInterval(() => {
+      fetchPendingBills(false);
+    }, 3000);
 
     const unsubUser = subscribe('currentUserChanged', (u: User) => {
       const activeUser = u || StorageService.getCustomerUser();
+      const nextId = activeUser?.id || '';
+      const didSwitchAccount = nextId !== prevUserIdRef.current;
+
       setCurrentUser(activeUser);
-      setPendingBills([]);
-      setActiveBillModal(null);
-      setCompletedBillReceipt(null);
-      if (activeUser?.id && !activeUser.isGuest) {
-        StorageService.syncUnifiedMemberProfile(activeUser.id).then((st) => {
-          if (st?.isMgMember && st?.wallets) {
-            setCoinBalance(Number(st.wallets.mgCoinBalance || 0));
-            setCentralWithdrawalBalance(Number(st.wallets.availableWithdrawalBalance ?? st.incentiveSummary?.availableWithdrawalBalance ?? 0));
-          } else {
-            setCoinBalance(StorageService.getCoinAccount(activeUser.id).availableBalance);
-            setCentralWithdrawalBalance(0);
-          }
-        });
+      currentUserRef.current = activeUser;
+
+      // CRITICAL FIX: ONLY reset bills & modals on an ACTUAL account switch / logout!
+      // NEVER wipe pendingBills or call syncUnifiedMemberProfile() on same-user profile refreshes!
+      if (didSwitchAccount) {
+        prevUserIdRef.current = nextId;
+        billFetchSeqRef.current += 1;
+        setPendingBills([]);
+        setActiveBillModal(null);
+        setCompletedBillReceipt(null);
       }
     });
 
@@ -278,7 +368,7 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
       unsubMg();
       unsubCoin();
     };
-  }, [currentUser?.id, currentUser?.mobile, activeBillModal?.id]);
+  }, [currentUser?.id, fetchPendingBills]);
 
   const districts = ['All', ...new Set(partners.map((p) => p.district))];
 
@@ -352,7 +442,7 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
         setConfirmError(data.error || 'Failed to submit payment confirmation.');
       } else {
         setActiveBillModal(data.bill);
-        fetchPendingBills();
+        fetchPendingBills(true);
         syncLiveCustomerWallets();
       }
     } catch (err: any) {
@@ -450,7 +540,7 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
               </h2>
             </div>
             <button
-              onClick={fetchPendingBills}
+              onClick={() => fetchPendingBills(true)}
               className="text-xs text-magizh-800 font-bold flex items-center gap-1 hover:underline"
             >
               <RefreshCw className="w-3.5 h-3.5" />

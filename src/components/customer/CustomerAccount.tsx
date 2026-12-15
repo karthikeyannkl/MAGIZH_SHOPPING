@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   User as UserIcon,
   MapPin,
@@ -112,23 +112,32 @@ export const CustomerAccount: React.FC<CustomerAccountProps> = ({
   const [pinLookupSource, setPinLookupSource] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
-  // Pending In-Store Bills
+  // Pending In-Store Bills (race-free, zero-flicker refs)
   const [pendingBills, setPendingBills] = useState<PartnerBill[]>([]);
   const [billNotice, setBillNotice] = useState<string | null>(null);
   const [billMethodSelection, setBillMethodSelection] = useState<Record<string, 'cash' | 'upi'>>({});
   const [billUtrInput, setBillUtrInput] = useState<Record<string, string>>({});
   const [isConfirmingBillId, setIsConfirmingBillId] = useState<string | null>(null);
+  const prevUserIdRef = useRef<string>(currentUser?.id || '');
+  const billFetchSeqRef = useRef<number>(0);
 
   const isLoggedIn = Boolean(currentUser && currentUser.id && !currentUser.isGuest);
 
   // Sync user state from storage
   useEffect(() => {
     const unsub = subscribe('currentUserChanged', (u: User) => {
+      const nextId = u?.id || '';
+      const didSwitch = nextId !== prevUserIdRef.current;
       setCurrentUser(u);
-      setPendingBills([]);
-      setBillNotice(null);
-      setBillMethodSelection({});
-      setBillUtrInput({});
+      // CRITICAL FIX: Only clear pendingBills on an actual account switch / logout, NOT on same-user sync!
+      if (didSwitch) {
+        prevUserIdRef.current = nextId;
+        billFetchSeqRef.current += 1;
+        setPendingBills([]);
+        setBillNotice(null);
+        setBillMethodSelection({});
+        setBillUtrInput({});
+      }
       setAddresses(u.addresses || []);
       setCoinAccount(StorageService.getCoinAccount(u.id));
       setEditName(u.name || '');
@@ -196,27 +205,45 @@ export const CustomerAccount: React.FC<CustomerAccountProps> = ({
 
   const fetchPendingBills = async () => {
     if (!currentUser.id || currentUser.isGuest) {
-      setPendingBills([]);
+      setPendingBills((prev) => (prev.length === 0 ? prev : []));
       return;
     }
+    const reqSeq = ++billFetchSeqRef.current;
     try {
+      const explicitMid = String(canonicalMemberId || '').trim().toUpperCase();
+      const midQs = explicitMid ? `&memberId=${encodeURIComponent(explicitMid)}` : '';
       const res = await fetch(
         `/api/customer/pending-bills?customerId=${encodeURIComponent(currentUser.id)}&mobile=${encodeURIComponent(
           currentUser.mobile || ''
-        )}&_t=${Date.now()}`,
+        )}${midQs}&_t=${Date.now()}`,
         { cache: 'no-store' }
       );
-      if (res.ok) {
+      if (res.ok && reqSeq === billFetchSeqRef.current) {
         const data = await res.json();
-        const userBills = (data.bills || []).filter((b: PartnerBill) => {
-          const matchId = b.customerId && b.customerId === currentUser.id;
-          const matchPhone = currentUser.mobile && b.customerPhone === currentUser.mobile;
-          return matchId || matchPhone;
+        const deduped = new Map<string, PartnerBill>();
+        for (const b of (data.bills || []) as PartnerBill[]) {
+          if (!b || !b.id) continue;
+          if (['COMPLETED', 'REJECTED', 'CANCELLED'].includes(String(b.status || '').toUpperCase())) continue;
+          const matchId = b.customerId
+            ? b.customerId === currentUser.id || Boolean(explicitMid && b.memberId && String(b.memberId).toUpperCase() === explicitMid)
+            : Boolean(currentUser.mobile && b.customerPhone === currentUser.mobile);
+          if (matchId && !deduped.has(b.id)) {
+            deduped.set(b.id, b);
+          }
+        }
+        const userBills = Array.from(deduped.values());
+        setPendingBills((prev) => {
+          if (
+            prev.length === userBills.length &&
+            prev.every((p, idx) => p.id === userBills[idx].id && p.status === userBills[idx].status && p.payableAmount === userBills[idx].payableAmount)
+          ) {
+            return prev;
+          }
+          return userBills;
         });
-        setPendingBills(userBills);
       }
     } catch {
-      // offline
+      // Keep existing pendingBills intact on transient network failure
     }
   };
 

@@ -1,6 +1,6 @@
 ================================================================================
 MAGIZH SHOPPING - FINAL 7 CORRECTIONS (MODIFIED FILES ONLY DELIVERY)
-Generated At: 2026-12-15 19:12:23 +05:30
+Generated At: 2026-12-15 20:24:00 +05:30
 Scope: ONLY modified and newly created source/migration files (NO dist, NO node_modules, NO DB files)
 ================================================================================
 
@@ -12,8 +12,9 @@ CORRECTIONS INCLUDED:
   5. Membership UPI Payment - Auto-Open UPI App with Prefilled Configured Amount
   6. Partner Billing - Authoritative MG Coin Calculation & Redemption Fix
   7. Central Withdrawal Balance - Atomic Reserve/Confirm/Release for Shopping & Partner Bills + Admin Usage History
+  8. Critical Bug Fix - Partner Bill Request Flickering / Disappearing in Customer App (Race-Free Polling, Account Switch Guard & Deduplication)
 
-TOTAL DELIVERED SOURCE / MIGRATION FILES: 20
+TOTAL DELIVERED SOURCE / MIGRATION FILES: 21
 --------------------------------------------------------------------------------
 FILE: migrations/013_partner_verification_and_central_wallet_usage.sql
   STATUS     : NEW
@@ -24,17 +25,17 @@ FILE: migrations/013_partner_verification_and_central_wallet_usage.sql
 
 FILE: server/api.js
   STATUS     : MODIFIED
-  CORRECTION : Correction 1, Correction 2, Correction 3, Correction 4, Correction 6, Correction 7
-  CHANGE     : Returned full incentiveSummary on customer profile; added requirePartnerOwnOrAdmin ownership guard (403 on cross-partner edits) on /partners/:id/settings & /store-images; added no-store caching on /partners; enriched partner bills with live MG Coin & Central Withdrawal eligibility; integrated atomic Central Withdrawal Balance reservation, confirmation & release across POST /orders, order verify/reject/cancel, and partner bill confirm/approve/reject/admin-decision.
-  SIZE       : 167218 bytes
-  SHA-256    : FEA751074002F1642A9B85C9CCB83E40C8919C5AD62D25FB87E2F474F0927726
+  CORRECTION : Correction 1, Correction 2, Correction 3, Correction 4, Correction 6, Correction 7, Bug Fix (Partner Bill Flicker)
+  CHANGE     : Returned full incentiveSummary on customer profile; added requirePartnerOwnOrAdmin ownership guard (403 on cross-partner edits) on /partners/:id/settings & /store-images; added no-store caching on /partners; enriched partner bills with live MG Coin & Central Withdrawal eligibility; added strict verified memberId isolation on GET /customer/pending-bills & /all-bills; integrated atomic Central Withdrawal Balance reservation, confirmation & release across Orders & Partner Bills.
+  SIZE       : 168351 bytes
+  SHA-256    : 817D4DCC03C1584837DBE95772AC80EB9906CE25B685F1903C0EE59F2F2DC4C8
 
 FILE: server/db.js
   STATUS     : MODIFIED
-  CORRECTION : Correction 2, Correction 3, Correction 4, Correction 6, Correction 7
-  CHANGE     : Added additive partner verification & central wallet columns; added getAuthoritativeCustomerCoins() & deductPartnerBillCoinsAtomic() reading/deducting mg_unified_wallets with FIFO batch tracking; enabled mobile or MG Member ID lookup; extended updatePartnerSettings() for commissionRate, partnerRedemptionCapPercentage, specialCoinBonusMultiplier & offer rules; persisted FSSAI number/certificate, shop images, verifiedBy/verifiedAt/verificationNotes & audit trail.
-  SIZE       : 146988 bytes
-  SHA-256    : 73D0D37C54C1397F9E7FB7CA063CBE4BF3AED6B5FB325DD112B954064A264439
+  CORRECTION : Correction 2, Correction 3, Correction 4, Correction 6, Correction 7, Bug Fix (Partner Bill Flicker)
+  CHANGE     : Added additive partner verification & central wallet columns; added getAuthoritativeCustomerCoins() & deductPartnerBillCoinsAtomic() reading/deducting mg_unified_wallets with FIFO batch tracking; enabled mobile or MG Member ID lookup; extended updatePartnerSettings() for commissionRate, partnerRedemptionCapPercentage, specialCoinBonusMultiplier & offer rules; persisted FSSAI number/certificate, shop images, verifiedBy/verifiedAt/verificationNotes & audit trail; filtered getCustomerPendingBills strictly to active non-terminal bills with deduplication and Member ID isolation.
+  SIZE       : 148545 bytes
+  SHA-256    : 61D93AEB3EE1C70D6B9FF3CE3257C94E46B61CB6C4C7B8E32BE3A69B5DFA9DEF
 
 FILE: server/mg/mgApi.js
   STATUS     : MODIFIED
@@ -85,6 +86,13 @@ FILE: src/components/customer/CheckoutFlow.tsx
   SIZE       : 85607 bytes
   SHA-256    : 4BF1E70E93509335D541D1BE19FCF2C516BCED8A8F941DF80DC4B76E41ACFADB
 
+FILE: src/components/customer/CustomerAccount.tsx
+  STATUS     : MODIFIED
+  CORRECTION : Bug Fix (Partner Bill Flicker)
+  CHANGE     : Only clears pendingBills on actual account switch (prevUserIdRef), adds monotonic request-sequence guard (billFetchSeqRef), strict customerId/memberId ownership filter, deduplication by bill.id, and preserves bills on transient network errors.
+  SIZE       : 68339 bytes
+  SHA-256    : 502B1E0BE0B518CFDCD1162091732362869CDEE337E2E32AE4177F5409F36915
+
 FILE: src/components/customer/HomePage.tsx
   STATUS     : MODIFIED
   CORRECTION : Correction 1
@@ -94,10 +102,10 @@ FILE: src/components/customer/HomePage.tsx
 
 FILE: src/components/customer/PartnerShopsDirectory.tsx
   STATUS     : MODIFIED
-  CORRECTION : Correction 2, Correction 6, Correction 7
-  CHANGE     : Fetched live approved partners & fresh store images from server; added mobile-friendly up-to-4 photo carousel (hidden when empty, zero dummy images); switched bill MG Coin balance to authoritative server wallet with customer-selectable coin redemption; added Central Withdrawal Balance full/partial payment controls on Partner Bills.
-  SIZE       : 86737 bytes
-  SHA-256    : 0B38082F0AEC72AD54C093FF25DC392F4A21D4532639B6E3B4A0C51BDDF7CC58
+  CORRECTION : Correction 2, Correction 6, Correction 7, Bug Fix (Partner Bill Flicker)
+  CHANGE     : Fixed partner bill flickering/disappearing: removed activeBillModal?.id from polling useEffect dependencies, broke currentUserChanged->syncUnifiedMemberProfile infinite loop, guarded polling with monotonic sequence & concurrency refs, enforced strict account isolation + bill.id deduplication + stable state comparison, and preserved open modals across refreshes; also includes live partner images carousel, authoritative MG Coin selector, and Central Withdrawal Balance payment option.
+  SIZE       : 91004 bytes
+  SHA-256    : 7B301DB05E75084BA833BCF59654C10B09688B1AB658FCD94DE424C669EE7CDF
 
 FILE: src/components/mg/MgAdminCentralWithdrawalUsage.tsx
   STATUS     : NEW
@@ -143,10 +151,10 @@ FILE: src/components/partner/PartnerDashboard.tsx
 
 FILE: src/services/storage.ts
   STATUS     : MODIFIED
-  CORRECTION : Correction 1
-  CHANGE     : Preserved authoritative totalEarnings and full incentiveSummary inside syncUnifiedMemberProfile() so main User Dashboard always matches Incentive Details.
-  SIZE       : 61051 bytes
-  SHA-256    : 361FE5AADF0505502CA3342FEEF418611E582EA1F40C2B61B9E24FC53554552E
+  CORRECTION : Correction 1, Bug Fix (Partner Bill Flicker)
+  CHANGE     : Preserved authoritative totalEarnings and full incentiveSummary inside syncUnifiedMemberProfile(); guarded currentUserChanged / customerUserChanged emission so it fires ONLY when user identity/profile fields actually change (preventing infinite wallet-sync feedback loops that wiped pendingBills).
+  SIZE       : 61968 bytes
+  SHA-256    : 9124E9C5D2A617B59E0DED851E68F2F13D3C98EA5BF3D5098EE16D4596D1DE9C
 
 FILE: src/types/index.ts
   STATUS     : MODIFIED

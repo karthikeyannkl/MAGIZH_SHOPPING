@@ -487,6 +487,9 @@ export const StorageService = {
       };
 
       // Update cached current user with canonical MGxxxxx Member ID (never overwriting with empty)
+      // CRITICAL FIX: Only emit currentUserChanged when identity/profile fields actually changed!
+      // Emitting currentUserChanged on every wallet refresh caused PartnerShopsDirectory & CustomerAccount
+      // to treat wallet syncs as a user switch and wipe pendingBills repeatedly (flickering bug).
       if (isMgMember && p.mgMemberId) {
         const mergedUser: any = {
           ...user,
@@ -499,10 +502,21 @@ export const StorageService = {
           referralCode: p.mgMemberId,
           referralLink: mgStatus.referralLink,
         };
+        const identityChanged =
+          String(user?.id || '') !== String(mergedUser.id || '') ||
+          Boolean(user?.isGuest) !== Boolean(mergedUser.isGuest) ||
+          String((user as any)?.memberId || '') !== String(mergedUser.memberId || '') ||
+          String(user?.customerCode || '') !== String(mergedUser.customerCode || '') ||
+          String(user?.name || '') !== String(mergedUser.name || '') ||
+          String(user?.mobile || '') !== String(mergedUser.mobile || '') ||
+          String(user?.email || '') !== String(mergedUser.email || '');
+
         setStorage(PORTAL_KEYS.CUSTOMER_USER, mergedUser);
         setStorage(KEYS.CURRENT_USER, mergedUser);
-        emit('customerUserChanged', mergedUser);
-        emit('currentUserChanged', mergedUser);
+        if (identityChanged) {
+          emit('customerUserChanged', mergedUser);
+          emit('currentUserChanged', mergedUser);
+        }
       }
 
       // Sync authoritative coinAccount & transactions so Header, BottomNav, Wallet & Checkout match 100%

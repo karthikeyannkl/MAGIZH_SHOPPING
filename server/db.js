@@ -2348,26 +2348,38 @@ export const dbService = {
     return mapBillRow(res[0].columns, res[0].values[0]);
   },
 
-  getCustomerPendingBills(customerId, mobile) {
+  getCustomerPendingBills(customerId, mobile, memberId = null) {
     const cid = customerId && customerId !== 'guest' && customerId !== 'DEFAULT_GUEST_USER' ? String(customerId).trim() : '';
+    const mid = memberId && /^MG\d{5}$/i.test(String(memberId).trim()) ? String(memberId).trim().toUpperCase() : '';
     const phone = mobile ? String(mobile).trim() : '';
-    if (!cid && !phone) return [];
+    if (!cid && !mid && !phone) return [];
 
-    // Strictly isolate by customer_id when available (NEVER bleed bills across same-mobile accounts!)
+    // Strictly isolate by customer_id (and verified member_id if linked) — NEVER bleed bills across same-mobile accounts!
+    // Return ONLY active/pending bills so completed/rejected/cancelled bills are cleanly removed after server confirmation.
     let sql;
     let params;
-    if (cid) {
-      sql = `SELECT * FROM partner_bills 
-             WHERE customer_id = ? 
-               AND (status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED') 
-                    OR datetime(COALESCE(admin_decision_at, partner_received_at, created_at)) >= datetime('now', '-30 minutes'))
+    if (cid && mid) {
+      sql = `SELECT * FROM partner_bills
+             WHERE (customer_id = ? OR UPPER(COALESCE(member_id, '')) = ?)
+               AND status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED')
+             ORDER BY created_at DESC`;
+      params = [cid, mid];
+    } else if (cid) {
+      sql = `SELECT * FROM partner_bills
+             WHERE customer_id = ?
+               AND status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED')
              ORDER BY created_at DESC`;
       params = [cid];
+    } else if (mid) {
+      sql = `SELECT * FROM partner_bills
+             WHERE UPPER(COALESCE(member_id, '')) = ?
+               AND status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED')
+             ORDER BY created_at DESC`;
+      params = [mid];
     } else {
-      sql = `SELECT * FROM partner_bills 
-             WHERE customer_phone = ? 
-               AND (status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED') 
-                    OR datetime(COALESCE(admin_decision_at, partner_received_at, created_at)) >= datetime('now', '-30 minutes'))
+      sql = `SELECT * FROM partner_bills
+             WHERE customer_phone = ?
+               AND status NOT IN ('COMPLETED', 'REJECTED', 'CANCELLED')
              ORDER BY created_at DESC`;
       params = [phone];
     }
@@ -2375,19 +2387,36 @@ export const dbService = {
     const res = db.exec(sql, params);
     if (!res[0]) return [];
     const cols = res[0].columns;
-    return res[0].values.map((v) => mapBillRow(cols, v));
+    // Deduplicate strictly by bill id while preserving descending created_at order
+    const seen = new Set();
+    const bills = [];
+    for (const v of res[0].values) {
+      const mapped = mapBillRow(cols, v);
+      if (mapped && mapped.id && !seen.has(mapped.id)) {
+        seen.add(mapped.id);
+        bills.push(mapped);
+      }
+    }
+    return bills;
   },
 
-  getCustomerAllBills(customerId, mobile) {
+  getCustomerAllBills(customerId, mobile, memberId = null) {
     const cid = customerId && customerId !== 'guest' && customerId !== 'DEFAULT_GUEST_USER' ? String(customerId).trim() : '';
+    const mid = memberId && /^MG\d{5}$/i.test(String(memberId).trim()) ? String(memberId).trim().toUpperCase() : '';
     const phone = mobile ? String(mobile).trim() : '';
-    if (!cid && !phone) return [];
+    if (!cid && !mid && !phone) return [];
 
     let sql;
     let params;
-    if (cid) {
+    if (cid && mid) {
+      sql = `SELECT * FROM partner_bills WHERE (customer_id = ? OR UPPER(COALESCE(member_id, '')) = ?) ORDER BY created_at DESC`;
+      params = [cid, mid];
+    } else if (cid) {
       sql = `SELECT * FROM partner_bills WHERE customer_id = ? ORDER BY created_at DESC`;
       params = [cid];
+    } else if (mid) {
+      sql = `SELECT * FROM partner_bills WHERE UPPER(COALESCE(member_id, '')) = ? ORDER BY created_at DESC`;
+      params = [mid];
     } else {
       sql = `SELECT * FROM partner_bills WHERE customer_phone = ? ORDER BY created_at DESC`;
       params = [phone];
@@ -2396,7 +2425,16 @@ export const dbService = {
     const res = db.exec(sql, params);
     if (!res[0]) return [];
     const cols = res[0].columns;
-    return res[0].values.map((v) => mapBillRow(cols, v));
+    const seen = new Set();
+    const bills = [];
+    for (const v of res[0].values) {
+      const mapped = mapBillRow(cols, v);
+      if (mapped && mapped.id && !seen.has(mapped.id)) {
+        seen.add(mapped.id);
+        bills.push(mapped);
+      }
+    }
+    return bills;
   },
 
   getPartnerBills(partnerId) {
