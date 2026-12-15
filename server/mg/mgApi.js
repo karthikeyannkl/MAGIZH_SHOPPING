@@ -127,6 +127,9 @@ mgApiRouter.get('/bridge/status/:shoppingUserId', (req, res) => {
 // ===========================================================================
 mgApiRouter.get('/checkout/wallet-preview/:shoppingUserId', (req, res) => {
   try {
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.set('Pragma', 'no-cache');
+    res.set('Expires', '0');
     const shoppingUserId = (req.params.shoppingUserId || '').trim();
     const explicitMemberId = req.query.memberId ? String(req.query.memberId).trim().toUpperCase() : null;
     const subtotal = Number(req.query.subtotal) || 0;

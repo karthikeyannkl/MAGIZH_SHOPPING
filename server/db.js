@@ -367,6 +367,10 @@ function migrateSchema() {
     { name: 'verified_at', type: 'TEXT' },
     { name: 'store_category', type: "TEXT DEFAULT 'Organic Groceries'" },
     { name: 'store_images_json', type: "TEXT DEFAULT '[]'" },
+    { name: 'bank_account_holder', type: 'TEXT' },
+    { name: 'bank_name', type: 'TEXT' },
+    { name: 'bank_account_number', type: 'TEXT' },
+    { name: 'bank_ifsc_code', type: 'TEXT' },
   ];
 
   try {
@@ -1698,17 +1702,64 @@ export const dbService = {
     return this.getOrderById(orderId);
   },
 
+  attachCanonicalOrderMemberId(order) {
+    if (!order || !db) return order;
+    const isValidMgId = (v) => /^MG\d{5}$/i.test(String(v || '').trim());
+    if (isValidMgId(order.memberId)) {
+      order.memberId = String(order.memberId).trim().toUpperCase();
+      return order;
+    }
+    let canonicalMemberId = null;
+    const cid = order.customerId ? String(order.customerId).trim() : '';
+    if (cid) {
+      try {
+        const mRes = db.exec(
+          'SELECT member_id FROM mg_members WHERE shopping_user_id = ? LIMIT 1',
+          [cid]
+        );
+        if (mRes[0]?.values?.[0]?.[0] && isValidMgId(mRes[0].values[0][0])) {
+          canonicalMemberId = String(mRes[0].values[0][0]).trim().toUpperCase();
+        }
+      } catch (_) {}
+      if (!canonicalMemberId) {
+        try {
+          const uRes = db.exec('SELECT customer_code, email FROM users WHERE id = ? LIMIT 1', [cid]);
+          const uCode = uRes[0]?.values?.[0]?.[0];
+          const uEmail = uRes[0]?.values?.[0]?.[1];
+          if (isValidMgId(uCode)) {
+            canonicalMemberId = String(uCode).trim().toUpperCase();
+          } else if (uEmail) {
+            const emRes = db.exec(
+              "SELECT member_id, shopping_user_id FROM mg_members WHERE LOWER(email) = LOWER(?) LIMIT 1",
+              [String(uEmail).trim()]
+            );
+            const emMid = emRes[0]?.values?.[0]?.[0];
+            const emUid = emRes[0]?.values?.[0]?.[1];
+            if (isValidMgId(emMid) && (!emUid || String(emUid) === cid)) {
+              canonicalMemberId = String(emMid).trim().toUpperCase();
+            }
+          }
+        } catch (_) {}
+      }
+      if (!canonicalMemberId && isValidMgId(cid)) {
+        canonicalMemberId = cid.toUpperCase();
+      }
+    }
+    order.memberId = canonicalMemberId || undefined;
+    return order;
+  },
+
   getOrderById(id) {
     const res = db.exec("SELECT * FROM orders WHERE id = ? OR order_number = ?", [id, id]);
     if (!res[0] || !res[0].values[0]) return null;
-    return mapOrderRow(res[0].columns, res[0].values[0]);
+    return this.attachCanonicalOrderMemberId(mapOrderRow(res[0].columns, res[0].values[0]));
   },
 
   getOrderByIdempotencyKey(idempotencyKey) {
     if (!idempotencyKey) return null;
     const res = db.exec("SELECT * FROM orders WHERE idempotency_key = ? LIMIT 1", [String(idempotencyKey).trim()]);
     if (!res[0] || !res[0].values[0]) return null;
-    return mapOrderRow(res[0].columns, res[0].values[0]);
+    return this.attachCanonicalOrderMemberId(mapOrderRow(res[0].columns, res[0].values[0]));
   },
 
   getOrderByUtr(utr) {
@@ -1716,7 +1767,7 @@ export const dbService = {
     const cleanUtr = String(utr).trim();
     const res = db.exec("SELECT * FROM orders WHERE UPPER(payment_utr) = UPPER(?) LIMIT 1", [cleanUtr]);
     if (!res[0] || !res[0].values[0]) return null;
-    return mapOrderRow(res[0].columns, res[0].values[0]);
+    return this.attachCanonicalOrderMemberId(mapOrderRow(res[0].columns, res[0].values[0]));
   },
 
   getOrders(customerId = null, memberId = null) {
@@ -1736,7 +1787,7 @@ export const dbService = {
       res = db.exec("SELECT * FROM orders ORDER BY created_at DESC");
     }
     if (!res[0]) return [];
-    return res[0].values.map((v) => mapOrderRow(res[0].columns, v));
+    return res[0].values.map((v) => this.attachCanonicalOrderMemberId(mapOrderRow(res[0].columns, v)));
   },
 
   updateOrderStatus(orderId, status, note = '') {
@@ -2639,6 +2690,22 @@ export const dbService = {
     if (settings.address !== undefined && String(settings.address).trim()) {
       partner.address = String(settings.address).trim();
     }
+    if (settings.bankAccountHolder !== undefined) {
+      partner.bankAccountHolder = String(settings.bankAccountHolder || '').trim() || null;
+    }
+    if (settings.bankName !== undefined) {
+      partner.bankName = String(settings.bankName || '').trim() || null;
+    }
+    if (settings.bankAccountNumber !== undefined) {
+      partner.bankAccountNumber = String(settings.bankAccountNumber || '').trim() || null;
+    }
+    if (settings.bankIfscCode !== undefined) {
+      const cleanIfsc = String(settings.bankIfscCode || '').trim().toUpperCase();
+      if (cleanIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+        throw new Error('Invalid IFSC Code format (must be 11 characters, e.g. HDFC0001234).');
+      }
+      partner.bankIfscCode = cleanIfsc || null;
+    }
     if (settings.storeImages !== undefined && Array.isArray(settings.storeImages)) {
       const validImages = settings.storeImages.filter(Boolean).slice(0, 4);
       partner.storeImages = validImages;
@@ -2656,7 +2723,11 @@ export const dbService = {
          partner_eligibility_rules = ?,
          store_category = ?,
          shop_name = ?,
-         address = ?
+         address = ?,
+         bank_account_holder = ?,
+         bank_name = ?,
+         bank_account_number = ?,
+         bank_ifsc_code = ?
        WHERE id = ?`,
       [
         partner.merchantUpiId,
@@ -2669,6 +2740,10 @@ export const dbService = {
         partner.storeCategory || 'Organic Groceries',
         partner.shopName,
         partner.address,
+        partner.bankAccountHolder || null,
+        partner.bankName || null,
+        partner.bankAccountNumber || null,
+        partner.bankIfscCode || null,
         partner.id,
       ]
     );
@@ -3520,6 +3595,10 @@ function mapPartnerRow(cols, row) {
     address: row[cols.indexOf('address')],
     status: row[cols.indexOf('status')],
     merchantUpiId: cols.indexOf('merchant_upi_id') !== -1 && row[cols.indexOf('merchant_upi_id')] ? row[cols.indexOf('merchant_upi_id')] : 'magizhcafee-3@okhdfcbank',
+    bankAccountHolder: cols.indexOf('bank_account_holder') !== -1 ? row[cols.indexOf('bank_account_holder')] : null,
+    bankName: cols.indexOf('bank_name') !== -1 ? row[cols.indexOf('bank_name')] : null,
+    bankAccountNumber: cols.indexOf('bank_account_number') !== -1 ? row[cols.indexOf('bank_account_number')] : null,
+    bankIfscCode: cols.indexOf('bank_ifsc_code') !== -1 ? row[cols.indexOf('bank_ifsc_code')] : null,
     storeCategory: cols.indexOf('store_category') !== -1 && row[cols.indexOf('store_category')] ? row[cols.indexOf('store_category')] : 'Organic Groceries',
     storeImages: cols.indexOf('store_images_json') !== -1 && row[cols.indexOf('store_images_json')] ? JSON.parse(row[cols.indexOf('store_images_json')] || '[]') : [],
     gstNumber: cols.indexOf('gst_number') !== -1 ? row[cols.indexOf('gst_number')] : null,

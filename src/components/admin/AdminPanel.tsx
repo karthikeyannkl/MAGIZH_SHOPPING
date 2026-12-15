@@ -54,6 +54,7 @@ import {
 } from 'lucide-react';
 import { AdminSidebar, AdminTab } from './AdminSidebar';
 import { MgAdminConsole } from '../mg/MgAdminConsole';
+import { AdminPartnerReceivablesPanel } from './AdminPartnerReceivablesPanel';
 import { ImageGalleryModal } from './ImageGalleryModal';
 import { m, smoothEase } from '../ui/MotionPrimitives';
 import { StorageService, subscribe } from '../../services/storage';
@@ -2219,8 +2220,13 @@ export const AdminPanel: React.FC = () => {
                       className="p-3 bg-cream-50/50 rounded-2xl border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                     >
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold font-mono text-darkbrown-900">{ord.orderNumber}</span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold font-mono text-darkbrown-900">Order: {ord.orderNumber}</span>
+                          {ord.memberId && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-emerald-100 text-emerald-900 border border-emerald-300">
+                              Member ID: {ord.memberId}
+                            </span>
+                          )}
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
                             ord.paymentStatus === 'Paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
                           }`}>
@@ -2231,7 +2237,7 @@ export const AdminPanel: React.FC = () => {
                           </span>
                         </div>
                         <p className="text-gray-500 text-[11px] mt-0.5">
-                          {ord.customerName} &bull; {ord.items.length} item(s) &bull; ₹{ord.finalPayableAmount}
+                          {ord.customerName} &bull; {ord.customerPhone} &bull; {ord.items.length} item(s) &bull; ₹{ord.finalPayableAmount}
                         </p>
                       </div>
 
@@ -3008,10 +3014,17 @@ export const AdminPanel: React.FC = () => {
                         key={ord.id}
                         className="p-3 bg-cream-50/50 border border-cream-200 rounded-2xl space-y-2"
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="font-extrabold font-mono text-darkbrown-900 text-sm">
-                            #{ord.orderNumber}
-                          </span>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-extrabold font-mono text-darkbrown-900 text-sm">
+                              Order ID: #{ord.orderNumber}
+                            </span>
+                            {(ord.memberId || /^MG\d{5}$/i.test(selectedCustomerForHistory?.customerCode || '')) && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-emerald-100 text-emerald-900 border border-emerald-300">
+                                Member ID: {ord.memberId || selectedCustomerForHistory?.customerCode}
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
@@ -3138,6 +3151,7 @@ export const AdminPanel: React.FC = () => {
               return (
                 (p.paymentUtr && p.paymentUtr.toLowerCase().includes(query)) ||
                 (p.orderNumber && p.orderNumber.toLowerCase().includes(query)) ||
+                (p.memberId && p.memberId.toLowerCase().includes(query)) ||
                 (p.customerName && p.customerName.toLowerCase().includes(query)) ||
                 (p.customerPhone && p.customerPhone.includes(query))
               );
@@ -3157,6 +3171,7 @@ export const AdminPanel: React.FC = () => {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-cream-100/70 border-b border-cream-200 text-darkbrown-800 text-[11px] font-black uppercase">
                     <tr>
+                      <th className="p-3">Member ID</th>
                       <th className="p-3">Customer Name</th>
                       <th className="p-3">Mobile Number</th>
                       <th className="p-3">Order ID</th>
@@ -3171,6 +3186,15 @@ export const AdminPanel: React.FC = () => {
                   <tbody className="divide-y divide-cream-100 bg-white">
                     {filtered.map((p) => (
                       <tr key={p.orderId} className="hover:bg-cream-50/50 transition-colors">
+                        <td className="p-3 whitespace-nowrap">
+                          {p.memberId || p.order?.memberId ? (
+                            <span className="font-mono text-[11px] font-black text-emerald-900 bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded-md">
+                              {p.memberId || p.order?.memberId}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-gray-400 italic">Non-Member</span>
+                          )}
+                        </td>
                         <td className="p-3 font-bold text-darkbrown-900">{p.customerName}</td>
                         <td className="p-3 font-mono font-bold text-gray-700 whitespace-nowrap">{p.customerPhone}</td>
                         <td className="p-3 font-mono font-bold text-magizh-900 whitespace-nowrap">#{p.orderNumber}</td>
@@ -3279,10 +3303,10 @@ export const AdminPanel: React.FC = () => {
                 <div className="p-4 border-b border-cream-200 flex items-center justify-between bg-cream-50/70">
                   <div>
                     <h3 className="font-extrabold text-sm text-darkbrown-900">
-                      Payment &amp; Order #{selectedOrderForPaymentDetails.orderNumber}
+                      Order ID: #{selectedOrderForPaymentDetails.orderNumber}
                     </h3>
-                    <p className="text-[11px] text-gray-500 font-mono">
-                      Customer: {selectedOrderForPaymentDetails.customerName} &bull; {selectedOrderForPaymentDetails.customerPhone}
+                    <p className="text-[11px] text-gray-600 font-mono mt-0.5">
+                      Member ID: <strong className="text-emerald-900">{selectedOrderForPaymentDetails.memberId || 'Non-Member'}</strong> &bull; {selectedOrderForPaymentDetails.customerName} &bull; {selectedOrderForPaymentDetails.customerPhone}
                     </p>
                   </div>
                   <button
@@ -3296,6 +3320,20 @@ export const AdminPanel: React.FC = () => {
 
                 <div className="p-4 overflow-y-auto space-y-3 flex-1 text-xs">
                   <div className="bg-cream-50 p-3 rounded-2xl border border-cream-200 space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">Order ID:</span>
+                      <span className="font-mono font-black text-darkbrown-900">{selectedOrderForPaymentDetails.orderNumber}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">Customer Member ID:</span>
+                      <span className="font-mono font-black text-emerald-900">{selectedOrderForPaymentDetails.memberId || 'Non-Member'}</span>
+                    </div>
+                    {Number(selectedOrderForPaymentDetails.centralWithdrawalUsed || 0) > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Central Withdrawal Used:</span>
+                        <span className="font-mono font-black text-amber-800">₹{selectedOrderForPaymentDetails.centralWithdrawalUsed}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
                       <span className="text-gray-500">Payable Amount:</span>
                       <span className="font-black text-magizh-900 text-sm">₹{selectedOrderForPaymentDetails.finalPayableAmount}</span>
@@ -3365,7 +3403,61 @@ export const AdminPanel: React.FC = () => {
                 Update status to trigger shipping timeline, customer notifications, and MG reward credits
               </p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const csvCell = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                  const headers = [
+                    'Order ID',
+                    'Internal ID',
+                    'Member ID',
+                    'Customer Name',
+                    'Mobile Number',
+                    'Payment Method',
+                    'Merchandise Subtotal',
+                    'MG Coins Redeemed',
+                    'Shopping Cash Used',
+                    'Central Withdrawal Used',
+                    'Delivery Charge',
+                    'Net Payable',
+                    'Payment Status',
+                    'Order Status',
+                    'UTR',
+                    'Placed At',
+                  ];
+                  const rows = orders.map((o) => [
+                    o.orderNumber,
+                    o.id,
+                    o.memberId || 'Non-Member',
+                    o.customerName,
+                    o.customerPhone,
+                    o.paymentMethod,
+                    o.merchandiseSubtotal,
+                    o.coinsRedeemed || 0,
+                    o.shoppingCashUsed || 0,
+                    o.centralWithdrawalUsed || 0,
+                    o.deliveryCharge || 0,
+                    o.finalPayableAmount,
+                    o.paymentStatus,
+                    o.orderStatus,
+                    o.paymentUtr || '',
+                    o.createdAt,
+                  ]);
+                  const csv = [headers.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `magizh_orders_${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  showNotification(`Exported ${orders.length} order(s) with canonical Member IDs.`);
+                }}
+                className="px-3 py-1.5 bg-cream-100 hover:bg-cream-200 text-darkbrown-900 border border-cream-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              >
+                <span>Export CSV</span>
+              </button>
               <button
                 type="button"
                 onClick={() => loadAdminOrders(true)}
@@ -3613,13 +3705,25 @@ export const AdminPanel: React.FC = () => {
                 key={ord.id}
                 className="p-4 border border-cream-300 rounded-2xl bg-cream-50/40 text-xs space-y-3 shadow-2xs"
               >
-                {/* Header: Order ID, Status, Date */}
+                {/* Header: Order ID, Canonical Member ID, Status, Date */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-2">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-extrabold text-darkbrown-900 text-sm font-mono">{ord.orderNumber}</span>
-                      <span className="text-gray-400 font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-cream-300">
-                        ID: {ord.id}
+                      <span className="font-extrabold text-darkbrown-900 text-sm font-mono" data-testid={`admin-order-number-${ord.orderNumber}`}>
+                        Order ID: {ord.orderNumber}
+                      </span>
+                      <span
+                        data-testid={`admin-order-member-id-${ord.orderNumber}`}
+                        className={`font-mono text-[11px] font-black px-2 py-0.5 rounded-md border ${
+                          ord.memberId
+                            ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                            : 'bg-cream-100 text-gray-600 border-cream-300'
+                        }`}
+                      >
+                        Member ID: {ord.memberId || 'Non-Member'}
+                      </span>
+                      <span className="text-gray-400 font-mono text-[10px] bg-white px-1.5 py-0.5 rounded border border-cream-300">
+                        Ref: {ord.id}
                       </span>
                       <span className={`px-2.5 py-0.5 rounded-full font-black text-[10px] uppercase tracking-wider ${
                         ord.orderStatus === 'Delivered' || ord.orderStatus === 'Completed'
@@ -3634,7 +3738,7 @@ export const AdminPanel: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-gray-600 mt-1">
-                      Customer: <strong className="text-darkbrown-900">{ord.customerName}</strong> &bull; Phone: <strong className="font-mono text-darkbrown-900">{ord.customerPhone}</strong> &bull; Placed: {new Date(ord.createdAt).toLocaleString()}
+                      Customer: <strong className="text-darkbrown-900">{ord.customerName}</strong> &bull; Mobile: <strong className="font-mono text-darkbrown-900">{ord.customerPhone}</strong> &bull; Placed: {new Date(ord.createdAt).toLocaleString()}
                     </p>
                   </div>
 
@@ -3695,6 +3799,18 @@ export const AdminPanel: React.FC = () => {
                               ))}
                             </div>
                           )}
+                        </div>
+                      )}
+                      {Number(ord.shoppingCashUsed || 0) > 0 && (
+                        <div className="flex justify-between text-emerald-800 font-bold">
+                          <span>Shopping Cash Applied:</span>
+                          <span className="font-mono">-₹{ord.shoppingCashUsed}</span>
+                        </div>
+                      )}
+                      {Number(ord.centralWithdrawalUsed || 0) > 0 && (
+                        <div className="flex justify-between text-amber-900 font-bold">
+                          <span>Central Withdrawal Balance:</span>
+                          <span className="font-mono">-₹{ord.centralWithdrawalUsed}</span>
                         </div>
                       )}
                       <div className="flex justify-between text-gray-600">
@@ -4782,8 +4898,10 @@ export const AdminPanel: React.FC = () => {
         </div>
       )}
 
-      {/* 7. PARTNER SHOPS MANAGEMENT */}
+      {/* 7. PARTNER SHOPS MANAGEMENT + PARTNER RECEIVABLE WALLET & WITHDRAWALS */}
       {activeSidebarTab === 'partners' && (
+        <div className="space-y-5">
+        <AdminPartnerReceivablesPanel />
         <div className="bg-white rounded-3xl border border-cream-300 p-5 shadow-2xs space-y-4">
           <div className="border-b border-cream-200 pb-3 flex justify-between items-center">
             <div>
@@ -5029,6 +5147,7 @@ export const AdminPanel: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
         </div>
       )}
 

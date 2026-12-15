@@ -12,6 +12,7 @@ import {
   LogOut,
   Sparkles,
   Phone,
+  Wallet,
 } from 'lucide-react';
 import { PartnerShop } from '../../types';
 
@@ -20,6 +21,7 @@ export type PartnerTab =
   | 'billing'
   | 'pending'
   | 'history'
+  | 'receivables'
   | 'monthlyCoinReport'
   | 'settings';
 
@@ -67,6 +69,12 @@ export const PartnerSidebar: React.FC<PartnerSidebarProps> = ({
       label: 'Settled Transactions',
       subLabel: 'Approved Receipts Ledger',
       icon: CheckCircle2,
+    },
+    {
+      id: 'receivables',
+      label: 'Receivable Wallet',
+      subLabel: 'Central Wallet Payouts',
+      icon: Wallet,
     },
     {
       id: 'monthlyCoinReport',

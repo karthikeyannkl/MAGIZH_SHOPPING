@@ -24,6 +24,7 @@ import { referralService as mgReferralService } from './mg/services/referralServ
 import { mgWalletService } from './mg/services/mgWalletService.js';
 import { mgEmailService } from './mg/services/mgEmailService.js';
 import { mgCentralIncentiveService } from './mg/services/mgCentralIncentiveService.js';
+import { partnerReceivableService } from './mg/services/partnerReceivableService.js';
 
 function enrichWithCanonicalMgIdentity(userObj, req) {
   if (!userObj) return userObj;
@@ -2307,9 +2308,13 @@ apiRouter.get('/admin/payments', requireAdminAuth, (req, res) => {
       return {
         orderId: o.id,
         orderNumber: o.orderNumber,
+        memberId: o.memberId || null,
+        customerId: o.customerId,
         customerName: o.customerName,
         customerPhone: o.customerPhone,
         paymentAmount: o.finalPayableAmount || o.totalAmount || 0,
+        centralWithdrawalUsed: Number(o.centralWithdrawalUsed || 0),
+        shoppingCashUsed: Number(o.shoppingCashUsed || 0),
         paymentUtr: o.paymentUtr || null,
         paymentMethod: o.paymentMethod || 'UPI',
         paymentDate: o.createdAt,
@@ -3136,7 +3141,7 @@ apiRouter.post('/customer/bills/:id/confirm-payment', (req, res) => {
   }
 });
 
-// Partner Approves Payment Received (Atomically Deducts MG Coins + Confirms Reserved Central Withdrawal Balance)
+// Partner Approves Payment Received (Atomically Deducts MG Coins + Confirms Reserved Central Withdrawal Balance + Credits Partner Receivable Wallet)
 apiRouter.post('/partners/bills/:id/approve', (req, res) => {
   try {
     const partnerId = req.body.partnerId;
@@ -3145,24 +3150,40 @@ apiRouter.post('/partners/bills/:id/approve', (req, res) => {
 
     const updated = dbService.partnerApproveBill(req.params.id, partnerId, notes);
 
-    // Confirm any RESERVED Central Withdrawal Balance atomically once approved
+    // Confirm any RESERVED Central Withdrawal Balance atomically once approved,
+    // then credit EXACT amount to that Partner's separate Partner Receivable Wallet (idempotent!)
+    let partnerReceivableCredit = null;
     if (Number(updated.centralWithdrawalUsed || 0) > 0) {
       try {
-        mgCentralIncentiveService.confirmCentralBalanceUsage({
+        const confirmRes = mgCentralIncentiveService.confirmCentralBalanceUsage({
           referenceId: updated.id,
           usageType: 'PARTNER_BILL_PAYMENT',
           usageId: updated.centralUsageId || null,
           notes: `Approved by partner ${updated.partnerName}`,
         });
+        if (confirmRes?.confirmed || confirmRes?.alreadyConfirmed) {
+          partnerReceivableCredit = partnerReceivableService.creditFromConfirmedPartnerBill({
+            partnerId: updated.partnerId,
+            partnerName: updated.partnerName,
+            billId: updated.id,
+            billNumber: updated.billNumber,
+            customerId: updated.customerId,
+            customerMemberId: updated.memberId || confirmRes.memberId || null,
+            sourceUsageId: confirmRes.usageId || updated.centralUsageId || null,
+            amount: Number(updated.centralWithdrawalUsed),
+            notes: `Central Withdrawal payment of ₹${updated.centralWithdrawalUsed} confirmed on Bill #${updated.billNumber} (Member ${updated.memberId || confirmRes.memberId || updated.customerId})`,
+          });
+        }
       } catch (cErr) {
-        console.warn('[Partner Approve Bill] Central balance confirm note:', cErr.message);
+        console.warn('[Partner Approve Bill] Central balance confirm / partner receivable credit note:', cErr.message);
       }
     }
 
     res.json({
       success: true,
       bill: enrichPartnerBillWithLiveWallets(updated),
-      message: `Payment confirmed for Bill #${updated.billNumber}! Receipt #${updated.receiptNumber} issued, ${updated.coinsToRedeem} MG Coins deducted${updated.centralWithdrawalUsed > 0 ? `, ₹${updated.centralWithdrawalUsed} Central Balance confirmed` : ''}, and ${updated.partnerRewardCoins || 0} Partner Reward Coins granted.`,
+      partnerReceivableCredit,
+      message: `Payment confirmed for Bill #${updated.billNumber}! Receipt #${updated.receiptNumber} issued, ${updated.coinsToRedeem} MG Coins deducted${updated.centralWithdrawalUsed > 0 ? `, ₹${updated.centralWithdrawalUsed} credited to Partner Receivable Wallet` : ''}, and ${updated.partnerRewardCoins || 0} Partner Reward Coins granted.`,
     });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
@@ -3313,15 +3334,29 @@ apiRouter.post('/admin/bills/:id/decision', requireAdminAuth, (req, res) => {
     );
 
     // Confirm or Release any RESERVED Central Withdrawal Balance on Admin decision
+    let partnerReceivableCredit = null;
     if (Number(updated.centralWithdrawalUsed || 0) > 0) {
       try {
         if (decision === 'approve') {
-          mgCentralIncentiveService.confirmCentralBalanceUsage({
+          const confirmRes = mgCentralIncentiveService.confirmCentralBalanceUsage({
             referenceId: updated.id,
             usageType: 'PARTNER_BILL_PAYMENT',
             usageId: updated.centralUsageId || null,
             notes: `Admin approved by ${req.adminUser?.name || 'Administrator'}`,
           });
+          if (confirmRes?.confirmed || confirmRes?.alreadyConfirmed) {
+            partnerReceivableCredit = partnerReceivableService.creditFromConfirmedPartnerBill({
+              partnerId: updated.partnerId,
+              partnerName: updated.partnerName,
+              billId: updated.id,
+              billNumber: updated.billNumber,
+              customerId: updated.customerId,
+              customerMemberId: updated.memberId || confirmRes.memberId || null,
+              sourceUsageId: confirmRes.usageId || updated.centralUsageId || null,
+              amount: Number(updated.centralWithdrawalUsed),
+              notes: `Admin-approved Central Withdrawal payment of ₹${updated.centralWithdrawalUsed} on Bill #${updated.billNumber} (Member ${updated.memberId || confirmRes.memberId || updated.customerId})`,
+            });
+          }
         } else {
           mgCentralIncentiveService.releaseCentralBalanceReservation({
             referenceId: updated.id,
@@ -3336,11 +3371,107 @@ apiRouter.post('/admin/bills/:id/decision', requireAdminAuth, (req, res) => {
     res.json({
       success: true,
       bill: enrichPartnerBillWithLiveWallets(updated),
+      partnerReceivableCredit,
       message:
         decision === 'approve'
-          ? `Bill #${updated.billNumber} approved! Receipt #${updated.receiptNumber} issued and ${updated.coinsToRedeem} MG Coins deducted.`
+          ? `Bill #${updated.billNumber} approved! Receipt #${updated.receiptNumber} issued, ${updated.coinsToRedeem} MG Coins deducted${updated.centralWithdrawalUsed > 0 ? `, and ₹${updated.centralWithdrawalUsed} credited to Partner Receivable Wallet` : ''}.`
           : `Bill #${updated.billNumber} was rejected. No coins were deducted and any reserved wallet balance was released.`,
     });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// E2. Partner Receivable Wallet & Partner Withdrawal Requests (Correction #9)
+//     Strictly separate from MG Coins, Shopping Cash & Customer Central Withdrawal Balance
+// -------------------------------------------------------------
+
+// Partner views own Receivable Wallet balances, credit ledger & withdrawal history
+apiRouter.get('/partners/:id/receivables', requirePartnerOwnOrAdmin, (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const data = partnerReceivableService.getPartnerDashboardData(req.params.id, Number(req.query.limit) || 150);
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Partner submits withdrawal request from Available Partner Receivable Balance
+apiRouter.post('/partners/:id/receivables/withdraw', requirePartnerOwnOrAdmin, (req, res) => {
+  try {
+    const {
+      amount,
+      payoutMethod,
+      accountHolderName,
+      bankName,
+      accountNumber,
+      ifscCode,
+      upiId,
+      idempotencyKey,
+      notes,
+    } = req.body || {};
+
+    const result = partnerReceivableService.submitWithdrawalRequest({
+      partnerId: req.params.id,
+      amount,
+      payoutMethod,
+      accountHolderName,
+      bankName,
+      accountNumber,
+      ifscCode,
+      upiId,
+      idempotencyKey,
+      notes,
+    });
+    res.status(result.duplicatePrevented ? 200 : 201).json({
+      ...result,
+      message: result.duplicatePrevented
+        ? `Withdrawal request #${result.request.requestCode} was already submitted.`
+        : `Partner withdrawal request #${result.request.requestCode} for ₹${result.request.amount} submitted for Admin approval.`,
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Admin views all Partner Receivable Wallets, Withdrawal Requests & Reconciliation Summary
+apiRouter.get('/admin/partner-withdrawals', requireAdminAuth, (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const overview = partnerReceivableService.getAdminOverview({
+      status: req.query.status ? String(req.query.status) : 'ALL',
+      partnerId: req.query.partnerId ? String(req.query.partnerId) : '',
+      limit: Number(req.query.limit) || 200,
+    });
+    res.json({ success: true, ...overview });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin Approves, Marks Paid (with payment reference), or Rejects a Partner Withdrawal Request
+apiRouter.post('/admin/partner-withdrawals/:id/decision', requireAdminAuth, (req, res) => {
+  try {
+    const { decision, paymentReference, adminNotes, rejectionReason } = req.body || {};
+    const adminName = req.adminUser?.name || 'Administrator';
+    const result = partnerReceivableService.adminDecideWithdrawal({
+      requestId: req.params.id,
+      decision,
+      adminName,
+      paymentReference,
+      adminNotes,
+      rejectionReason,
+    });
+    const act = String(decision || '').toLowerCase();
+    const msg =
+      act === 'approve'
+        ? `Partner withdrawal #${result.request.requestCode} approved for payment.`
+        : act === 'mark_paid' || act === 'paid'
+        ? `Partner withdrawal #${result.request.requestCode} marked PAID (Ref: ${result.request.paymentReference}).`
+        : `Partner withdrawal #${result.request.requestCode} rejected and balance restored.`;
+    res.json({ ...result, message: msg });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }

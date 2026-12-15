@@ -37,6 +37,8 @@ import {
   Trash2,
   Image as ImageIcon,
   Save,
+  Wallet,
+  Building2,
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { PartnerShop, Order, Product, User, PartnerLocalTransaction, PartnerBill } from '../../types';
@@ -146,9 +148,26 @@ export const PartnerDashboard: React.FC = () => {
   const [storeCategoryInput, setStoreCategoryInput] = useState(activePartner?.storeCategory || 'Organic Groceries');
   const [shopNameInput, setShopNameInput] = useState(activePartner?.shopName || 'Kovai Natural Organics & Millet Hub');
   const [shopAddressInput, setShopAddressInput] = useState(activePartner?.address || '');
+  const [bankAccountHolderInput, setBankAccountHolderInput] = useState(activePartner?.bankAccountHolder || activePartner?.ownerName || '');
+  const [bankNameInput, setBankNameInput] = useState(activePartner?.bankName || '');
+  const [bankAccountNumberInput, setBankAccountNumberInput] = useState(activePartner?.bankAccountNumber || '');
+  const [bankIfscCodeInput, setBankIfscCodeInput] = useState(activePartner?.bankIfscCode || '');
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  // Correction #9: Separate Partner Receivable Wallet & Withdrawal Request State
+  const [receivablesData, setReceivablesData] = useState<any | null>(null);
+  const [isLoadingReceivables, setIsLoadingReceivables] = useState(false);
+  const [wdAmountInput, setWdAmountInput] = useState<string>('');
+  const [wdPayoutMethod, setWdPayoutMethod] = useState<'UPI' | 'BANK'>('UPI');
+  const [wdUpiInput, setWdUpiInput] = useState<string>(activePartner?.merchantUpiId || '');
+  const [wdHolderInput, setWdHolderInput] = useState<string>(activePartner?.bankAccountHolder || activePartner?.ownerName || '');
+  const [wdBankInput, setWdBankInput] = useState<string>(activePartner?.bankName || '');
+  const [wdAccInput, setWdAccInput] = useState<string>(activePartner?.bankAccountNumber || '');
+  const [wdIfscInput, setWdIfscInput] = useState<string>(activePartner?.bankIfscCode || '');
+  const [isSubmittingWd, setIsSubmittingWd] = useState(false);
+  const [wdFeedback, setWdFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const getPartnerAuthHeaders = () => {
     const token = StorageService.getPartnerToken() || StorageService.getAdminToken() || '';
@@ -260,9 +279,75 @@ export const PartnerDashboard: React.FC = () => {
       .catch(() => setIsLoadingBills(false));
   };
 
-  // Sync partner data and bills
+  // Load separate Partner Receivable Wallet balances, credit ledger & withdrawal history (Correction #9)
+  const loadPartnerReceivables = async () => {
+    if (!activePartner || !activePartner.id) return;
+    setIsLoadingReceivables(true);
+    try {
+      const res = await fetch(`/api/partners/${encodeURIComponent(activePartner.id)}/receivables?_t=${Date.now()}`, {
+        headers: getPartnerAuthHeaders(),
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setReceivablesData(data);
+        if (data.registeredPayoutDetails) {
+          setWdUpiInput((prev) => prev || data.registeredPayoutDetails.merchantUpiId || '');
+          setWdHolderInput((prev) => prev || data.registeredPayoutDetails.bankAccountHolder || activePartner.ownerName || '');
+          setWdBankInput((prev) => prev || data.registeredPayoutDetails.bankName || '');
+          setWdAccInput((prev) => prev || data.registeredPayoutDetails.bankAccountNumber || '');
+          setWdIfscInput((prev) => prev || data.registeredPayoutDetails.bankIfscCode || '');
+        }
+      }
+    } catch {
+      // ignore network error
+    } finally {
+      setIsLoadingReceivables(false);
+    }
+  };
+
+  const handleSubmitPartnerWithdrawal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWdFeedback(null);
+    const amt = Number(wdAmountInput);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setWdFeedback({ ok: false, text: 'Please enter a valid withdrawal amount greater than ₹0.' });
+      return;
+    }
+    setIsSubmittingWd(true);
+    try {
+      const res = await fetch(`/api/partners/${encodeURIComponent(activePartner.id)}/receivables/withdraw`, {
+        method: 'POST',
+        headers: getPartnerAuthHeaders(),
+        body: JSON.stringify({
+          amount: amt,
+          payoutMethod: wdPayoutMethod,
+          upiId: wdUpiInput.trim(),
+          accountHolderName: wdHolderInput.trim(),
+          bankName: wdBankInput.trim(),
+          accountNumber: wdAccInput.trim(),
+          ifscCode: wdIfscInput.trim().toUpperCase(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setWdFeedback({ ok: false, text: data.error || 'Could not submit withdrawal request.' });
+      } else {
+        setWdFeedback({ ok: true, text: data.message || 'Withdrawal request submitted for Admin approval.' });
+        setWdAmountInput('');
+        await loadPartnerReceivables();
+      }
+    } catch (err: any) {
+      setWdFeedback({ ok: false, text: err?.message || 'Network error submitting withdrawal request.' });
+    } finally {
+      setIsSubmittingWd(false);
+    }
+  };
+
+  // Sync partner data, bills and receivable wallet
   useEffect(() => {
     loadServerBills();
+    loadPartnerReceivables();
   }, [activePartner.id]);
 
   // Sync partner identity from backend on mount
@@ -287,6 +372,10 @@ export const PartnerDashboard: React.FC = () => {
               setOfferEndDateInput(match.partnerOfferEndDate || '');
               setEligibilityRulesInput(match.partnerEligibilityRules || '');
               setStoreCategoryInput(match.storeCategory || 'Organic Groceries');
+              setBankAccountHolderInput(match.bankAccountHolder || match.ownerName || '');
+              setBankNameInput(match.bankName || '');
+              setBankAccountNumberInput(match.bankAccountNumber || '');
+              setBankIfscCodeInput(match.bankIfscCode || '');
               if (Array.isArray(match.storeImages)) {
                 setStoreImages(match.storeImages.slice(0, 4));
               }
@@ -488,9 +577,11 @@ export const PartnerDashboard: React.FC = () => {
         alert(data.error || 'Failed to approve bill.');
       } else {
         setStatusNotice(
-          `Payment Confirmed for Bill #${data.bill.billNumber}! Receipt #${data.bill.receiptNumber} issued & ${data.bill.coinsToRedeem} MG Coins deducted.`
+          data.message ||
+            `Payment Confirmed for Bill #${data.bill.billNumber}! Receipt #${data.bill.receiptNumber} issued & ${data.bill.coinsToRedeem} MG Coins deducted.`
         );
         loadServerBills();
+        loadPartnerReceivables();
         setTimeout(() => setStatusNotice(null), 5000);
       }
     } catch (err: any) {
@@ -623,6 +714,10 @@ export const PartnerDashboard: React.FC = () => {
           storeCategory: storeCategoryInput.trim(),
           shopName: shopNameInput.trim(),
           address: shopAddressInput.trim(),
+          bankAccountHolder: bankAccountHolderInput.trim() || null,
+          bankName: bankNameInput.trim() || null,
+          bankAccountNumber: bankAccountNumberInput.trim() || null,
+          bankIfscCode: bankIfscCodeInput.trim().toUpperCase() || null,
           storeImages: storeImages,
         }),
       });
@@ -999,7 +1094,34 @@ export const PartnerDashboard: React.FC = () => {
           </div>
 
           {/* Quick Shortcuts Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-300 rounded-3xl p-5 shadow-xs flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between text-emerald-950 font-extrabold text-sm mb-1">
+                  <span className="flex items-center gap-2">
+                    <Wallet className="w-5 h-5 text-emerald-700" />
+                    <span>Partner Receivable Wallet</span>
+                  </span>
+                </div>
+                <p className="text-2xl font-black font-mono text-emerald-900 mt-1">
+                  ₹{Number(receivablesData?.balances?.availablePartnerWithdrawalBalance || 0).toLocaleString('en-IN')}
+                </p>
+                <p className="text-[11px] text-emerald-800/90 mt-1 mb-4">
+                  Available to Withdraw &bull; Total Receivables: <strong>₹{Number(receivablesData?.balances?.totalPartnerReceivables || 0).toLocaleString('en-IN')}</strong> &bull; Paid: <strong>₹{Number(receivablesData?.balances?.paidToPartner || 0).toLocaleString('en-IN')}</strong>
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setActiveTab('receivables');
+                  loadPartnerReceivables();
+                }}
+                className="w-full py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold text-xs rounded-xl transition-all shadow-sm flex items-center justify-center gap-2"
+              >
+                <span>Open Receivable Wallet &amp; Withdraw</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
             <div className="bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-200 rounded-3xl p-5 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center gap-2 text-amber-900 font-extrabold text-sm mb-1">
@@ -1349,7 +1471,7 @@ export const PartnerDashboard: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* 4. Bill Amount, 5. Coins Redeemed, 6. Amount Received */}
+                      {/* 4. Bill Amount, 5. Coins Redeemed, 5b. Central Withdrawal Balance, 6. Amount Received */}
                       <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
                         <span className="text-gray-600 bg-white px-2.5 py-1 rounded-lg border border-cream-300">
                           Total Bill: <strong className="text-darkbrown-900 font-black">₹{bill.originalBillAmount || bill.billAmount}</strong>
@@ -1357,8 +1479,13 @@ export const PartnerDashboard: React.FC = () => {
                         <span className="text-amber-900 bg-amber-50 border border-amber-300 px-2.5 py-1 rounded-lg font-bold">
                           Coins Redeemed: <strong className="font-mono">{bill.coinsToRedeem}</strong> (-₹{bill.coinsToRedeem})
                         </span>
+                        {Number(bill.centralWithdrawalUsed || 0) > 0 && (
+                          <span className="text-purple-950 bg-purple-50 border border-purple-300 px-2.5 py-1 rounded-lg font-bold">
+                            Central Wallet: <strong className="font-mono">₹{Number(bill.centralWithdrawalUsed).toLocaleString('en-IN')}</strong> (Credits Receivable Wallet)
+                          </span>
+                        )}
                         <span className="text-emerald-900 bg-emerald-100 border-2 border-emerald-400 px-3 py-1 rounded-lg font-black text-sm">
-                          Amount Received: <strong className="text-base text-emerald-950">₹{bill.payableAmount}</strong>
+                          Cash / UPI Received: <strong className="text-base text-emerald-950">₹{bill.payableAmount}</strong>
                         </span>
                       </div>
 
@@ -1613,6 +1740,364 @@ export const PartnerDashboard: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* TAB: PARTNER RECEIVABLE WALLET & WITHDRAWALS (Correction #9) */}
+      {activeTab === 'receivables' && (() => {
+        const rb = receivablesData?.balances || {
+          totalPartnerReceivables: 0,
+          pendingPartnerWithdrawal: 0,
+          approvedForPayment: 0,
+          paidToPartner: 0,
+          availablePartnerWithdrawalBalance: 0,
+        };
+        const creditEntries: any[] = receivablesData?.creditEntries || [];
+        const wdHistory: any[] = receivablesData?.withdrawalRequests || [];
+
+        return (
+          <div data-testid="partner-receivable-wallet-tab" className="space-y-6 animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-cream-300 p-5 sm:p-6 shadow-2xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-cream-200 pb-4">
+                <div>
+                  <h2 className="text-base sm:text-lg font-black text-darkbrown-900 flex items-center gap-2">
+                    <Wallet className="w-5 h-5 text-emerald-700" />
+                    <span>Partner Receivable Wallet &amp; Payout Withdrawals</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Separate settlement wallet credited exclusively from confirmed customer Central Withdrawal Balance partner bill payments (isolated from MG Coins &amp; Shopping Cash).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadPartnerReceivables}
+                  disabled={isLoadingReceivables}
+                  className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xl text-xs font-black flex items-center gap-1.5 self-start sm:self-auto"
+                >
+                  <Clock className={`w-3.5 h-3.5 ${isLoadingReceivables ? 'animate-spin' : ''}`} />
+                  <span>{isLoadingReceivables ? 'Refreshing...' : 'Refresh Balances'}</span>
+                </button>
+              </div>
+
+              {/* 5 Separate Required Partner Receivable Balances */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200" data-testid="ptr-bal-total">
+                  <span className="text-[10px] font-black uppercase text-emerald-800 block">Total Partner Receivables</span>
+                  <span className="text-xl font-black font-mono text-emerald-950 mt-1 block">
+                    ₹{Number(rb.totalPartnerReceivables || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-emerald-700">Confirmed bill credits</span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300" data-testid="ptr-bal-pending">
+                  <span className="text-[10px] font-black uppercase text-amber-900 block">Pending Partner Withdrawal</span>
+                  <span className="text-xl font-black font-mono text-amber-950 mt-1 block">
+                    ₹{Number(rb.pendingPartnerWithdrawal || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-amber-800">Awaiting Admin review</span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200" data-testid="ptr-bal-approved">
+                  <span className="text-[10px] font-black uppercase text-blue-900 block">Approved for Payment</span>
+                  <span className="text-xl font-black font-mono text-blue-950 mt-1 block">
+                    ₹{Number(rb.approvedForPayment || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-blue-700">Queued for transfer</span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-purple-50 border border-purple-200" data-testid="ptr-bal-paid">
+                  <span className="text-[10px] font-black uppercase text-purple-900 block">Paid to Partner</span>
+                  <span className="text-xl font-black font-mono text-purple-950 mt-1 block">
+                    ₹{Number(rb.paidToPartner || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-purple-700">Settled with UTR</span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-900 to-teal-900 text-white shadow-sm" data-testid="ptr-bal-available">
+                  <span className="text-[10px] font-black uppercase text-emerald-200 block">Available Partner Withdrawal</span>
+                  <span className="text-xl font-black font-mono text-white mt-1 block">
+                    ₹{Number(rb.availablePartnerWithdrawalBalance || 0).toLocaleString('en-IN')}
+                  </span>
+                  <span className="text-[10px] text-emerald-200">Eligible to withdraw now</span>
+                </div>
+              </div>
+
+              {/* Submit Partner Withdrawal Request Form */}
+              <form
+                onSubmit={handleSubmitPartnerWithdrawal}
+                className="bg-cream-50/70 border border-cream-300 rounded-2xl p-4 sm:p-5 space-y-4 text-xs"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-2">
+                  <h3 className="font-black text-darkbrown-900 flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-emerald-800" />
+                    <span>Request Partner Receivable Withdrawal</span>
+                  </h3>
+                  <span className="text-[11px] text-gray-600">
+                    Admin reviews &amp; confirms actual bank/UPI payout before marking Paid.
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-darkbrown-900 mb-1">Withdrawal Amount (₹) *</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        max={Number(rb.availablePartnerWithdrawalBalance || 0)}
+                        step="1"
+                        value={wdAmountInput}
+                        onChange={(e) => setWdAmountInput(e.target.value)}
+                        placeholder={`Up to ₹${Number(rb.availablePartnerWithdrawalBalance || 0)}`}
+                        className="flex-1 px-3 py-2 bg-white border border-cream-300 rounded-xl font-mono font-bold text-darkbrown-900"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setWdAmountInput(String(Number(rb.availablePartnerWithdrawalBalance || 0)))}
+                        disabled={Number(rb.availablePartnerWithdrawalBalance || 0) <= 0}
+                        className="px-3 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-black text-[11px] disabled:opacity-40"
+                      >
+                        Full (₹{Number(rb.availablePartnerWithdrawalBalance || 0)})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-darkbrown-900 mb-1">Payout Method *</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setWdPayoutMethod('UPI')}
+                        className={`py-2 px-3 rounded-xl font-black border transition-all ${
+                          wdPayoutMethod === 'UPI'
+                            ? 'bg-emerald-900 text-white border-emerald-900'
+                            : 'bg-white text-darkbrown-800 border-cream-300'
+                        }`}
+                      >
+                        Registered UPI ID
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWdPayoutMethod('BANK')}
+                        className={`py-2 px-3 rounded-xl font-black border transition-all ${
+                          wdPayoutMethod === 'BANK'
+                            ? 'bg-emerald-900 text-white border-emerald-900'
+                            : 'bg-white text-darkbrown-800 border-cream-300'
+                        }`}
+                      >
+                        Bank Transfer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {wdPayoutMethod === 'UPI' ? (
+                  <div>
+                    <label className="block font-bold text-darkbrown-900 mb-1">Registered Store UPI ID *</label>
+                    <input
+                      type="text"
+                      value={wdUpiInput}
+                      onChange={(e) => setWdUpiInput(e.target.value.trim())}
+                      placeholder="store@okhdfcbank"
+                      className="w-full sm:w-1/2 px-3 py-2 bg-white border border-cream-300 rounded-xl font-mono font-bold text-darkbrown-900"
+                      required
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-darkbrown-900 mb-1">Account Holder Name *</label>
+                      <input
+                        type="text"
+                        value={wdHolderInput}
+                        onChange={(e) => setWdHolderInput(e.target.value)}
+                        placeholder="Account Holder Full Name"
+                        className="w-full px-3 py-2 bg-white border border-cream-300 rounded-xl font-bold"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-darkbrown-900 mb-1">Bank Name *</label>
+                      <input
+                        type="text"
+                        value={wdBankInput}
+                        onChange={(e) => setWdBankInput(e.target.value)}
+                        placeholder="e.g. HDFC Bank / SBI"
+                        className="w-full px-3 py-2 bg-white border border-cream-300 rounded-xl font-bold"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-darkbrown-900 mb-1">Account Number *</label>
+                      <input
+                        type="text"
+                        value={wdAccInput}
+                        onChange={(e) => setWdAccInput(e.target.value.replace(/\s/g, ''))}
+                        placeholder="Bank Account Number"
+                        className="w-full px-3 py-2 bg-white border border-cream-300 rounded-xl font-mono font-bold"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-darkbrown-900 mb-1">IFSC Code *</label>
+                      <input
+                        type="text"
+                        maxLength={11}
+                        value={wdIfscInput}
+                        onChange={(e) => setWdIfscInput(e.target.value.toUpperCase())}
+                        placeholder="e.g. HDFC0001234"
+                        className="w-full px-3 py-2 bg-white border border-cream-300 rounded-xl font-mono font-bold uppercase"
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={isSubmittingWd || Number(rb.availablePartnerWithdrawalBalance || 0) <= 0}
+                    className="px-5 py-2.5 bg-gradient-to-r from-emerald-700 to-emerald-900 hover:from-emerald-800 hover:to-emerald-950 text-white rounded-xl font-black text-xs shadow-sm flex items-center gap-2 disabled:opacity-40"
+                  >
+                    {isSubmittingWd ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    <span>Submit Partner Withdrawal Request</span>
+                  </button>
+                  {Number(rb.availablePartnerWithdrawalBalance || 0) <= 0 && (
+                    <span className="text-[11px] text-gray-500">
+                      Available balance is ₹0. Credits appear here once a customer&apos;s Central Withdrawal partner bill is confirmed.
+                    </span>
+                  )}
+                </div>
+
+                {wdFeedback && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                      wdFeedback.ok
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-rose-50 border-rose-300 text-rose-800'
+                    }`}
+                  >
+                    {wdFeedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                    <span>{wdFeedback.text}</span>
+                  </div>
+                )}
+              </form>
+
+              {/* Separate Receivable Credit Ledger Entries */}
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-black uppercase tracking-wide text-darkbrown-900 flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-emerald-700" />
+                  <span>Receivable Credit Entries ({creditEntries.length})</span>
+                </h3>
+                {creditEntries.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-gray-500 bg-cream-50/60 rounded-2xl border border-dashed border-cream-300">
+                    No customer Central Withdrawal Balance credits recorded yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-cream-200 rounded-2xl">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-cream-100/70 border-b border-cream-200 text-[10px] font-black uppercase text-gray-600">
+                          <th className="p-3">Bill Number</th>
+                          <th className="p-3">Customer Member ID</th>
+                          <th className="p-3">Partner ID</th>
+                          <th className="p-3">Amount Credited</th>
+                          <th className="p-3">Transaction Ref</th>
+                          <th className="p-3">Date &amp; Time</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cream-100">
+                        {creditEntries.map((c) => (
+                          <tr key={c.entryId} className="hover:bg-cream-50/50">
+                            <td className="p-3 font-mono font-black text-darkbrown-900">#{c.billNumber}</td>
+                            <td className="p-3 font-mono font-black text-emerald-900">{c.customerMemberId || c.customerId || '—'}</td>
+                            <td className="p-3 font-mono text-gray-600">{c.partnerId}</td>
+                            <td className="p-3 font-mono font-black text-emerald-800">+₹{Number(c.amount).toLocaleString('en-IN')}</td>
+                            <td className="p-3 font-mono text-[11px] text-gray-700">{c.sourceUsageId || c.referenceCode || c.entryId}</td>
+                            <td className="p-3 text-[11px] text-gray-500 whitespace-nowrap">
+                              {c.createdAt ? new Date(c.createdAt).toLocaleString('en-IN') : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Complete Partner Withdrawal History */}
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-black uppercase tracking-wide text-darkbrown-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-blue-700" />
+                  <span>Partner Withdrawal History ({wdHistory.length})</span>
+                </h3>
+                {wdHistory.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-gray-500 bg-cream-50/60 rounded-2xl border border-dashed border-cream-300">
+                    No withdrawal requests submitted yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-cream-200 rounded-2xl">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-cream-100/70 border-b border-cream-200 text-[10px] font-black uppercase text-gray-600">
+                          <th className="p-3">Request ID</th>
+                          <th className="p-3">Amount</th>
+                          <th className="p-3">Payout Destination</th>
+                          <th className="p-3">Status</th>
+                          <th className="p-3">Payment Ref / Notes</th>
+                          <th className="p-3">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-cream-100">
+                        {wdHistory.map((w) => (
+                          <tr key={w.requestCode} className="hover:bg-cream-50/50">
+                            <td className="p-3 font-mono font-black text-darkbrown-900">{w.requestCode}</td>
+                            <td className="p-3 font-mono font-black text-darkbrown-900">₹{Number(w.amount).toLocaleString('en-IN')}</td>
+                            <td className="p-3 text-[11px]">
+                              <span className="font-bold block">{w.payoutMethod}</span>
+                              <span className="font-mono text-gray-600">
+                                {w.payoutMethod === 'BANK'
+                                  ? `${w.bankName} • ${w.accountNumber} (${w.ifscCode})`
+                                  : w.upiId}
+                              </span>
+                            </td>
+                            <td className="p-3">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                  w.status === 'PAID'
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                    : w.status === 'APPROVED'
+                                    ? 'bg-blue-100 text-blue-900 border border-blue-300'
+                                    : w.status === 'REJECTED'
+                                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                    : 'bg-amber-100 text-amber-900 border border-amber-300'
+                                }`}
+                              >
+                                {w.status}
+                              </span>
+                            </td>
+                            <td className="p-3 text-[11px]">
+                              {w.paymentReference ? (
+                                <span className="font-mono font-black text-emerald-900">UTR: {w.paymentReference}</span>
+                              ) : w.rejectionReason ? (
+                                <span className="text-rose-700 font-bold">{w.rejectionReason}</span>
+                              ) : (
+                                <span className="text-gray-400">Awaiting Admin payout</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-[11px] text-gray-500 whitespace-nowrap">
+                              {w.createdAt ? new Date(w.createdAt).toLocaleString('en-IN') : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TAB: PARTNER MONTHLY COIN REPORT (Section 5) */}
       {activeTab === 'monthlyCoinReport' && (
@@ -2217,6 +2702,59 @@ export const PartnerDashboard: React.FC = () => {
                     placeholder="e.g. Valid on all organic groceries & millet products above ₹100"
                     className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs text-darkbrown-900"
                   />
+                </div>
+              </div>
+
+              {/* Registered Bank Account Details for Receivable Withdrawals (Correction #9) */}
+              <div className="pt-3 border-t border-blue-200/70 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-blue-950 uppercase tracking-wide flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-blue-700" />
+                    <span>Registered Bank Account Details (For Partner Receivable Withdrawals)</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">Account Holder Name</label>
+                    <input
+                      type="text"
+                      value={bankAccountHolderInput}
+                      onChange={(e) => setBankAccountHolderInput(e.target.value)}
+                      placeholder="Registered account holder name"
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-bold text-darkbrown-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">Bank Name</label>
+                    <input
+                      type="text"
+                      value={bankNameInput}
+                      onChange={(e) => setBankNameInput(e.target.value)}
+                      placeholder="e.g. HDFC Bank / SBI"
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-bold text-darkbrown-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">Bank Account Number</label>
+                    <input
+                      type="text"
+                      value={bankAccountNumberInput}
+                      onChange={(e) => setBankAccountNumberInput(e.target.value.replace(/\s/g, ''))}
+                      placeholder="Account number"
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-bold text-darkbrown-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">IFSC Code</label>
+                    <input
+                      type="text"
+                      maxLength={11}
+                      value={bankIfscCodeInput}
+                      onChange={(e) => setBankIfscCodeInput(e.target.value.toUpperCase())}
+                      placeholder="e.g. HDFC0001234"
+                      className="w-full px-3 py-2 bg-white border border-blue-300 rounded-xl text-xs font-mono font-bold uppercase text-darkbrown-900"
+                    />
+                  </div>
                 </div>
               </div>
 

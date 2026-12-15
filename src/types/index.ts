@@ -198,6 +198,7 @@ export interface Order {
   id: string;
   orderNumber: string; // e.g. MAG-2026-94817
   customerId: string;
+  memberId?: string; // Canonical MG Member ID (e.g. MG27221) — always separate from orderNumber!
   customerName: string;
   customerPhone: string;
   items: OrderItem[];
@@ -313,6 +314,10 @@ export interface PartnerShop {
   unsettledAmount: number;
   storeCategory?: string;
   storeImages?: string[];
+  bankAccountHolder?: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
   fssaiNumber?: string;
   fssaiCertificateUrl?: string;
   verificationNotes?: string;

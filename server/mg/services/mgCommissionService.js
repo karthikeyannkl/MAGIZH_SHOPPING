@@ -1,6 +1,7 @@
 import { getDb, persistDatabase } from '../../db.js';
 import { membershipService } from './membershipService.js';
 import { mgCompanyAndExpiryService, COMPANY_MEMBER_ID } from './mgCompanyAndExpiryService.js';
+import { mgCentralIncentiveService } from './mgCentralIncentiveService.js';
 
 function rowToObj(res, idx = 0) {
   if (!res[0] || !res[0].values[idx]) return null;
@@ -564,12 +565,37 @@ export const mgCommissionService = {
     }
 
     const cleanExplicitMid = explicitMemberId ? String(explicitMemberId).trim().toUpperCase() : '';
+    const cleanUid = shoppingUserId ? String(shoppingUserId).trim() : '';
     let member = cleanExplicitMid ? membershipService.getUserProfile(cleanExplicitMid) : null;
-    if (!member && shoppingUserId) {
-      member = membershipService.getMemberByShoppingUser(shoppingUserId);
+    if (!member && cleanUid) {
+      // Strictly resolve by exact shopping_user_id or unique users.email / users.customer_code — NEVER by shared mobile!
+      let userEmail = null;
+      let userCode = null;
+      try {
+        const uRes = db.exec('SELECT email, customer_code FROM users WHERE id = ? LIMIT 1', [cleanUid]);
+        if (uRes[0]?.values?.[0]) {
+          userEmail = uRes[0].values[0][0] || null;
+          userCode = uRes[0].values[0][1] || null;
+        }
+      } catch (_) {}
+      member = membershipService.getMemberByShoppingUser(cleanUid, userEmail, null);
+      if (!member && userCode && /^MG\d{5}$/i.test(String(userCode).trim())) {
+        member = membershipService.getUserProfile(String(userCode).trim().toUpperCase());
+      }
+      if (!member && /^MG\d{5}$/i.test(cleanUid)) {
+        member = membershipService.getUserProfile(cleanUid.toUpperCase());
+      }
     }
     if (!member) {
-      return { isMgMember: false, shoppingCashBalance: 0, mgCoinBalance: 0, maxShoppingCashAllowed: 0, maxMgCoinAllowed: 0 };
+      return {
+        isMgMember: false,
+        shoppingCashBalance: 0,
+        mgCoinBalance: 0,
+        centralWithdrawalAvailable: 0,
+        maxShoppingCashAllowed: 0,
+        maxMgCoinAllowed: 0,
+        maxCentralWithdrawalAllowed: 0,
+      };
     }
 
     // Automatically expire any due membership-origin batches before showing available checkout balance
@@ -584,29 +610,14 @@ export const mgCommissionService = {
     const shoppingCashBalance = Number(wRes[0]?.values[0]?.[0] || 0);
     const mgCoinBalance = Number(wRes[0]?.values[0]?.[1] || 0);
 
-    // Compute authoritative Central Withdrawal Balance (eligible for checkout payment alongside bank withdrawal)
+    // Authoritative Central Withdrawal Balance via single source of truth (exact parity with Incentive & Partner Bill)
     let centralWithdrawalAvailable = 0;
     try {
-      const claimTot = Number(
-        db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_incentive_claims WHERE UPPER(member_id) = ? AND status = 'CLAIMED'", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
-      );
-      const upgTot = Number(
-        db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_central_withdrawal_ledger WHERE UPPER(member_id) = ? AND entry_type = 'UPGRADE_ALLOCATION'", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
-      );
-      const convTot = Number(
-        db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_central_withdrawal_ledger WHERE UPPER(member_id) = ? AND entry_type IN ('SHOPPING_CASH_CONVERSION', 'SHOPPING_CASH_SPLIT')", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
-      );
-      const wdTot = Number(
-        db.exec("SELECT COALESCE(SUM(withdrawal_amount), 0) FROM mg_central_withdrawal_requests WHERE UPPER(member_id) = ? AND status IN ('PENDING', 'APPROVED', 'PAID')", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
-      );
-      let usageTot = 0;
-      try {
-        usageTot = Number(
-          db.exec("SELECT COALESCE(SUM(amount), 0) FROM mg_central_wallet_usage_ledger WHERE UPPER(member_id) = ? AND status IN ('RESERVED', 'CONFIRMED')", [member.member_id.toUpperCase()])[0]?.values?.[0]?.[0] || 0
-        );
-      } catch (_) {}
-      centralWithdrawalAvailable = Math.max(0, Math.round((claimTot - upgTot - convTot - wdTot - usageTot) * 100) / 100);
-    } catch (_) {}
+      const pool = mgCentralIncentiveService.getCentralPoolBalances(member.member_id);
+      centralWithdrawalAvailable = Math.max(0, Number(pool?.availableWithdrawalBalance || 0));
+    } catch (_) {
+      centralWithdrawalAvailable = 0;
+    }
 
     const cleanSub = Math.max(0, Number(eligibleSubtotal) || 0);
     const cleanDel = Math.max(0, Number(deliveryCharge) || 0);
