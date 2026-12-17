@@ -127,6 +127,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       badge: undefined,
     },
     {
+      id: 'partners' as AdminTab,
+      label: 'Partner Franchise',
+      icon: Building2,
+      badge: badges.pendingPartners && badges.pendingPartners > 0 ? badges.pendingPartners : undefined,
+      badgeColor: 'bg-orange-500 text-white',
+    },
+    {
       id: 'orders' as AdminTab,
       label: 'Orders',
       icon: ShoppingBag,
@@ -180,13 +187,6 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       label: 'Payments & UTR',
       icon: CreditCard,
       badge: undefined,
-    },
-    {
-      id: 'partners' as AdminTab,
-      label: 'Partner Franchise',
-      icon: Building2,
-      badge: badges.pendingPartners && badges.pendingPartners > 0 ? badges.pendingPartners : undefined,
-      badgeColor: 'bg-orange-500 text-white',
     },
     {
       id: 'inventory' as AdminTab,

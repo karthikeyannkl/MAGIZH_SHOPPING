@@ -298,8 +298,22 @@ export interface PartnerShop {
   merchantUpiId?: string;
   gstNumber?: string;
   documents?: string[];
-  status: 'pending' | 'approved' | 'suspended' | 'rejected';
-  applicationStatus?: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'suspended' | 'rejected' | 'archived';
+  applicationStatus?: 'pending' | 'approved' | 'rejected' | 'suspended' | 'archived';
+  isVisible?: boolean;
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+  archiveReason?: string | null;
+  protectedReferences?: {
+    total: number;
+    bills: number;
+    localTransactions: number;
+    receivableEntries: number;
+    withdrawals: number;
+    orders: number;
+    centralUsage: number;
+  };
+  canPermanentlyDelete?: boolean;
   rejectionReason?: string;
   commissionRate: number; // e.g. 8%
   specialCoinBonusMultiplier: number; // e.g. 1.5x

@@ -218,6 +218,15 @@ export const AdminPanel: React.FC = () => {
   const [partnerVerifyReason, setPartnerVerifyReason] = useState<string>('');
   const [partnerDocLightbox, setPartnerDocLightbox] = useState<{ url: string; title: string } | null>(null);
 
+  // Correction #14 & Visibility Control: Partner Store ON/OFF, Filters, Bulk Cleanup & Confirmation Modal
+  const [partnerStoreFilter, setPartnerStoreFilter] = useState<'all' | 'visible' | 'hidden' | 'pending' | 'approved' | 'suspended' | 'archived'>('all');
+  const [partnerStoreSearch, setPartnerStoreSearch] = useState<string>('');
+  const [selectedPartnerIds, setSelectedPartnerIds] = useState<string[]>([]);
+  const [partnerActionBusyId, setPartnerActionBusyId] = useState<string | null>(null);
+  const [partnerCleanupModal, setPartnerCleanupModal] = useState<{ mode: 'archive' | 'delete'; targets: PartnerShop[] } | null>(null);
+  const [partnerCleanupReason, setPartnerCleanupReason] = useState<string>('');
+  const [partnerCleanupBusy, setPartnerCleanupBusy] = useState<boolean>(false);
+
   // Commission Settings State (Section 9)
   const [commissionSettings, setCommissionSettings] = useState({
     partnerCommissionRate: 8.0,
@@ -351,7 +360,7 @@ export const AdminPanel: React.FC = () => {
   }, []);
 
   const loadPartners = () => {
-    fetch('/api/partners')
+    fetch(`/api/partners?includeMeta=true&_t=${Date.now()}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((pd) => {
         if (pd.partners && Array.isArray(pd.partners)) {
@@ -363,6 +372,83 @@ export const AdminPanel: React.FC = () => {
         }
       })
       .catch(() => setPartners(StorageService.getPartners()));
+  };
+
+  const handleTogglePartnerVisibility = async (ptr: PartnerShop) => {
+    const nextVisible = ptr.isVisible === false ? true : false;
+    setPartnerActionBusyId(ptr.id);
+    try {
+      const res = await fetch(`/api/admin/partners/${encodeURIComponent(ptr.id)}/visibility`, {
+        method: 'PATCH',
+        headers: { ...StorageService.getAdminAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isVisible: nextVisible }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showNotification(data.error || 'Failed to update store visibility.');
+      } else {
+        setPartners((prev) => prev.map((p) => (p.id === ptr.id ? data.partner : p)));
+        showNotification(data.message || `Store "${ptr.shopName}" visibility set to ${nextVisible ? 'ON' : 'OFF'}.`);
+      }
+    } catch (err: any) {
+      showNotification(err?.message || 'Network error updating store visibility.');
+    } finally {
+      setPartnerActionBusyId(null);
+    }
+  };
+
+  const handleRestoreArchivedPartner = async (ptr: PartnerShop) => {
+    setPartnerActionBusyId(ptr.id);
+    try {
+      const res = await fetch(`/api/admin/partners/${encodeURIComponent(ptr.id)}/restore`, {
+        method: 'POST',
+        headers: { ...StorageService.getAdminAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isVisible: false }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showNotification(data.error || 'Failed to restore store.');
+      } else {
+        setPartners((prev) => prev.map((p) => (p.id === ptr.id ? data.partner : p)));
+        showNotification(data.message || `Restored "${ptr.shopName}" (Hidden OFF until you turn it ON).`);
+      }
+    } catch (err: any) {
+      showNotification(err?.message || 'Network error restoring store.');
+    } finally {
+      setPartnerActionBusyId(null);
+    }
+  };
+
+  const handleConfirmPartnerCleanup = async () => {
+    if (!partnerCleanupModal || partnerCleanupModal.targets.length === 0) return;
+    setPartnerCleanupBusy(true);
+    try {
+      const ids = partnerCleanupModal.targets.map((t) => t.id);
+      const res = await fetch('/api/admin/partners/bulk-cleanup', {
+        method: 'POST',
+        headers: { ...StorageService.getAdminAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          partnerIds: ids,
+          mode: partnerCleanupModal.mode,
+          reason: partnerCleanupReason.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showNotification(data.error || 'Partner store cleanup failed.');
+      } else {
+        showNotification(data.message || 'Partner store cleanup completed.');
+        setSelectedPartnerIds((prev) => prev.filter((id) => !ids.includes(id)));
+        setPartnerCleanupModal(null);
+        setPartnerCleanupReason('');
+        loadPartners();
+        loadPartnerApplications();
+      }
+    } catch (err: any) {
+      showNotification(err?.message || 'Network error during partner cleanup.');
+    } finally {
+      setPartnerCleanupBusy(false);
+    }
   };
 
   const loadPartnerApplications = () => {
@@ -4902,19 +4988,28 @@ export const AdminPanel: React.FC = () => {
       {activeSidebarTab === 'partners' && (
         <div className="space-y-5">
         <AdminPartnerReceivablesPanel />
-        <div className="bg-white rounded-3xl border border-cream-300 p-5 shadow-2xs space-y-4">
-          <div className="border-b border-cream-200 pb-3 flex justify-between items-center">
+        <div className="bg-white rounded-3xl border border-cream-300 p-5 shadow-2xs space-y-4" data-testid="admin-partner-store-management">
+          <div className="border-b border-cream-200 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-extrabold text-darkbrown-900">
-                Partner Shops Onboarding & Sales Oversight
+                Partner Shops Visibility Control (ON/OFF), Cleanup &amp; Sales Oversight
               </h2>
               <p className="text-xs text-gray-500">
-                Contracted commissions, MG reward multipliers, and authorized retail stores
+                Toggle store visibility in Customer App (ON/OFF without suspending Partner login), filter by status, or safely archive/delete old stores.
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-gray-500">{partners.length} partners</span>
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
+                onClick={loadPartners}
+                className="px-3 py-1.5 bg-cream-100 hover:bg-cream-200 text-darkbrown-800 rounded-xl text-xs font-bold flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </button>
+              <span className="text-xs font-mono font-bold text-gray-500">{partners.length} total</span>
+              <button
+                type="button"
                 onClick={() => setIsPartnerModalOpen(true)}
                 className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1 shadow-2xs"
               >
@@ -4924,65 +5019,410 @@ export const AdminPanel: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {partners.map((ptr) => (
+          {/* Search + Status/Visibility Filter Bar */}
+          {(() => {
+            const q = partnerStoreSearch.trim().toLowerCase();
+            const counts = {
+              all: partners.length,
+              visible: partners.filter((p) => p.status === 'approved' && p.isVisible !== false).length,
+              hidden: partners.filter((p) => p.isVisible === false && p.status !== 'archived').length,
+              pending: partners.filter((p) => p.status === 'pending').length,
+              approved: partners.filter((p) => p.status === 'approved').length,
+              suspended: partners.filter((p) => p.status === 'suspended').length,
+              archived: partners.filter((p) => p.status === 'archived').length,
+            };
+            const filteredStores = partners.filter((p) => {
+              if (partnerStoreFilter === 'visible' && !(p.status === 'approved' && p.isVisible !== false)) return false;
+              if (partnerStoreFilter === 'hidden' && !(p.isVisible === false && p.status !== 'archived')) return false;
+              if (partnerStoreFilter === 'pending' && p.status !== 'pending') return false;
+              if (partnerStoreFilter === 'approved' && p.status !== 'approved') return false;
+              if (partnerStoreFilter === 'suspended' && p.status !== 'suspended') return false;
+              if (partnerStoreFilter === 'archived' && p.status !== 'archived') return false;
+              if (!q) return true;
+              return (
+                (p.shopName || '').toLowerCase().includes(q) ||
+                (p.ownerName || '').toLowerCase().includes(q) ||
+                (p.partnerCode || '').toLowerCase().includes(q) ||
+                (p.mobile || '').includes(q) ||
+                (p.district || '').toLowerCase().includes(q)
+              );
+            });
+            const allFilteredSelected =
+              filteredStores.length > 0 && filteredStores.every((s) => selectedPartnerIds.includes(s.id));
+            const selectedTargets = partners.filter((p) => selectedPartnerIds.includes(p.id));
+
+            return (
+              <div className="space-y-3.5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `All (${counts.all})` },
+                        { id: 'visible', label: `Visible ON (${counts.visible})` },
+                        { id: 'hidden', label: `Hidden OFF (${counts.hidden})` },
+                        { id: 'pending', label: `Pending (${counts.pending})` },
+                        { id: 'approved', label: `Approved (${counts.approved})` },
+                        { id: 'suspended', label: `Suspended (${counts.suspended})` },
+                        { id: 'archived', label: `Archived (${counts.archived})` },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        data-testid={`admin-partner-filter-${f.id}`}
+                        onClick={() => setPartnerStoreFilter(f.id)}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black border transition-all ${
+                          partnerStoreFilter === f.id
+                            ? 'bg-emerald-900 text-white border-emerald-900'
+                            : 'bg-cream-50 text-darkbrown-800 border-cream-300 hover:bg-cream-100'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={partnerStoreSearch}
+                      onChange={(e) => setPartnerStoreSearch(e.target.value)}
+                      placeholder="Search store, code, mobile..."
+                      className="px-3 py-1.5 bg-cream-50 border border-cream-300 rounded-xl text-xs w-full sm:w-56"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allFilteredSelected) {
+                          setSelectedPartnerIds((prev) => prev.filter((id) => !filteredStores.some((s) => s.id === id)));
+                        } else {
+                          setSelectedPartnerIds((prev) => [...new Set([...prev, ...filteredStores.map((s) => s.id)])]);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 bg-cream-100 hover:bg-cream-200 text-darkbrown-900 rounded-xl text-[11px] font-bold whitespace-nowrap"
+                    >
+                      {allFilteredSelected ? 'Unselect All' : 'Select All'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bulk Cleanup Action Bar */}
+                {selectedTargets.length > 0 && (
+                  <div
+                    data-testid="admin-partner-bulk-bar"
+                    className="p-3 bg-amber-50 border border-amber-300 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="font-bold text-amber-950">
+                      {selectedTargets.length} Partner Store(s) selected for cleanup
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPartnerCleanupModal({ mode: 'archive', targets: selectedTargets })}
+                        className="px-3 py-1.5 bg-darkbrown-900 hover:bg-darkbrown-800 text-amber-300 rounded-xl font-black text-xs"
+                      >
+                        Bulk Archive Selected ({selectedTargets.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPartnerCleanupModal({ mode: 'delete', targets: selectedTargets })}
+                        className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl font-black text-xs"
+                      >
+                        Bulk Delete / Safe-Archive ({selectedTargets.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPartnerIds([])}
+                        className="px-2.5 py-1.5 bg-white border border-amber-300 text-darkbrown-800 rounded-xl font-bold text-xs"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {filteredStores.length === 0 ? (
+                  <div className="py-10 text-center bg-cream-50/50 rounded-2xl border border-dashed border-cream-300 text-xs text-gray-500 font-semibold">
+                    No Partner Stores match the selected filter.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {filteredStores.map((ptr) => {
+                      const isVisOn = ptr.isVisible !== false;
+                      const isSelected = selectedPartnerIds.includes(ptr.id);
+                      const isBusy = partnerActionBusyId === ptr.id;
+                      const protectedTotal = ptr.protectedReferences?.total || 0;
+
+                      return (
+                        <div
+                          key={ptr.id}
+                          data-testid={`admin-partner-card-${ptr.id}`}
+                          className={`p-4 border rounded-2xl text-xs space-y-3 transition-all ${
+                            isSelected
+                              ? 'border-amber-500 bg-amber-50/40 ring-2 ring-amber-400/30'
+                              : ptr.status === 'archived'
+                              ? 'border-gray-300 bg-gray-50/70 opacity-85'
+                              : 'border-cream-300 bg-cream-50/40'
+                          }`}
+                        >
+                          <div className="flex justify-between items-start gap-2">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedPartnerIds((prev) => [...new Set([...prev, ptr.id])]);
+                                  } else {
+                                    setSelectedPartnerIds((prev) => prev.filter((id) => id !== ptr.id));
+                                  }
+                                }}
+                                aria-label={`Select ${ptr.shopName}`}
+                                className="mt-1 w-4 h-4 rounded text-emerald-700 focus:ring-emerald-600 cursor-pointer"
+                              />
+                              <div className="min-w-0">
+                                <h3 className="font-extrabold text-darkbrown-900 text-sm truncate">{ptr.shopName}</h3>
+                                <p className="text-gray-500 text-[11px]">
+                                  Owner: {ptr.ownerName} &bull; Code: <span className="font-mono font-bold">{ptr.partnerCode}</span>
+                                </p>
+                                <p className="text-gray-500 text-[11px]">
+                                  {ptr.address}, {ptr.district} - {ptr.pinCode}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                  ptr.status === 'approved'
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                    : ptr.status === 'pending'
+                                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                    : ptr.status === 'archived'
+                                    ? 'bg-gray-200 text-gray-700 border border-gray-400'
+                                    : 'bg-rose-100 text-rose-800 border border-rose-300'
+                                }`}
+                              >
+                                {ptr.status}
+                              </span>
+                              {protectedTotal > 0 && (
+                                <span
+                                  className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-blue-50 text-blue-800 border border-blue-200"
+                                  title="Protected bills/financial ledger history — archive-only"
+                                >
+                                  {protectedTotal} Financial Rec(s)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Customer Visibility ON/OFF Control Row */}
+                          {ptr.status !== 'archived' && (
+                            <div className="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-cream-200">
+                              <div>
+                                <span className="text-[10px] font-black uppercase text-gray-500 block">
+                                  Customer App Visibility
+                                </span>
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    isVisOn && ptr.status === 'approved' ? 'text-emerald-800' : 'text-gray-600'
+                                  }`}
+                                >
+                                  {isVisOn
+                                    ? ptr.status === 'approved'
+                                      ? 'ON — Visible in Customer App'
+                                      : 'ON (Pending/Suspended — not shown until Approved)'
+                                    : 'OFF — Hidden from Customer App (Partner login active)'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid={`partner-visibility-toggle-${ptr.id}`}
+                                disabled={isBusy}
+                                onClick={() => handleTogglePartnerVisibility(ptr)}
+                                className={`px-3 py-1.5 rounded-full font-black text-[11px] transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50 ${
+                                  isVisOn
+                                    ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs'
+                                    : 'bg-gray-200 hover:bg-gray-300 text-gray-800 border border-gray-400'
+                                }`}
+                              >
+                                <span
+                                  className={`w-2 h-2 rounded-full ${isVisOn ? 'bg-emerald-200' : 'bg-gray-500'}`}
+                                />
+                                <span>{isVisOn ? 'ON' : 'OFF'}</span>
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-3 gap-2 bg-white p-2.5 rounded-xl border border-cream-200 text-[11px]">
+                            <div>
+                              <span className="text-gray-400 block text-[9px] uppercase font-bold">Commission</span>
+                              <span className="font-black text-blue-900">{ptr.commissionRate}%</span>
+                            </div>
+                            <div>
+                              <span className="text-gray-400 block text-[9px] uppercase font-bold">Total Sales</span>
+                              <span className="font-black text-emerald-800">₹{ptr.totalSales.toLocaleString()}</span>
+                            </div>
+                            <div>
+                              <span className="text-gray-400 block text-[9px] uppercase font-bold">Unsettled</span>
+                              <span className="font-black text-amber-800">₹{ptr.unsettledAmount.toLocaleString()}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap justify-end gap-1.5 pt-1 border-t border-cream-200">
+                            {ptr.status === 'archived' ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleRestoreArchivedPartner(ptr)}
+                                className="px-3 py-1.5 rounded-xl font-bold text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
+                              >
+                                Restore Store
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleTogglePartner(ptr)}
+                                  className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
+                                    ptr.status === 'approved'
+                                      ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
+                                      : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                                  }`}
+                                >
+                                  {ptr.status === 'approved' ? 'Suspend Shop' : 'Approve Shop'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPartnerCleanupModal({ mode: 'archive', targets: [ptr] })}
+                                  className="px-2.5 py-1.5 rounded-xl font-bold text-xs bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-300"
+                                >
+                                  Archive
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setPartnerCleanupModal({ mode: 'delete', targets: [ptr] })}
+                              className="px-2.5 py-1.5 rounded-xl font-bold text-xs bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300"
+                            >
+                              {protectedTotal > 0 ? 'Archive (Protected)' : 'Delete'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Explicit Confirmation Modal for Individual & Bulk Partner Store Cleanup */}
+          {partnerCleanupModal && (
+            <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
               <div
-                key={ptr.id}
-                className="p-4 border border-cream-300 rounded-2xl bg-cream-50/40 text-xs space-y-3"
+                data-testid="admin-partner-cleanup-modal"
+                className="bg-white rounded-3xl border border-cream-300 max-w-lg w-full max-h-[85vh] overflow-hidden flex flex-col shadow-2xl animate-in zoom-in-95"
               >
-                <div className="flex justify-between items-start">
+                <div className="p-4 border-b border-cream-200 flex items-center justify-between bg-cream-50">
                   <div>
-                    <h3 className="font-extrabold text-darkbrown-900 text-sm">{ptr.shopName}</h3>
-                    <p className="text-gray-500 text-[11px]">
-                      Owner: {ptr.ownerName} &bull; Code: <span className="font-mono font-bold">{ptr.partnerCode}</span>
+                    <h3 className="font-black text-sm text-darkbrown-900">
+                      {partnerCleanupModal.mode === 'archive'
+                        ? `Confirm Archive (${partnerCleanupModal.targets.length} Store${partnerCleanupModal.targets.length > 1 ? 's' : ''})`
+                        : `Confirm Delete / Safe-Archive (${partnerCleanupModal.targets.length} Store${partnerCleanupModal.targets.length > 1 ? 's' : ''})`}
+                    </h3>
+                    <p className="text-[11px] text-gray-600 mt-0.5">
+                      Financial ledgers, customer bills, Partner Receivable Wallets &amp; payout histories are NEVER deleted.
                     </p>
-                    <p className="text-gray-500 text-[11px]">
-                      {ptr.address}, {ptr.district} - {ptr.pinCode}
-                    </p>
                   </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                      ptr.status === 'approved'
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                        : ptr.status === 'pending'
-                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                        : 'bg-rose-100 text-rose-800 border border-rose-300'
-                    }`}
-                  >
-                    {ptr.status}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 bg-white p-2.5 rounded-xl border border-cream-200 text-[11px]">
-                  <div>
-                    <span className="text-gray-400 block text-[9px] uppercase font-bold">Commission</span>
-                    <span className="font-black text-blue-900">{ptr.commissionRate}%</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 block text-[9px] uppercase font-bold">Total Sales</span>
-                    <span className="font-black text-emerald-800">₹{ptr.totalSales.toLocaleString()}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 block text-[9px] uppercase font-bold">Unsettled</span>
-                    <span className="font-black text-amber-800">₹{ptr.unsettledAmount.toLocaleString()}</span>
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1 border-t border-cream-200">
                   <button
-                    onClick={() => handleTogglePartner(ptr)}
-                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${
-                      ptr.status === 'approved'
-                        ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                        : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                    type="button"
+                    onClick={() => setPartnerCleanupModal(null)}
+                    className="p-1.5 hover:bg-cream-200 rounded-full text-gray-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-4 overflow-y-auto space-y-3 text-xs flex-1">
+                  <div className="space-y-1.5">
+                    <span className="font-black text-[10px] uppercase text-gray-500 block">
+                      Affected Partner Stores:
+                    </span>
+                    {partnerCleanupModal.targets.map((t) => {
+                      const prot = t.protectedReferences?.total || 0;
+                      const willArchive = partnerCleanupModal.mode === 'archive' || prot > 0;
+                      return (
+                        <div
+                          key={t.id}
+                          className="p-2.5 rounded-xl border border-cream-200 bg-cream-50/70 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-darkbrown-900 truncate">{t.shopName}</div>
+                            <div className="text-[10px] font-mono text-gray-500">
+                              {t.partnerCode} &bull; {t.district}
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                              willArchive
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                : 'bg-rose-100 text-rose-800 border border-rose-300'
+                            }`}
+                          >
+                            {willArchive
+                              ? prot > 0
+                                ? `Safe Archive (${prot} Protected Rec)`
+                                : 'Archive'
+                              : 'Permanent Delete'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-darkbrown-900 mb-1">
+                      Cleanup Note / Reason (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={partnerCleanupReason}
+                      onChange={(e) => setPartnerCleanupReason(e.target.value)}
+                      placeholder="e.g. Old duplicate test store cleanup"
+                      className="w-full px-3 py-2 bg-cream-50 border border-cream-300 rounded-xl text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 border-t border-cream-200 bg-cream-50 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={partnerCleanupBusy}
+                    onClick={() => setPartnerCleanupModal(null)}
+                    className="px-4 py-2 bg-white border border-cream-300 text-darkbrown-800 rounded-xl text-xs font-bold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={partnerCleanupBusy}
+                    onClick={handleConfirmPartnerCleanup}
+                    className={`px-4 py-2 rounded-xl text-xs font-black text-white flex items-center gap-1.5 disabled:opacity-50 ${
+                      partnerCleanupModal.mode === 'archive'
+                        ? 'bg-darkbrown-900 hover:bg-darkbrown-800'
+                        : 'bg-rose-700 hover:bg-rose-800'
                     }`}
                   >
-                    {ptr.status === 'approved' ? 'Suspend Shop' : 'Approve Shop'}
+                    {partnerCleanupBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>
+                      {partnerCleanupModal.mode === 'archive' ? 'Confirm Archive' : 'Confirm Cleanup'}
+                    </span>
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
 
           {/* Admin Partner Creation Modal */}
           {isPartnerModalOpen && (

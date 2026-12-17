@@ -12,6 +12,7 @@ import {
   Calendar,
   AlertCircle,
 } from 'lucide-react';
+import { StorageService } from '../../services/storage';
 
 export const MgAdminCompanyAccountReport: React.FC = () => {
   const [report, setReport] = useState<any | null>(null);
@@ -27,14 +28,10 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
   const [activeLedgerTab, setActiveLedgerTab] = useState<'REFERRAL' | 'EXPIRED_SC' | 'EXPIRED_MC'>('REFERRAL');
 
   const getAdminHeaders = (): Record<string, string> => {
-    const token =
-      localStorage.getItem('magizh_admin_token') ||
-      sessionStorage.getItem('magizh_admin_token') ||
-      localStorage.getItem('adminToken') ||
-      '';
+    const authHeaders = StorageService.getAdminAuthHeaders();
     return {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {}),
+      ...authHeaders,
       'x-admin-id': 'Admin',
     };
   };
@@ -373,7 +370,7 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
       <div className="bg-white rounded-3xl border border-cream-300 p-4 sm:p-5 shadow-2xs space-y-4">
         <div className="flex flex-wrap items-center gap-2 border-b border-cream-200 pb-3">
           {[
-            { id: 'REFERRAL', label: `Company Referral Income (${(report?.companyReferralLedger || []).length})` },
+            { id: 'REFERRAL', label: `Company Referral & Upgrade Ledger (${(report?.companyReferralLedger || []).length})` },
             { id: 'EXPIRED_SC', label: `Expired Shopping Cash ₹ (${(report?.expiredShoppingCashLedger || []).length})` },
             { id: 'EXPIRED_MC', label: `Expired MG Coins Qty (${(report?.expiredMgCoinLedger || []).length})` },
           ].map((tab) => (
@@ -410,7 +407,16 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
                 <tbody className="divide-y divide-cream-100">
                   {report.companyReferralLedger.map((r: any) => (
                     <tr key={r.entry_id}>
-                      <td className="py-2 pr-2 font-mono text-[11px] font-bold text-darkbrown-900">{r.tx_code}</td>
+                      <td className="py-2 pr-2 font-mono text-[11px] font-bold text-darkbrown-900">
+                        <div>{r.tx_code}</div>
+                        <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                          String(r.source_event_type || '').includes('UPGRADE')
+                            ? 'bg-blue-100 text-blue-900'
+                            : 'bg-emerald-100 text-emerald-900'
+                        }`}>
+                          {String(r.source_event_type || '').includes('UPGRADE') ? 'Upgrade Allocation' : 'Referral Income'}
+                        </span>
+                      </td>
                       <td className="py-2 px-2">
                         <span className="font-mono font-bold text-darkbrown-900">{r.downline_member_id}</span>
                         <span className="block text-[10px] text-gray-500">

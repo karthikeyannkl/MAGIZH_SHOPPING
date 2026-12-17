@@ -633,7 +633,7 @@ export const mgSeniorityQueueService = {
             requestCode,
             req.member_id,
             approvedUpgradeFee,
-            { inTransaction: false }
+            { inTransaction: false, planId: 'PLAN_STARTER_1100', targetLevel: nextLvlNum }
           );
         } catch (commErr) {
           console.error('[Seniority Engine] Level Upgrade Shopping Cash Commission error:', commErr.message);

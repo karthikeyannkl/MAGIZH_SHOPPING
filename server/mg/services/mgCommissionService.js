@@ -389,8 +389,8 @@ export const mgCommissionService = {
     }
 
     const buyer = membershipService.getUserProfile(buyerMemberId);
-    if (!buyer || !buyer.sponsor_id) {
-      return { success: true, skipped: true, reason: 'Upgrading member has no sponsor' };
+    if (!buyer) {
+      return { success: true, skipped: true, reason: 'Upgrading member profile not found' };
     }
 
     const targetLevel = Math.max(1, Math.min(7, Number(options.targetLevel || 2)));
@@ -401,14 +401,21 @@ export const mgCommissionService = {
     const nowIso = new Date().toISOString();
     const distributed = [];
     const visited = new Set([buyer.member_id.toUpperCase()]);
-    let currentSponsor = buyer.sponsor_id.trim().toUpperCase();
+    let currentSponsor = buyer.sponsor_id ? buyer.sponsor_id.trim().toUpperCase() : null;
     let matchedBeneficiary = null;
 
-    // Strict Level-Matched Sponsor Walk (Correction 2): walk EXACTLY targetLevel hops!
-    // Level 1 Sponsor NEVER receives Level 2+ referral/upgrade income; only the matching Level Sponsor is evaluated.
+    // Strict Level-Matched Sponsor Walk (Correction 2 & 12): walk EXACTLY targetLevel hops!
+    // Level 1 Sponsor NEVER receives Level 2+ referral/upgrade income; if missing/ineligible/company, routes to MG786369.
     for (let hop = 1; hop <= targetLevel; hop++) {
       if (!currentSponsor || visited.has(currentSponsor)) break;
       visited.add(currentSponsor);
+
+      if (currentSponsor === COMPANY_MEMBER_ID) {
+        if (hop === targetLevel) {
+          matchedBeneficiary = { benUserId: COMPANY_MEMBER_ID, benMemberId: COMPANY_MEMBER_ID, benName: 'MAGIZH SHOPPING', benStatus: 'COMPANY' };
+        }
+        break;
+      }
 
       const spRes = db.exec(
         'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',

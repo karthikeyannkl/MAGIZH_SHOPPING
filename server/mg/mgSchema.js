@@ -94,6 +94,12 @@ export function initMgMembershipSchema() {
     db.run(sql14);
   }
 
+  const migration015Path = path.join(__dirname, '..', '..', 'migrations', '015_partner_visibility_and_archive.sql');
+  if (fs.existsSync(migration015Path)) {
+    const sql15 = fs.readFileSync(migration015Path, 'utf8');
+    db.run(sql15);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);

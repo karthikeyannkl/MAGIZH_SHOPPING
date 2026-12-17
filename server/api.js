@@ -2535,9 +2535,15 @@ apiRouter.get('/d1/status', async (req, res) => {
 
 apiRouter.get('/partners', (req, res) => {
   res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-  let partners = dbService.getPartners();
-  if (String(req.query.approvedOnly || '').toLowerCase() === 'true') {
-    partners = partners.filter((p) => p.status === 'approved');
+  const includeMeta = String(req.query.includeMeta || req.query.includeAll || '').toLowerCase() === 'true';
+  let partners = dbService.getPartners({ includeProtectionMeta: includeMeta });
+  const isCustomerListing =
+    String(req.query.approvedOnly || '').toLowerCase() === 'true' ||
+    String(req.query.customerView || '').toLowerCase() === 'true';
+  if (isCustomerListing) {
+    // Customer App displays ONLY approved AND Admin-enabled (isVisible === true) Partner Stores!
+    // OFF, pending, rejected, suspended, and archived stores are strictly excluded.
+    partners = partners.filter((p) => p.status === 'approved' && p.isVisible !== false);
   }
   res.json({ success: true, count: partners.length, partners });
 });
@@ -2679,7 +2685,22 @@ apiRouter.post('/partners/login', (req, res) => {
       return res.status(401).json({ error: 'Invalid partner credentials. Franchise shop record not found.' });
     }
 
-    // Status checks: Approved if either status or applicationStatus is approved
+    // Status checks: Suspended / Archived / Rejected / Pending cannot sign in;
+    // Approved partners ALWAYS retain login access even when store customer visibility (isVisible) is OFF!
+    if (partner.status === 'suspended') {
+      return res.status(403).json({
+        success: false,
+        error: `Your partner account for "${partner.shopName}" is currently suspended. Contact Magizh Administrator.`,
+        applicationStatus: 'suspended',
+      });
+    }
+    if (partner.status === 'archived') {
+      return res.status(403).json({
+        success: false,
+        error: `Your partner store "${partner.shopName}" has been archived by Magizh Administrator.`,
+        applicationStatus: 'archived',
+      });
+    }
     const isApproved = partner.status === 'approved' || partner.applicationStatus === 'approved';
     if (!isApproved) {
       if (partner.status === 'rejected' || partner.applicationStatus === 'rejected') {
@@ -3292,12 +3313,113 @@ apiRouter.post('/partners/bills/:id/confirm-payment-received', (req, res) => {
   }
 });
 
-// Partner Details
+// Partner Details (Enforces Visibility Restrictions for Direct Customer Links; Admin & Own Partner Retain Access)
 apiRouter.get('/partners/:id', (req, res) => {
   res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
   const partner = dbService.getPartnerById(req.params.id);
-  if (!partner) return res.status(404).json({ error: 'Partner shop not found' });
+  if (!partner) return res.status(404).json({ success: false, error: 'Partner shop not found' });
+
+  const authHeader = req.headers.authorization || req.headers['x-admin-token'] || req.headers['x-partner-token'] || '';
+  const isAdmin = Boolean(authHeader && verifyAdminToken(authHeader));
+  const ptrPayload = authHeader ? verifyPartnerToken(authHeader) : null;
+  const isOwnPartner = Boolean(ptrPayload && String(ptrPayload.partnerId) === String(partner.id));
+
+  if (!isAdmin && !isOwnPartner && (partner.status !== 'approved' || partner.isVisible === false)) {
+    return res.status(404).json({
+      success: false,
+      hidden: true,
+      error: 'This partner store is currently unavailable.',
+    });
+  }
+
   res.json({ success: true, partner });
+});
+
+// Admin: Toggle Partner Store Customer Visibility ON / OFF (Does NOT suspend or disable Partner login!)
+apiRouter.patch('/admin/partners/:id/visibility', requireAdminAuth, (req, res) => {
+  try {
+    const { isVisible } = req.body || {};
+    if (typeof isVisible !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'isVisible boolean (true/false) is required.' });
+    }
+    const adminName = req.adminUser?.name || 'Administrator';
+    const updated = dbService.setPartnerVisibility(req.params.id, isVisible, adminName);
+    res.json({
+      success: true,
+      partner: updated,
+      message: `Store "${updated.shopName}" is now ${updated.isVisible ? 'ON (Visible in Customer App)' : 'OFF (Hidden from Customer App)'}.`,
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Archive (Soft-Delete) Partner Store — Preserves ALL Financial Ledgers, Bills & Payout History
+apiRouter.post('/admin/partners/:id/archive', requireAdminAuth, (req, res) => {
+  try {
+    const adminName = req.adminUser?.name || 'Administrator';
+    const reason = req.body?.reason || '';
+    const updated = dbService.archivePartner(req.params.id, adminName, reason);
+    res.json({
+      success: true,
+      partner: updated,
+      message: `Store "${updated.shopName}" archived safely. Financial & bill histories remain intact.`,
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Restore Archived Partner Store
+apiRouter.post('/admin/partners/:id/restore', requireAdminAuth, (req, res) => {
+  try {
+    const adminName = req.adminUser?.name || 'Administrator';
+    const makeVisible = Boolean(req.body?.isVisible);
+    const updated = dbService.restorePartner(req.params.id, adminName, makeVisible);
+    res.json({
+      success: true,
+      partner: updated,
+      message: `Store "${updated.shopName}" restored (${makeVisible ? 'Visible ON' : 'Hidden OFF'}).`,
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Permanently Delete Partner Store (ONLY if 0 protected financial/bill/receivable references; else blocks or archives)
+apiRouter.delete('/admin/partners/:id', requireAdminAuth, (req, res) => {
+  try {
+    const adminName = req.adminUser?.name || 'Administrator';
+    const archiveIfProtected = Boolean(req.body?.archiveIfProtected || req.query.archiveIfProtected === 'true');
+    const reason = req.body?.reason || '';
+    const result = dbService.deletePartnerSafely(req.params.id, adminName, { archiveIfProtected, reason });
+    res.json({
+      success: true,
+      ...result,
+      message:
+        result.action === 'deleted'
+          ? `Partner store "${result.shopName}" permanently deleted (0 financial records).`
+          : `Partner store "${result.partner.shopName}" has protected financial history and was safely archived instead.`,
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// Admin: Bulk Cleanup (Archive or Safe-Delete Multiple Partner Stores with Protected History Guard)
+apiRouter.post('/admin/partners/bulk-cleanup', requireAdminAuth, (req, res) => {
+  try {
+    const { partnerIds, mode, reason } = req.body || {};
+    const adminName = req.adminUser?.name || 'Administrator';
+    const summary = dbService.bulkCleanupPartners(partnerIds, mode || 'archive', adminName, reason || '');
+    res.json({
+      success: true,
+      summary,
+      message: `Bulk cleanup completed: ${summary.deleted.length} deleted, ${summary.archived.length} archived (protected financial histories preserved).`,
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
 });
 
 // Partner View Bills

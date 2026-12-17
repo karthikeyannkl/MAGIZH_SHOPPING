@@ -1126,9 +1126,11 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                     <span className="text-sm font-black text-darkbrown-900 block mt-1">
                       {activeLvlRow.approvedSlots ?? activeLvlRow.activeSlotsEarned} / {activeLvlRow.maxSlotsPerMember || 5} Slots
                     </span>
-                    <span className="text-[10px] text-gray-500">
-                      {activeLvlRow.allSlotsCompleted ? 'All 5 Slots Completed' : `Progress: ${activeLvlRow.currentSlotProgress}/${activeLvlRow.requiredQualifyingCount}`}
-                    </span>
+                    {activeLvlRow.allSlotsCompleted && (
+                      <span className="text-[10px] text-emerald-700 font-bold">
+                        All 5 Slots Completed
+                      </span>
+                    )}
                   </div>
                   <div className="p-3 rounded-2xl bg-cream-50 border border-cream-200">
                     <span className="text-[10px] font-bold text-gray-500 uppercase block">Active Direct Referrals</span>
@@ -1203,7 +1205,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                                 ? 'Completed • Settled'
                                 : 'Completed'
                               : isNextInProg
-                              ? `In Progress (${activeLvlRow.currentSlotProgress}/${activeLvlRow.requiredQualifyingCount})`
+                              ? 'In Progress'
                               : 'Pending'}
                           </span>
                         </div>

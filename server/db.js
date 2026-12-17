@@ -371,6 +371,10 @@ function migrateSchema() {
     { name: 'bank_name', type: 'TEXT' },
     { name: 'bank_account_number', type: 'TEXT' },
     { name: 'bank_ifsc_code', type: 'TEXT' },
+    { name: 'is_visible', type: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'archived_at', type: 'TEXT' },
+    { name: 'archived_by', type: 'TEXT' },
+    { name: 'archive_reason', type: 'TEXT' },
   ];
 
   try {
@@ -1326,10 +1330,175 @@ export const dbService = {
   },
 
   // Partner Shops
-  getPartners() {
-    const res = db.exec("SELECT * FROM partner_shops ORDER BY created_at DESC");
+  getPartnerProtectedReferences(partnerId) {
+    const pid = String(partnerId || '').trim();
+    const safeCount = (sql, params) => {
+      try {
+        return Number(db.exec(sql, params)[0]?.values?.[0]?.[0] || 0);
+      } catch (_) {
+        return 0;
+      }
+    };
+    const bills = safeCount('SELECT COUNT(*) FROM partner_bills WHERE partner_id = ?', [pid]);
+    const localTransactions = safeCount('SELECT COUNT(*) FROM partner_local_transactions WHERE partner_id = ?', [pid]);
+    const receivableEntries = safeCount('SELECT COUNT(*) FROM partner_receivable_ledger WHERE partner_id = ?', [pid]);
+    const withdrawals = safeCount('SELECT COUNT(*) FROM partner_withdrawal_requests WHERE partner_id = ?', [pid]);
+    const orders = safeCount('SELECT COUNT(*) FROM orders WHERE partner_id = ?', [pid]);
+    const centralUsage = safeCount('SELECT COUNT(*) FROM mg_central_wallet_usage_ledger WHERE partner_id = ?', [pid]);
+    const total = bills + localTransactions + receivableEntries + withdrawals + orders + centralUsage;
+    return { total, bills, localTransactions, receivableEntries, withdrawals, orders, centralUsage };
+  },
+
+  getPartners(options = {}) {
+    const res = db.exec("SELECT * FROM partner_shops ORDER BY created_at DESC, id ASC");
     if (!res[0]) return [];
-    return res[0].values.map((v) => mapPartnerRow(res[0].columns, v));
+    const list = res[0].values.map((v) => mapPartnerRow(res[0].columns, v));
+    if (options.includeProtectionMeta) {
+      return list.map((p) => {
+        const refs = this.getPartnerProtectedReferences(p.id);
+        return { ...p, protectedReferences: refs, canPermanentlyDelete: refs.total === 0 };
+      });
+    }
+    return list;
+  },
+
+  setPartnerVisibility(partnerId, isVisible, adminName = 'Administrator') {
+    const partner = this.getPartnerById(partnerId);
+    if (!partner) throw new Error('Partner store not found.');
+    const flag = isVisible ? 1 : 0;
+    db.run('UPDATE partner_shops SET is_visible = ? WHERE id = ?', [flag, partner.id]);
+    this.logAudit(
+      'admin',
+      adminName,
+      flag ? 'PARTNER_VISIBILITY_ON' : 'PARTNER_VISIBILITY_OFF',
+      `Admin set Partner Store "${partner.shopName}" (${partner.partnerCode}) visibility to ${flag ? 'ON (Visible in Customer App)' : 'OFF (Hidden from Customer App; Partner account unchanged)'}.`
+    );
+    persistDatabase();
+    const updated = this.getPartnerById(partner.id);
+    const refs = this.getPartnerProtectedReferences(partner.id);
+    return { ...updated, protectedReferences: refs, canPermanentlyDelete: refs.total === 0 };
+  },
+
+  archivePartner(partnerId, adminName = 'Administrator', reason = '') {
+    const partner = this.getPartnerById(partnerId);
+    if (!partner) throw new Error('Partner store not found.');
+    const nowIso = new Date().toISOString();
+    const cleanReason = String(reason || 'Archived by Admin during Partner Store cleanup').trim();
+    db.run(
+      `UPDATE partner_shops
+       SET status = 'archived',
+           application_status = 'archived',
+           is_visible = 0,
+           archived_at = ?,
+           archived_by = ?,
+           archive_reason = ?
+       WHERE id = ?`,
+      [nowIso, adminName, cleanReason, partner.id]
+    );
+    this.logAudit(
+      'admin',
+      adminName,
+      'ARCHIVE_PARTNER_STORE',
+      `Archived Partner Store "${partner.shopName}" (${partner.partnerCode}). All financial ledgers, bills & payout records preserved. Reason: ${cleanReason}`
+    );
+    persistDatabase();
+    const updated = this.getPartnerById(partner.id);
+    const refs = this.getPartnerProtectedReferences(partner.id);
+    return { ...updated, protectedReferences: refs, canPermanentlyDelete: refs.total === 0 };
+  },
+
+  restorePartner(partnerId, adminName = 'Administrator', makeVisible = false) {
+    const partner = this.getPartnerById(partnerId);
+    if (!partner) throw new Error('Partner store not found.');
+    const flag = makeVisible ? 1 : 0;
+    db.run(
+      `UPDATE partner_shops
+       SET status = 'approved',
+           application_status = 'approved',
+           is_visible = ?,
+           archived_at = NULL,
+           archived_by = NULL,
+           archive_reason = NULL
+       WHERE id = ?`,
+      [flag, partner.id]
+    );
+    this.logAudit(
+      'admin',
+      adminName,
+      'RESTORE_PARTNER_STORE',
+      `Restored archived Partner Store "${partner.shopName}" (${partner.partnerCode}) to approved (visibility: ${flag ? 'ON' : 'OFF'}).`
+    );
+    persistDatabase();
+    const updated = this.getPartnerById(partner.id);
+    const refs = this.getPartnerProtectedReferences(partner.id);
+    return { ...updated, protectedReferences: refs, canPermanentlyDelete: refs.total === 0 };
+  },
+
+  deletePartnerSafely(partnerId, adminName = 'Administrator', { archiveIfProtected = false, reason = '' } = {}) {
+    const partner = this.getPartnerById(partnerId);
+    if (!partner) throw new Error('Partner store not found.');
+    const refs = this.getPartnerProtectedReferences(partner.id);
+    if (refs.total > 0) {
+      if (archiveIfProtected) {
+        const archived = this.archivePartner(
+          partner.id,
+          adminName,
+          reason || `Auto-archived instead of deleting (${refs.total} protected financial/bill records preserved)`
+        );
+        return { action: 'archived', protectedReferences: refs, partner: archived };
+      }
+      throw new Error(
+        `Cannot permanently delete "${partner.shopName}" (${partner.partnerCode}): ${refs.total} protected record(s) exist (Bills: ${refs.bills}, Receivable Ledger: ${refs.receivableEntries}, Withdrawals: ${refs.withdrawals}, Local Txns: ${refs.localTransactions}, Orders: ${refs.orders}). Use Archive (soft-delete) to hide it safely while preserving financial history.`
+      );
+    }
+
+    db.run('DELETE FROM partner_shops WHERE id = ?', [partner.id]);
+    this.logAudit(
+      'admin',
+      adminName,
+      'DELETE_PARTNER_STORE',
+      `Permanently deleted Partner Store "${partner.shopName}" (${partner.partnerCode}) after verifying 0 protected financial/bill references.`
+    );
+    persistDatabase();
+    return { action: 'deleted', protectedReferences: refs, partnerId: partner.id, shopName: partner.shopName, partnerCode: partner.partnerCode };
+  },
+
+  bulkCleanupPartners(partnerIds = [], mode = 'archive', adminName = 'Administrator', reason = '') {
+    const ids = Array.isArray(partnerIds)
+      ? [...new Set(partnerIds.map((x) => String(x || '').trim()).filter(Boolean))]
+      : [];
+    if (ids.length === 0) throw new Error('Select at least one Partner Store for cleanup.');
+    const cleanMode = String(mode || 'archive').toLowerCase();
+    if (cleanMode !== 'archive' && cleanMode !== 'delete') {
+      throw new Error('Cleanup mode must be "archive" or "delete".');
+    }
+
+    const summary = { archived: [], deleted: [], skipped: [] };
+    for (const id of ids) {
+      const existing = this.getPartnerById(id);
+      if (!existing) {
+        summary.skipped.push({ partnerId: id, reason: 'Not found' });
+        continue;
+      }
+      if (cleanMode === 'archive') {
+        const archived = this.archivePartner(id, adminName, reason || 'Bulk archive cleanup by Admin');
+        summary.archived.push({ partnerId: id, shopName: archived.shopName, partnerCode: archived.partnerCode });
+      } else {
+        // In bulk delete, protect stores with any financial history by safely archiving them instead of deleting!
+        const res = this.deletePartnerSafely(id, adminName, { archiveIfProtected: true, reason });
+        if (res.action === 'deleted') {
+          summary.deleted.push({ partnerId: id, shopName: res.shopName, partnerCode: res.partnerCode });
+        } else {
+          summary.archived.push({
+            partnerId: id,
+            shopName: res.partner.shopName,
+            partnerCode: res.partner.partnerCode,
+            protectedReferences: res.protectedReferences,
+          });
+        }
+      }
+    }
+    return summary;
   },
 
   getPartnerById(id) {
@@ -3594,6 +3763,10 @@ function mapPartnerRow(cols, row) {
     pinCode: row[cols.indexOf('pin_code')],
     address: row[cols.indexOf('address')],
     status: row[cols.indexOf('status')],
+    isVisible: cols.indexOf('is_visible') !== -1 ? Number(row[cols.indexOf('is_visible')] ?? 1) !== 0 : true,
+    archivedAt: cols.indexOf('archived_at') !== -1 ? row[cols.indexOf('archived_at')] : null,
+    archivedBy: cols.indexOf('archived_by') !== -1 ? row[cols.indexOf('archived_by')] : null,
+    archiveReason: cols.indexOf('archive_reason') !== -1 ? row[cols.indexOf('archive_reason')] : null,
     merchantUpiId: cols.indexOf('merchant_upi_id') !== -1 && row[cols.indexOf('merchant_upi_id')] ? row[cols.indexOf('merchant_upi_id')] : 'magizhcafee-3@okhdfcbank',
     bankAccountHolder: cols.indexOf('bank_account_holder') !== -1 ? row[cols.indexOf('bank_account_holder')] : null,
     bankName: cols.indexOf('bank_name') !== -1 ? row[cols.indexOf('bank_name')] : null,

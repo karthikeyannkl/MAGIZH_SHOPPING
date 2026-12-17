@@ -1140,8 +1140,20 @@ export const mgCentralIncentiveService = {
           upgradeTxCode,
           cleanId,
           upgradeAlloc,
-          { inTransaction: true, planId: upgradeOpt.planId }
+          { inTransaction: true, planId: upgradeOpt.planId, targetLevel: upgradeOpt.nextLevel }
         );
+        try {
+          mgMultiPlanService.distributeLevelMatchedReferralIncome({
+            sourceEventId: upgradeTxCode,
+            sourceEventType: 'LEVEL_UPGRADE',
+            planId: upgradeOpt.planId,
+            downlineMemberId: cleanId,
+            directSponsorId: member?.sponsor_id || null,
+            targetLevel: upgradeOpt.nextLevel,
+            eligibleBaseAmountOverride: upgradeAlloc,
+            skipPersist: true,
+          });
+        } catch (_) {}
 
         // Credit Admin-configured Shopping Cash & MG Coin Level Upgrade Benefits (if > 0) atomically
         const scBenefit = round2(upgradeOpt.shoppingCashBenefitAmount || 0);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Store,
   MapPin,
@@ -25,9 +25,53 @@ import {
   Loader2,
   Image as ImageIcon,
   Wallet,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  RotateCcw,
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
 import { PartnerShop, PartnerBill, User } from '../../types';
+
+function normalizeVisiblePartners(raw: PartnerShop[]): PartnerShop[] {
+  const seen = new Map<string, PartnerShop>();
+  for (const p of Array.isArray(raw) ? raw : []) {
+    if (!p || !p.id) continue;
+    if (p.status !== 'approved' || p.isVisible === false) continue;
+    if (!seen.has(p.id)) {
+      seen.set(p.id, p);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => {
+    const tA = a.createdAt || '';
+    const tB = b.createdAt || '';
+    if (tB !== tA) return tB.localeCompare(tA);
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+function arePartnerListsEquivalent(a: PartnerShop[], b: PartnerShop[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.shopName !== y.shopName ||
+      x.status !== y.status ||
+      (x.isVisible !== false) !== (y.isVisible !== false) ||
+      x.district !== y.district ||
+      x.address !== y.address ||
+      x.partnerRedemptionCapPercentage !== y.partnerRedemptionCapPercentage ||
+      x.specialCoinBonusMultiplier !== y.specialCoinBonusMultiplier ||
+      x.merchantUpiId !== y.merchantUpiId ||
+      JSON.stringify(x.storeImages || []) !== JSON.stringify(y.storeImages || [])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 interface PartnerShopsDirectoryProps {
   onBackToShopping: () => void;
@@ -35,7 +79,8 @@ interface PartnerShopsDirectoryProps {
 
 export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ onBackToShopping }) => {
   const [currentUser, setCurrentUser] = useState<User>(() => StorageService.getCustomerUser());
-  const [partners, setPartners] = useState<PartnerShop[]>(StorageService.getApprovedPartners());
+  const [partners, setPartners] = useState<PartnerShop[]>(() => normalizeVisiblePartners(StorageService.getApprovedPartners()));
+  const [isLoadingPartners, setIsLoadingPartners] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDistrict, setSelectedDistrict] = useState('All');
   const [coinBalance, setCoinBalance] = useState(() => {
@@ -63,12 +108,25 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
   const [isConfirmingPayment, setIsConfirmingPayment] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
-  // Refs to prevent stale closures, overlapping poll races, and modal-reset flickering
+  // Refs to prevent stale closures, overlapping poll races, and modal-reset/store-listing flickering
   const currentUserRef = useRef<User>(currentUser);
   const activeBillModalRef = useRef<PartnerBill | null>(activeBillModal);
   const billFetchSeqRef = useRef<number>(0);
   const isFetchingBillsRef = useRef<boolean>(false);
   const prevUserIdRef = useRef<string>(currentUser?.id || '');
+  const isFetchingPartnersRef = useRef<boolean>(false);
+  const partnerFetchSeqRef = useRef<number>(0);
+  const partnersRef = useRef<PartnerShop[]>(partners);
+
+  // Correction #13: Full-Screen Partner Store Image Lightbox & Pinch-to-Zoom State
+  const [fullscreenLightbox, setFullscreenLightbox] = useState<{ images: string[]; index: number; storeName: string } | null>(null);
+  const [viewerZoom, setViewerZoom] = useState<number>(1);
+  const [viewerPan, setViewerPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
+  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const swipeStartXRef = useRef<number | null>(null);
+  const lastTapTimeRef = useRef<number>(0);
 
   useEffect(() => {
     currentUserRef.current = currentUser;
@@ -78,19 +136,76 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     activeBillModalRef.current = activeBillModal;
   }, [activeBillModal]);
 
-  // Fetch fresh approved partner stores directly from live server (Correction 2 — ensures uploaded shop images & updated partner settings appear immediately)
-  const fetchLivePartners = async () => {
+  useEffect(() => {
+    partnersRef.current = partners;
+  }, [partners]);
+
+  const openFullscreenViewer = (images: string[], startIndex: number, storeName: string) => {
+    if (!images || images.length === 0) return;
+    setViewerZoom(1);
+    setViewerPan({ x: 0, y: 0 });
+    setFullscreenLightbox({ images, index: Math.max(0, Math.min(startIndex, images.length - 1)), storeName });
+  };
+
+  const navigateFullscreen = useCallback((delta: number) => {
+    setFullscreenLightbox((prev) => {
+      if (!prev || prev.images.length <= 1) return prev;
+      const nextIdx = (prev.index + delta + prev.images.length) % prev.images.length;
+      return { ...prev, index: nextIdx };
+    });
+    setViewerZoom(1);
+    setViewerPan({ x: 0, y: 0 });
+  }, []);
+
+  useEffect(() => {
+    if (!fullscreenLightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullscreenLightbox(null);
+      else if (e.key === 'ArrowRight') navigateFullscreen(1);
+      else if (e.key === 'ArrowLeft') navigateFullscreen(-1);
+      else if (e.key === '+' || e.key === '=') setViewerZoom((z) => Math.min(4, Math.round((z + 0.5) * 100) / 100));
+      else if (e.key === '-') {
+        setViewerZoom((z) => {
+          const next = Math.max(1, Math.round((z - 0.5) * 100) / 100);
+          if (next === 1) setViewerPan({ x: 0, y: 0 });
+          return next;
+        });
+      } else if (e.key === '0') {
+        setViewerZoom(1);
+        setViewerPan({ x: 0, y: 0 });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fullscreenLightbox, navigateFullscreen]);
+
+  // Race-free, diff-checked live fetch of approved & visible (ON) partner stores (fixes listing lag/flickering!)
+  const fetchLivePartners = useCallback(async (showSpinnerIfEmpty = false) => {
+    if (isFetchingPartnersRef.current) return;
+    isFetchingPartnersRef.current = true;
+    const seq = ++partnerFetchSeqRef.current;
+    if (showSpinnerIfEmpty && partnersRef.current.length === 0) {
+      setIsLoadingPartners(true);
+    }
     try {
-      const res = await fetch(`/api/partners?approvedOnly=true&_t=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/partners?approvedOnly=true&customerView=true&_t=${Date.now()}`, { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
+      if (seq !== partnerFetchSeqRef.current) return;
       if (data.success && Array.isArray(data.partners)) {
-        const approved = data.partners.filter((p: PartnerShop) => p.status === 'approved');
-        setPartners(approved);
-        data.partners.forEach((p: PartnerShop) => StorageService.savePartner(p));
+        const cleanVisible = normalizeVisiblePartners(data.partners);
+        // Atomic silent cache replacement (NEVER loops savePartner() -> ZERO localStorage event storm!)
+        StorageService.replacePartnersFromServer(cleanVisible, true);
+        // Only trigger React state update when the visible store list ACTUALLY changed (preserves scroll & prevents flicker!)
+        setPartners((prev) => (arePartnerListsEquivalent(prev, cleanVisible) ? prev : cleanVisible));
       }
-    } catch {}
-  };
+    } catch {
+      // Preserve existing visible stores on transient network hiccup (never flash empty)
+    } finally {
+      isFetchingPartnersRef.current = false;
+      setIsLoadingPartners(false);
+    }
+  }, []);
 
   // Sync authoritative server MG Coin & Central Withdrawal Balances (Corrections 6 & 7)
   const syncLiveCustomerWallets = async () => {
@@ -105,15 +220,26 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     }
   };
 
-  // Open Store Details modal with fresh store images from server (Correction 2)
+  // Open Store Details modal with fresh store images & visibility verification from server (Corrections 2 & 13)
   const handleOpenStoreDetails = async (shop: PartnerShop) => {
     setActiveStoreImageIdx(0);
     setSelectedStoreModal(shop);
     try {
       const res = await fetch(`/api/partners/${encodeURIComponent(shop.id)}?_t=${Date.now()}`, { cache: 'no-store' });
+      if (res.status === 404) {
+        // Store was hidden (OFF) or archived by Admin — close modal & refresh visible directory!
+        setSelectedStoreModal(null);
+        fetchLivePartners(false);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.partner) {
+          if (data.partner.status !== 'approved' || data.partner.isVisible === false) {
+            setSelectedStoreModal(null);
+            fetchLivePartners(false);
+            return;
+          }
           setSelectedStoreModal(data.partner);
         }
       }
@@ -310,16 +436,31 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     }
   }, []);
 
-  // Main Effect: strictly scoped to [currentUser?.id] (NEVER re-runs on modal open/close!)
+  // Dedicated Partner Store Visibility Effect (isolated from user/bill state -> ZERO flicker & scroll preserved!)
   useEffect(() => {
-    // Initial live fetch of approved partners (for fresh images & settings), authoritative wallets, and bills
-    fetchLivePartners();
+    fetchLivePartners(true);
+    const partnerInterval = setInterval(() => {
+      fetchLivePartners(false);
+    }, 15000);
+    const onWindowFocus = () => {
+      fetchLivePartners(false);
+    };
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      clearInterval(partnerInterval);
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, [fetchLivePartners]);
+
+  // Main Billing & Wallet Effect: strictly scoped to [currentUser?.id, fetchPendingBills] (NEVER re-runs on modal open/close!)
+  useEffect(() => {
+    // Initial live fetch of authoritative wallets and bills
     syncLiveCustomerWallets();
     fetchPendingBills(true);
     fetchPastBills();
 
-    // Stable 3-second polling interval (guarded against overlapping requests & stale responses)
-    const interval = setInterval(() => {
+    // Stable 3-second billing poll (guarded against overlapping requests & stale responses)
+    const billInterval = setInterval(() => {
       fetchPendingBills(false);
     }, 3000);
 
@@ -342,9 +483,6 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
       }
     });
 
-    const unsubPartners = subscribe('partnersChanged', () => {
-      setPartners(StorageService.getApprovedPartners());
-    });
     const unsubMg = subscribe('mgUnifiedStatusChanged', (st: any) => {
       if (st?.isMgMember && st?.wallets) {
         setCoinBalance(Number(st.wallets.mgCoinBalance || 0));
@@ -362,25 +500,32 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
     });
 
     return () => {
-      clearInterval(interval);
+      clearInterval(billInterval);
       unsubUser();
-      unsubPartners();
       unsubMg();
       unsubCoin();
     };
   }, [currentUser?.id, fetchPendingBills]);
 
-  const districts = ['All', ...new Set(partners.map((p) => p.district))];
+  const districts = useMemo(
+    () => ['All', ...Array.from(new Set(partners.map((p) => p.district).filter(Boolean))).sort()],
+    [partners]
+  );
 
-  const filteredPartners = partners.filter((p) => {
-    const matchesSearch =
-      p.shopName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.partnerCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.pinCode.includes(searchQuery) ||
-      p.address.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesDistrict = selectedDistrict === 'All' || p.district === selectedDistrict;
-    return matchesSearch && matchesDistrict;
-  });
+  const filteredPartners = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return partners.filter((p) => {
+      const matchesSearch =
+        !q ||
+        (p.shopName || '').toLowerCase().includes(q) ||
+        (p.partnerCode || '').toLowerCase().includes(q) ||
+        (p.pinCode || '').includes(q) ||
+        (p.address || '').toLowerCase().includes(q) ||
+        (p.district || '').toLowerCase().includes(q);
+      const matchesDistrict = selectedDistrict === 'All' || p.district === selectedDistrict;
+      return matchesSearch && matchesDistrict;
+    });
+  }, [partners, searchQuery, selectedDistrict]);
 
   // Calculate local redemption cap for the active shop calculator
   const partnerCapPercent = activeShopForPay
@@ -1372,7 +1517,12 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
             </button>
           </div>
 
-          {filteredPartners.length === 0 ? (
+          {isLoadingPartners && partners.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-cream-300 p-8 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
+              <span>Loading authorized partner stores...</span>
+            </div>
+          ) : filteredPartners.length === 0 ? (
             <div className="bg-white rounded-2xl border border-cream-300 p-8 text-center text-xs text-gray-500">
               No partner shops found matching your search.
             </div>
@@ -1565,13 +1715,30 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                 const safeIdx = Math.min(activeStoreImageIdx, realImages.length - 1);
                 return (
                   <div className="space-y-2" data-testid="partner-store-gallery">
-                    <div className="relative rounded-2xl overflow-hidden bg-black h-48 sm:h-56 w-full border border-cream-300 shadow-md">
-                      <img
-                        src={realImages[safeIdx]}
-                        alt={`${selectedStoreModal.shopName} Photo ${safeIdx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                      <div className="absolute top-2.5 right-2.5 bg-black/70 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md">
+                    <div className="relative rounded-2xl overflow-hidden bg-neutral-950 h-52 sm:h-60 w-full border border-cream-300 shadow-md group">
+                      <button
+                        type="button"
+                        data-testid="partner-store-main-image-btn"
+                        onClick={() => openFullscreenViewer(realImages, safeIdx, selectedStoreModal.shopName)}
+                        className="w-full h-full flex items-center justify-center cursor-zoom-in focus:outline-none"
+                        title="Click to inspect full-screen with zoom"
+                      >
+                        <img
+                          src={realImages[safeIdx]}
+                          alt={`${selectedStoreModal.shopName} Photo ${safeIdx + 1}`}
+                          className="w-full h-full object-contain"
+                          decoding="async"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openFullscreenViewer(realImages, safeIdx, selectedStoreModal.shopName)}
+                        className="absolute bottom-2.5 right-2.5 bg-black/75 hover:bg-black/90 backdrop-blur-md text-white text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1 shadow-md cursor-pointer"
+                      >
+                        <Maximize2 className="w-3 h-3 text-amber-300" />
+                        <span>Full Screen &amp; Zoom</span>
+                      </button>
+                      <div className="absolute top-2.5 right-2.5 bg-black/70 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-md pointer-events-none">
                         <ImageIcon className="w-3 h-3 text-amber-300" />
                         <span>{safeIdx + 1} / {realImages.length}</span>
                       </div>
@@ -1580,16 +1747,22 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                           <button
                             type="button"
                             aria-label="Previous store photo"
-                            onClick={() => setActiveStoreImageIdx((safeIdx - 1 + realImages.length) % realImages.length)}
-                            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center shadow-md"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveStoreImageIdx((safeIdx - 1 + realImages.length) % realImages.length);
+                            }}
+                            className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center shadow-md"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             aria-label="Next store photo"
-                            onClick={() => setActiveStoreImageIdx((safeIdx + 1) % realImages.length)}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center shadow-md"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveStoreImageIdx((safeIdx + 1) % realImages.length);
+                            }}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center shadow-md"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -1597,24 +1770,32 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                       )}
                     </div>
 
-                    {/* Thumbnails row (Up to 4 real uploaded images) */}
+                    {/* Thumbnails row (Up to 4 real uploaded images — tap selects, tap again opens full-screen) */}
                     {realImages.length > 1 && (
                       <div className="grid grid-cols-4 gap-2">
                         {realImages.map((imgUrl, idx) => (
                           <button
                             key={idx}
                             type="button"
-                            onClick={() => setActiveStoreImageIdx(idx)}
-                            className={`relative h-14 rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                            onClick={() => {
+                              if (safeIdx === idx) {
+                                openFullscreenViewer(realImages, idx, selectedStoreModal.shopName);
+                              } else {
+                                setActiveStoreImageIdx(idx);
+                              }
+                            }}
+                            className={`relative h-14 rounded-xl overflow-hidden border-2 bg-neutral-950 transition-all cursor-pointer ${
                               safeIdx === idx
                                 ? 'border-emerald-600 ring-2 ring-emerald-300 shadow-sm'
-                                : 'border-cream-300 opacity-70 hover:opacity-100'
+                                : 'border-cream-300 opacity-75 hover:opacity-100'
                             }`}
                           >
                             <img
                               src={imgUrl}
                               alt={`Store Photo ${idx + 1}`}
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-contain"
+                              loading="lazy"
+                              decoding="async"
                             />
                           </button>
                         ))}
@@ -1692,6 +1873,232 @@ export const PartnerShopsDirectory: React.FC<PartnerShopsDirectoryProps> = ({ on
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* CORRECTION #13: FULL-SCREEN PARTNER STORE IMAGE VIEWER WITH PINCH-TO-ZOOM & NAVIGATION */}
+      {fullscreenLightbox && (
+        <div
+          data-testid="partner-store-fullscreen-viewer"
+          className="fixed inset-0 z-[100] bg-black/95 flex flex-col select-none animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${fullscreenLightbox.storeName} Full-Screen Image Viewer`}
+        >
+          {/* Top Bar: Store Name, Counter, Zoom Controls & Close */}
+          <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-3 bg-black/80 border-b border-white/10 text-white shrink-0">
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-black truncate">{fullscreenLightbox.storeName}</div>
+              <div className="text-[10px] text-gray-300 font-mono">
+                Photo {fullscreenLightbox.index + 1} of {fullscreenLightbox.images.length} &bull; Zoom {Math.round(viewerZoom * 100)}%
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() =>
+                  setViewerZoom((z) => {
+                    const next = Math.max(1, Math.round((z - 0.5) * 100) / 100);
+                    if (next === 1) setViewerPan({ x: 0, y: 0 });
+                    return next;
+                  })
+                }
+                disabled={viewerZoom <= 1}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white disabled:opacity-35"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Reset zoom"
+                onClick={() => {
+                  setViewerZoom(1);
+                  setViewerPan({ x: 0, y: 0 });
+                }}
+                className="px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-mono font-bold"
+              >
+                <RotateCcw className="w-3.5 h-3.5 inline mr-1" />
+                {Math.round(viewerZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => setViewerZoom((z) => Math.min(4, Math.round((z + 0.5) * 100) / 100))}
+                disabled={viewerZoom >= 4}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white disabled:opacity-35"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="partner-fullscreen-close"
+                aria-label="Close full-screen viewer"
+                onClick={() => setFullscreenLightbox(null)}
+                className="p-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white ml-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Main Interactive Zoom / Pinch / Pan Viewport */}
+          <div
+            className="flex-1 relative overflow-hidden flex items-center justify-center touch-none"
+            onTouchStart={(e) => {
+              if (e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                pinchStartDistRef.current = Math.hypot(dx, dy);
+                pinchStartZoomRef.current = viewerZoom;
+                dragStartRef.current = null;
+                swipeStartXRef.current = null;
+              } else if (e.touches.length === 1) {
+                const now = Date.now();
+                if (now - lastTapTimeRef.current < 280) {
+                  // Double-tap to toggle 1x <-> 2.2x zoom on mobile
+                  if (viewerZoom > 1) {
+                    setViewerZoom(1);
+                    setViewerPan({ x: 0, y: 0 });
+                  } else {
+                    setViewerZoom(2.2);
+                  }
+                  lastTapTimeRef.current = 0;
+                  return;
+                }
+                lastTapTimeRef.current = now;
+                if (viewerZoom > 1) {
+                  dragStartRef.current = {
+                    x: e.touches[0].clientX,
+                    y: e.touches[0].clientY,
+                    panX: viewerPan.x,
+                    panY: viewerPan.y,
+                  };
+                } else {
+                  swipeStartXRef.current = e.touches[0].clientX;
+                }
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 2 && pinchStartDistRef.current) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.hypot(dx, dy);
+                const nextZoom = Math.min(4, Math.max(1, Math.round((pinchStartZoomRef.current * (dist / pinchStartDistRef.current)) * 100) / 100));
+                setViewerZoom(nextZoom);
+                if (nextZoom === 1) setViewerPan({ x: 0, y: 0 });
+              } else if (e.touches.length === 1 && dragStartRef.current && viewerZoom > 1) {
+                const dx = e.touches[0].clientX - dragStartRef.current.x;
+                const dy = e.touches[0].clientY - dragStartRef.current.y;
+                setViewerPan({ x: dragStartRef.current.panX + dx, y: dragStartRef.current.panY + dy });
+              }
+            }}
+            onTouchEnd={(e) => {
+              if (e.touches.length < 2) {
+                pinchStartDistRef.current = null;
+              }
+              if (e.touches.length === 0) {
+                if (swipeStartXRef.current !== null && viewerZoom === 1 && e.changedTouches.length > 0) {
+                  const deltaX = e.changedTouches[0].clientX - swipeStartXRef.current;
+                  if (Math.abs(deltaX) > 48) {
+                    navigateFullscreen(deltaX < 0 ? 1 : -1);
+                  }
+                }
+                swipeStartXRef.current = null;
+                dragStartRef.current = null;
+              }
+            }}
+            onMouseDown={(e) => {
+              if (viewerZoom > 1) {
+                dragStartRef.current = { x: e.clientX, y: e.clientY, panX: viewerPan.x, panY: viewerPan.y };
+              }
+            }}
+            onMouseMove={(e) => {
+              if (dragStartRef.current && viewerZoom > 1) {
+                setViewerPan({
+                  x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
+                  y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
+                });
+              }
+            }}
+            onMouseUp={() => {
+              dragStartRef.current = null;
+            }}
+            onMouseLeave={() => {
+              dragStartRef.current = null;
+            }}
+            onWheel={(e) => {
+              const delta = e.deltaY < 0 ? 0.25 : -0.25;
+              setViewerZoom((z) => {
+                const next = Math.min(4, Math.max(1, Math.round((z + delta) * 100) / 100));
+                if (next === 1) setViewerPan({ x: 0, y: 0 });
+                return next;
+              });
+            }}
+          >
+            <img
+              src={fullscreenLightbox.images[fullscreenLightbox.index]}
+              alt={`${fullscreenLightbox.storeName} Full Image ${fullscreenLightbox.index + 1}`}
+              draggable={false}
+              style={{
+                transform: `translate3d(${viewerPan.x}px, ${viewerPan.y}px, 0) scale(${viewerZoom})`,
+                transition: dragStartRef.current || pinchStartDistRef.current ? 'none' : 'transform 120ms ease-out',
+              }}
+              className="max-w-full max-h-full object-contain pointer-events-none"
+            />
+
+            {fullscreenLightbox.images.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  data-testid="partner-fullscreen-prev"
+                  aria-label="Previous image"
+                  onClick={() => navigateFullscreen(-1)}
+                  className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/70 hover:bg-black/90 text-white border border-white/20 flex items-center justify-center shadow-lg"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="partner-fullscreen-next"
+                  aria-label="Next image"
+                  onClick={() => navigateFullscreen(1)}
+                  className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/70 hover:bg-black/90 text-white border border-white/20 flex items-center justify-center shadow-lg"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Bottom Strip: Thumbnails & Mobile Pinch Hint */}
+          <div className="px-3 py-2.5 bg-black/85 border-t border-white/10 shrink-0 space-y-2">
+            {fullscreenLightbox.images.length > 1 && (
+              <div className="flex items-center justify-center gap-2 overflow-x-auto">
+                {fullscreenLightbox.images.map((url, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setFullscreenLightbox((prev) => (prev ? { ...prev, index: idx } : prev));
+                      setActiveStoreImageIdx(idx);
+                      setViewerZoom(1);
+                      setViewerPan({ x: 0, y: 0 });
+                    }}
+                    className={`w-14 h-12 rounded-lg overflow-hidden border-2 bg-neutral-900 shrink-0 ${
+                      idx === fullscreenLightbox.index ? 'border-amber-400 ring-2 ring-amber-400/50' : 'border-white/25 opacity-65 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={url} alt={`Thumb ${idx + 1}`} className="w-full h-full object-contain" />
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="text-center text-[10px] text-gray-400">
+              Pinch or double-tap to zoom on mobile &bull; Drag to pan when zoomed &bull; Swipe or use arrows for next photo
+            </p>
           </div>
         </div>
       )}

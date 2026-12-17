@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getDb, persistDatabase } from '../../db.js';
+import { mgCompanyAndExpiryService, COMPANY_MEMBER_ID } from './mgCompanyAndExpiryService.js';
 
 export const referralService = {
   // 1. Generate Non-Sequential, Secure Random Unique MG Member ID
@@ -48,6 +49,24 @@ export const referralService = {
     // Prevent self-referral
     if (selfMemberId && cleanSponsor === selfMemberId.trim().toUpperCase()) {
       return { valid: false, error: 'Self-referral is strictly prohibited.' };
+    }
+
+    // Recognize reserved Company Account MG786369 canonically without treating it as an ordinary customer account
+    if (cleanSponsor === COMPANY_MEMBER_ID) {
+      const comp = mgCompanyAndExpiryService.ensureCompanyAccount();
+      return {
+        valid: true,
+        sponsor: {
+          id: COMPANY_MEMBER_ID,
+          member_id: comp?.company_member_id || COMPANY_MEMBER_ID,
+          name: comp?.company_name || 'MAGIZH SHOPPING',
+          email: null,
+          phone: null,
+          status: comp?.status || 'ACTIVE',
+          isActive: true,
+          isCompanyAccount: true,
+        },
+      };
     }
 
     const res = db.exec('SELECT id, member_id, name, email, phone, membership_status FROM mg_members WHERE UPPER(member_id) = ?', [cleanSponsor]);
@@ -272,35 +291,93 @@ export const referralService = {
     const visited = new Set();
 
     for (const rate of tierRates) {
-      if (!currentBeneficiary) break;
-      if (visited.has(currentBeneficiary)) break; // Guard against circular loops
-      visited.add(currentBeneficiary);
+      if (rate.amount <= 0) continue;
 
-      // Lookup beneficiary in database
-      const userRes = db.exec('SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?', [currentBeneficiary]);
-      if (!userRes[0] || !userRes[0].values[0]) break;
+      let beneficiaryUserId = null;
+      let beneficiaryMemberId = null;
+      let beneficiaryName = null;
+      let nextSponsorId = null;
+      let beneficiaryStatus = null;
 
-      const [beneficiaryUserId, beneficiaryMemberId, beneficiaryName, nextSponsorId, beneficiaryStatus] = userRes[0].values[0];
+      if (currentBeneficiary && !visited.has(currentBeneficiary)) {
+        visited.add(currentBeneficiary);
+        if (currentBeneficiary === COMPANY_MEMBER_ID) {
+          beneficiaryMemberId = COMPANY_MEMBER_ID;
+          beneficiaryName = 'MAGIZH SHOPPING';
+          beneficiaryStatus = 'COMPANY';
+          nextSponsorId = null;
+        } else {
+          const userRes = db.exec('SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?', [currentBeneficiary]);
+          if (userRes[0] && userRes[0].values[0]) {
+            [beneficiaryUserId, beneficiaryMemberId, beneficiaryName, nextSponsorId, beneficiaryStatus] = userRes[0].values[0];
+          }
+        }
+      }
 
-      // Record traceable 5-level ledger entry (MG00000 System Root Sponsor never receives test commissions)
-      const isSystemRoot = String(beneficiaryMemberId || '').toUpperCase() === 'MG00000';
-      const shouldCredit = !isSystemRoot && beneficiaryStatus === 'ACTIVE' && rate.amount > 0;
-      try {
-        const fiveIdem = `STARTER-ACT:${sourceActivationId}:${beneficiaryMemberId}:L${rate.tier}`;
-        db.run(`
-          INSERT OR IGNORE INTO mg_five_level_referral_ledger (
-            idempotency_key, source_event_id, source_event_type, plan_id,
-            source_member_id, beneficiary_member_id, referral_level,
-            base_amount, commission_rate_percent, commission_amount,
-            wallet_type, commission_status, created_at
-          ) VALUES (?, ?, 'STARTER_ACTIVATION', 'PLAN_STARTER_1100', ?, ?, ?, 1100.0, 0.0, ?, 'WITHDRAWAL_CASH', ?, ?)
-        `, [
-          fiveIdem, sourceActivationId, newMemberId, beneficiaryMemberId, rate.tier,
-          shouldCredit ? rate.amount : 0.0,
-          shouldCredit ? 'CREDITED' : (rate.amount <= 0 ? 'SKIPPED_ZERO_RATE' : 'TRACKED'),
-          nowIso
-        ]);
-      } catch (_) {}
+      // Evaluate eligibility: MG00000 / MG786369 / missing / inactive sponsors NEVER receive member referral payout;
+      // unallocated amount routes atomically & idempotently to Reserved Company Account MG786369!
+      const cleanBen = String(beneficiaryMemberId || '').trim().toUpperCase();
+      const isReservedOrRoot = cleanBen === 'MG00000' || cleanBen === COMPANY_MEMBER_ID;
+      const shouldCredit = Boolean(beneficiaryMemberId) && !isReservedOrRoot && beneficiaryStatus === 'ACTIVE' && rate.amount > 0;
+      const routingReason = !beneficiaryMemberId
+        ? `No Level ${rate.tier} upline sponsor exists for ${newMemberId}`
+        : isReservedOrRoot
+        ? `Level ${rate.tier} sponsor (${cleanBen}) is a reserved System/Company account`
+        : `Level ${rate.tier} sponsor (${cleanBen}) is not ACTIVE (${beneficiaryStatus || 'UNKNOWN'})`;
+
+      if (beneficiaryMemberId && !isReservedOrRoot) {
+        try {
+          const fiveIdem = `STARTER-ACT:${sourceActivationId}:${beneficiaryMemberId}:L${rate.tier}`;
+          db.run(`
+            INSERT OR IGNORE INTO mg_five_level_referral_ledger (
+              idempotency_key, source_event_id, source_event_type, plan_id,
+              source_member_id, beneficiary_member_id, referral_level,
+              base_amount, commission_rate_percent, commission_amount,
+              wallet_type, commission_status, created_at
+            ) VALUES (?, ?, 'STARTER_ACTIVATION', 'PLAN_STARTER_1100', ?, ?, ?, 1100.0, 0.0, ?, 'WITHDRAWAL_CASH', ?, ?)
+          `, [
+            fiveIdem, sourceActivationId, newMemberId, beneficiaryMemberId, rate.tier,
+            shouldCredit ? rate.amount : 0.0,
+            shouldCredit ? 'CREDITED' : 'ROUTED_TO_COMPANY',
+            nowIso
+          ]);
+        } catch (_) {}
+      }
+
+      if (!shouldCredit) {
+        try {
+          const compRes = mgCompanyAndExpiryService.recordCompanyRoutedReferral({
+            sourceTxId: String(sourceActivationId),
+            sourceEventType: 'STARTER_ACTIVATION',
+            downlineMemberId: newMemberId,
+            ineligibleSponsorId: cleanBen || null,
+            planId: 'PLAN_STARTER_1100',
+            planCode: 'STARTER',
+            planName: 'Starter',
+            referralLevel: rate.tier,
+            eligibleBaseAmount: 1100.0,
+            commissionPercent: 0,
+            amount: rate.amount,
+            routingReason,
+            idempotencyKey: `STARTER-COMP-REF:${sourceActivationId}:L${rate.tier}`,
+            createdAt: nowIso,
+            inTransaction: true,
+          });
+          distributed.push({
+            tier: rate.tier,
+            beneficiary: COMPANY_MEMBER_ID,
+            name: 'MAGIZH SHOPPING',
+            amount: rate.amount,
+            routedToCompany: true,
+            duplicatePrevented: Boolean(compRes?.duplicatePrevented),
+            routingReason,
+          });
+        } catch (compErr) {
+          console.error(`[ReferralService] Company routing error L${rate.tier}:`, compErr.message);
+        }
+        currentBeneficiary = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
+        continue;
+      }
 
       // Only credit eligible ACTIVE members with positive rate
       if (shouldCredit) {

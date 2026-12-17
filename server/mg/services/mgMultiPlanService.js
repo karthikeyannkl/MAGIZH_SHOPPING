@@ -1630,6 +1630,20 @@ export const mgMultiPlanService = {
       if (!cursor || visited.has(cursor)) return null;
       visited.add(cursor);
 
+      if (cursor === COMPANY_MEMBER_ID) {
+        if (hop === lvl) {
+          return {
+            id: COMPANY_MEMBER_ID,
+            memberId: COMPANY_MEMBER_ID,
+            name: 'MAGIZH SHOPPING',
+            sponsorId: null,
+            membershipStatus: 'COMPANY',
+            hop,
+          };
+        }
+        return null;
+      }
+
       const uRes = db.exec(
         'SELECT COALESCE(id, shopping_user_id, member_id), member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
         [cursor]
@@ -2236,8 +2250,20 @@ export const mgMultiPlanService = {
             requestCode,
             req.member_id,
             req.next_level_upgrade_amount,
-            { inTransaction: true, planId: req.plan_id }
+            { inTransaction: true, planId: req.plan_id, targetLevel: nextLvl }
           );
+          try {
+            this.distributeLevelMatchedReferralIncome({
+              sourceEventId: requestCode,
+              sourceEventType: 'LEVEL_UPGRADE',
+              planId: req.plan_id,
+              downlineMemberId: req.member_id,
+              directSponsorId: member?.sponsor_id || null,
+              targetLevel: nextLvl,
+              eligibleBaseAmountOverride: Number(req.next_level_upgrade_amount),
+              skipPersist: true,
+            });
+          } catch (_) {}
         }
       } else if (req.chosen_option === 'OPTION_B_CLOSE') {
         db.run(

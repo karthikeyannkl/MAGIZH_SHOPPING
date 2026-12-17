@@ -1358,7 +1358,21 @@ export const StorageService = {
   },
 
   getApprovedPartners(): PartnerShop[] {
-    return this.getPartners().filter((p) => p.status === 'approved');
+    return this.getPartners().filter((p) => p.status === 'approved' && p.isVisible !== false);
+  },
+
+  replacePartnersFromServer(serverPartners: PartnerShop[], silent = true): void {
+    const dedupMap = new Map<string, PartnerShop>();
+    for (const p of Array.isArray(serverPartners) ? serverPartners : []) {
+      if (p && p.id && !dedupMap.has(p.id)) {
+        dedupMap.set(p.id, p);
+      }
+    }
+    const cleanList = Array.from(dedupMap.values());
+    setStorage(KEYS.PARTNERS, cleanList);
+    if (!silent) {
+      emit('partnersChanged', cleanList);
+    }
   },
 
   getActivePartner(): PartnerShop | null {
