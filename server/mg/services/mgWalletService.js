@@ -74,7 +74,10 @@ export const mgWalletService = {
     const db = getDb();
     if (!db) throw new Error('Database not initialized');
 
-    const cleanMemberId = memberId.trim().toUpperCase();
+    const cleanMemberId = String(memberId || '').trim().toUpperCase();
+    if (mgCompanyAndExpiryService.isReservedCompanyAccount(cleanMemberId)) {
+      throw new Error('Permanent Company Root Account MG786369 is a reserved system account and cannot be modified through ordinary member wallet adjustments.');
+    }
     const amt = Number(amount);
     if (isNaN(amt) || amt <= 0) throw new Error('Amount must be positive number');
 

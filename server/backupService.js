@@ -360,12 +360,26 @@ export const backupService = {
       let companyRootVerified = false;
       let restoredCompanyAccount = null;
       try {
-        const compRes = stagingDb.exec("SELECT company_member_id, company_name, mobile, email, referral_code, referral_link_path, is_root_sponsor, is_permanent, status FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369' LIMIT 1");
+        const compRes = stagingDb.exec("SELECT company_member_id, company_name, account_type, mobile, email, referral_code, referral_link_path, is_system_account, is_root_sponsor, is_permanent, is_withdrawable_via_member_flow, allow_customer_purchase, status FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369' LIMIT 1");
         if (compRes[0] && compRes[0].values[0]) {
           const cols = compRes[0].columns;
           const row = compRes[0].values[0];
           restoredCompanyAccount = Object.fromEntries(cols.map((c, idx) => [c, row[idx]]));
-          companyRootVerified = restoredCompanyAccount.company_member_id === 'MG786369' && restoredCompanyAccount.status === 'ACTIVE';
+          companyRootVerified = Boolean(
+            restoredCompanyAccount.company_member_id === 'MG786369' &&
+            restoredCompanyAccount.company_name === 'MAGIZH SHOPPING' &&
+            restoredCompanyAccount.account_type === 'COMPANY_RESERVED_SYSTEM' &&
+            restoredCompanyAccount.mobile === '9345151709' &&
+            String(restoredCompanyAccount.email || '').toLowerCase() === 'magizhcafee@gmail.com' &&
+            restoredCompanyAccount.referral_code === 'MG786369' &&
+            restoredCompanyAccount.referral_link_path === '/register?ref=MG786369' &&
+            Number(restoredCompanyAccount.is_system_account) === 1 &&
+            Number(restoredCompanyAccount.is_root_sponsor) === 1 &&
+            Number(restoredCompanyAccount.is_permanent) === 1 &&
+            Number(restoredCompanyAccount.is_withdrawable_via_member_flow) === 0 &&
+            Number(restoredCompanyAccount.allow_customer_purchase) === 0 &&
+            restoredCompanyAccount.status === 'ACTIVE'
+          );
         }
       } catch (_) {}
       if (restoredTables.mg_company_accounts >= 0 && !companyRootVerified) {

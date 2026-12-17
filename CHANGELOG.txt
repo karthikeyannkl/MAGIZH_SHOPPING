@@ -1,130 +1,72 @@
 ================================================================================
-MAGIZH SHOPPING - PERMANENT COMPANY ROOT ACCOUNT MG786369 (MODIFIED FILES ONLY)
-Generated At: 2026-12-17 20:23:31 +05:30
-Scope: ONLY newly modified and newly created files for MG786369 Permanent Root
-       (NO dist, NO node_modules, NO build, NO .sqlite, NO .env, NO runtime data)
+MAGIZH SHOPPING - V6.10 FINAL SECURITY HARDENING (MODIFIED FILES ONLY)
+Generated At: 2026-12-17 21:02:39 +05:30
+Scope: ONLY files created/modified for Migration 017 security hardening
+       (Migration 016 untouched; NO dist, NO node_modules, NO build, NO .sqlite, NO .env)
 ================================================================================
 
-PERMANENT COMPANY ROOT DETAILS:
-  Company Name       : MAGIZH SHOPPING
-  Permanent ID       : MG786369
-  Mobile             : 9345151709
-  Email              : magizhcafee@gmail.com
-  Account Type       : COMPANY_RESERVED_SYSTEM (Root Sponsor = TRUE, Permanent = TRUE)
-  Referral Link      : /register?ref=MG786369
+SECURITY HARDENING INCLUDED:
+  1. BEFORE UPDATE immutability triggers on ALL 4 Company Ledgers (Migration 017):
+       - mg_company_referral_ledger
+       - mg_company_upgrade_ledger
+       - mg_company_expired_shopping_cash_ledger
+       - mg_company_expired_mg_coin_ledger
+  2. Strict 13-field BEFORE UPDATE identity & contact lock on MG786369:
+       company_member_id, company_name, mobile, email, referral_code,
+       referral_link_path, account_type, is_system_account, is_root_sponsor,
+       is_permanent, is_withdrawable_via_member_flow, allow_customer_purchase, status.
+  3. BEFORE INSERT duplicate/competing Company Root trigger on mg_company_accounts.
+  4. Admin & Profile bypass guards blocking MG786369 / 9345151709 / magizhcafee@gmail.com
+     from Admin wallet adjustment, Admin credit-coins, customer coin-requests, and profile spoofing.
+  5. Hardened post-reset & backup-restore verification checking all 13 fields & all 12 triggers.
 
-CHANGES INCLUDED:
-  1. Migration 016: Separate mg_company_upgrade_ledger table + 6 SQLite immutability triggers protecting MG786369 & all 4 Company Ledgers.
-  2. Referral Registration: No sponsor -> MG786369; valid sponsor preserved untouched; /register?ref=MG786369 binds to MG786369 tree; duplicate 9345151709/magizhcafee@gmail.com blocked.
-  3. Restrictions: Blocked MG786369 customer orders, Partner Bill billing/payment, and member withdrawals.
-  4. 4 Separate Company Ledgers: Referral Income, Upgrade Allocations, Expired Shopping Cash (Rs), Expired MG Coins (Coins) isolated from customer wallets.
-  5. Admin Dashboard: Permanent identity, contact details, Copy/Share referral link, 6 KPIs, 4 ledger tabs, Direct Referral Tree, and updated MG786369 placeholder.
-  6. Reset & Backup Safeguards: Explicit PROTECTED_COMPANY_TABLES denylist, post-reset verification, backup manifest company metadata & restore verification.
-
-TOTAL DELIVERED SOURCE / MIGRATION FILES: 14
+TOTAL DELIVERED SOURCE / MIGRATION FILES: 6
 --------------------------------------------------------------------------------
-FILE: migrations/016_permanent_company_root_account.sql
+FILE: migrations/017_company_root_and_ledger_immutability_hardening.sql
   STATUS  : NEW
-  SCOPE   : Database Protection & Separate Upgrade Ledger
-  CHANGE  : New additive migration creating dedicated mg_company_upgrade_ledger table & indexes plus 6 SQLite BEFORE DELETE / BEFORE UPDATE immutability triggers protecting Permanent Company Root Account MG786369 and all 4 Company Accounting Ledgers.
-  SIZE    : 3994 bytes
-  SHA-256 : 51FE27481050E5A8187B664BB8F18EA5A00754D925D301A22987B9AACB7E287B
+  SCOPE   : Migration 017 — 13-Field Company Identity Lock & 4-Ledger BEFORE UPDATE Triggers
+  CHANGE  : New additive migration (Migration 016 untouched) adding BEFORE UPDATE immutability triggers on all 4 Company Ledgers (mg_company_referral_ledger, mg_company_upgrade_ledger, mg_company_expired_shopping_cash_ledger, mg_company_expired_mg_coin_ledger), strict 13-field BEFORE UPDATE identity/contact protection on MG786369, and BEFORE INSERT duplicate/competing company root protection.
+  SIZE    : 3825 bytes
+  SHA-256 : 1ECEDD93C8E7F2FC4AD47EFBA46EBEB722B5A9BFA2EBFB6161BC64646B1146B0
 
 FILE: server/api.js
   STATUS  : MODIFIED
-  SCOPE   : Registration Attribution, Contact Lock & Customer Purchase/Bill Restrictions
-  CHANGE  : Attributed sponsor-less customer signups to permanent root MG786369 (preserving valid member sponsors untouched); blocked duplicate customer registration with 9345151709 or magizhcafee@gmail.com (409); blocked customer checkout (POST /api/orders) and Partner Bill confirmation (403) for MG786369.
-  SIZE    : 182538 bytes
-  SHA-256 : B53877C5B890D9DCC56774D6F9218F8DF7BC80E3088057EA8F01AF5F4CA81E8B
+  SCOPE   : Admin & Profile Bypass Prevention
+  CHANGE  : Blocked POST /api/admin/credit-coins (403), POST /api/customer/coin-requests (403), and PUT/POST /api/customer/profile contact spoofing (409 RESERVED_COMPANY_CONTACT) targeting MG786369, 9345151709, or magizhcafee@gmail.com.
+  SIZE    : 183830 bytes
+  SHA-256 : 395EF27CA551002C85CB02C0EAF8299BE14103ADBB54049356671D820E219D2C
 
 FILE: server/backupService.js
   STATUS  : MODIFIED
-  SCOPE   : Backup Manifest & Isolated Restore Verification for MG786369
-  CHANGE  : Recorded companyRootAccount (MG786369), companyRootProtected flag, and all 4 Company Ledger counts in backup manifests; enforced MG786369 verification during performTestRestore().
-  SIZE    : 16732 bytes
-  SHA-256 : 86FDAD3417FCB255A6FB250B96CF5784AFCA4328A8658A2EFE7A657280DACCE9
-
-FILE: server/db.js
-  STATUS  : MODIFIED
-  SCOPE   : Partner Bill Server-Side Restriction for MG786369
-  CHANGE  : Blocked createPartnerBill() and customerConfirmBillPayment() for Permanent Company Root Account MG786369 / 9345151709 at the database service layer.
-  SIZE    : 161474 bytes
-  SHA-256 : CC4B79086675B36485D413D6F23DEAABEDB0DDB4156C3E27CE0C441E5BA60EC4
+  SCOPE   : Backup Restore 13-Field Company Root Identity Verification
+  CHANGE  : Upgraded performTestRestore() to strictly verify all 13 permanent identity, contact, referral, and security fields of MG786369.
+  SIZE    : 17700 bytes
+  SHA-256 : 8EBB0E2B1178AD9A40C4F0E54D8691FAA9028B66617DA6BD53128CF6DA628D12
 
 FILE: server/mg/mgApi.js
   STATUS  : MODIFIED
-  SCOPE   : Reset Protection Denylist & Live Counts
-  CHANGE  : Added explicit PROTECTED_COMPANY_TABLES denylist guarding mg_company_accounts and all 4 Company Ledgers in clean-test-data-reset, post-reset MG786369 & ledger row-count assertions, and permanentCompanyRoot + company ledger counts in live-counts.
-  SIZE    : 116616 bytes
-  SHA-256 : 65A991D9D626A5F2B4A2A601660E3492044158754856337C882F3A53348CBC0F
+  SCOPE   : Admin Bypass Prevention & Post-Reset 13-Field / 12-Trigger Safeguard
+  CHANGE  : Blocked POST /api/mg/admin/wallet/adjust for MG786369 (HTTP 403); upgraded clean-test-data-reset post-reset safeguard to verify all 13 canonical MG786369 identity/contact fields and all 12 SQLite company protection triggers.
+  SIZE    : 118067 bytes
+  SHA-256 : B3B921ED08ACF81B007094496E420C87F6A462E6BDEC26EC3F663A574728CDED
 
 FILE: server/mg/mgSchema.js
   STATUS  : MODIFIED
-  SCOPE   : Permanent Company Root Schema & Migration 016 Bootstrap
-  CHANGE  : Added safe idempotent column additions (mobile, email, referral_code, referral_link_path, is_root_sponsor, is_permanent, allow_customer_purchase), canonical single-row MG786369 upsert (9345151709, magizhcafee@gmail.com, /register?ref=MG786369), and automatic Migration 016 trigger installation.
-  SIZE    : 47398 bytes
-  SHA-256 : 3AA88E43108EC3AC2D39DDD7E8B117AFE8CF42D60730F5B0C7881D6F1A14CEE7
+  SCOPE   : Migration 017 Bootstrap & Redundant Write Avoidance
+  CHANGE  : Loaded and executed Migration 017 idempotently after Migration 016; skipped redundant UPDATE on mg_company_accounts when all 13 canonical MG786369 fields are already aligned.
+  SIZE    : 48897 bytes
+  SHA-256 : 0ED0A9911B3D706C6C4CD6021C101CDEFC103741FC097DFCEED615589817A523
 
-FILE: server/mg/services/membershipService.js
+FILE: server/mg/services/mgWalletService.js
   STATUS  : MODIFIED
-  SCOPE   : MG Membership Root Sponsor Fallback & Contact Protection
-  CHANGE  : Blocked ordinary MG Membership registration using reserved company contact (9345151709 / magizhcafee@gmail.com) or MG786369; assigned MG786369 when no valid sponsor is provided while preserving existing valid member sponsors.
-  SIZE    : 35654 bytes
-  SHA-256 : D1165394B0FDC86886FF2E1A7309FE4645173FE49665657AF3E784DEE1B0AA38
-
-FILE: server/mg/services/mgCommissionService.js
-  STATUS  : MODIFIED
-  SCOPE   : Separate Company Upgrade Allocation Ledger Routing
-  CHANGE  : Routed unallocated upgrade allocations in distributeLevelUpgradeCommission() strictly to dedicated mg_company_upgrade_ledger via recordCompanyRoutedUpgradeAllocation().
-  SIZE    : 36521 bytes
-  SHA-256 : 4F8A84F534936837A3FE618DA5D9247ADC1D879D28C0E93E45FE6EDB28B349C6
-
-FILE: server/mg/services/mgCompanyAndExpiryService.js
-  STATUS  : MODIFIED
-  SCOPE   : Permanent Company Root Service, 4 Separate Ledgers & Direct Referral Tree
-  CHANGE  : Added canonical COMPANY_MOBILE (9345151709), COMPANY_EMAIL (magizhcafee@gmail.com), COMPANY_REFERRAL_LINK_PATH (/register?ref=MG786369), isReservedCompanyContact(), recordCompanyRoutedUpgradeAllocation() (dedicated mg_company_upgrade_ledger), getCompanyDirectReferralTree(), and separated 4-ledger Admin report output.
-  SIZE    : 40989 bytes
-  SHA-256 : E848F541B305558437F7A75064A1F4C69CD471E40FD1BCAB37BB1B4CF2981274
-
-FILE: server/mg/services/mgMultiPlanService.js
-  STATUS  : MODIFIED
-  SCOPE   : Separate Company Referral vs Upgrade Ledger Routing
-  CHANGE  : Separated unallocated upgrade-event routing into mg_company_upgrade_ledger while keeping plan-activation referral routing strictly in mg_company_referral_ledger.
-  SIZE    : 165366 bytes
-  SHA-256 : F21E8F0CF8B0C0DAA22AA9DAF705DA97682531272A4105348EF571018C179D15
-
-FILE: server/mg/services/referralService.js
-  STATUS  : MODIFIED
-  SCOPE   : Canonical Permanent Company Root Sponsor Validation
-  CHANGE  : Updated validateSponsor(MG786369) to return canonical permanent company contact, isRootSponsor=true, and isPermanent=true metadata.
-  SIZE    : 33469 bytes
-  SHA-256 : 76B545EAA7CDE46F1EAAF473196D78DE141D0C31710C63C5D67480C821EE65FE
-
-FILE: src/components/admin/AdminPanel.tsx
-  STATUS  : MODIFIED
-  SCOPE   : Admin Database Reset Preserved Config Indicator
-  CHANGE  : Displayed Company Root (MG786369) preserved count in Admin Database & Backup Reset panel.
-  SIZE    : 384452 bytes
-  SHA-256 : 732E90F6B95F6C33B790DC98759BF1D7EC1C9E2E5F01283AE85DC563678519D0
-
-FILE: src/components/mg/MgAdminCompanyAccountReport.tsx
-  STATUS  : MODIFIED
-  SCOPE   : Admin Permanent Company Root Dashboard
-  CHANGE  : Displayed Permanent Company ID (MG786369), Name (MAGIZH SHOPPING), Mobile (9345151709), Email (magizhcafee@gmail.com), ACTIVE & Root Sponsor Reset-Protected badges, Permanent Referral Link with Copy & Share actions, 6 KPI cards, 4 separate ledger tabs (Referral, Upgrade Allocation, Expired SC, Expired MG Coins), and Direct Referral Tree tab.
-  SIZE    : 38460 bytes
-  SHA-256 : D2F78943E603C5A6800F4BB565B3660D60DACF738FDFDE06048EF594FC3300D0
-
-FILE: src/components/mg/MgMembershipPortal.tsx
-  STATUS  : MODIFIED
-  SCOPE   : User-Facing Sponsor Placeholder Update
-  CHANGE  : Updated sponsor ID input placeholder from legacy MG00000 to permanent company root example MG786369.
-  SIZE    : 29244 bytes
-  SHA-256 : B95F03A5BDDDB05AB3FF5A93A2CD60EA1651A5481ADA2188CEFF96C3BF5AB078
+  SCOPE   : Admin Bypass Prevention — Member Wallet Adjustment Guard
+  CHANGE  : Blocked adjustWallet() from targeting Permanent Company Root Account MG786369.
+  SIZE    : 12177 bytes
+  SHA-256 : 6F3C4C3FF3313D6564C9F77DCD53EE304008C7C381E64C323F2A6A9D0082C87D
 
 ================================================================================
-DEPLOYMENT NOTE (ONLY AFTER SEPARATE PRODUCTION APPROVAL):
-  1. Extract preserving directory structure over project root.
-  2. Run "npm run build" to rebuild dist/.
-  3. Restart server ("npm start"); Migration 016 & immutability triggers apply automatically & idempotently.
-  4. Existing members, valid sponsor relationships, and historical ledgers are preserved untouched.
+DEPLOYMENT NOTE (ONLY AFTER SEPARATE APPROVAL):
+  1. Extract preserving directory structure over the V6.10 source root.
+  2. Run "npm run build" and restart server ("npm start").
+  3. Migration 017 installs all 6 new triggers automatically & idempotently.
 ================================================================================

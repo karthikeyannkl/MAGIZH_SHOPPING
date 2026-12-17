@@ -1133,6 +1133,15 @@ const handleCustomerProfileUpdate = (req, res) => {
     if (mobile && !/^\d{10}$/.test(String(mobile).trim())) {
       return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
     }
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(customerId) ||
+      mgCompanyAndExpiryService.isReservedCompanyContact(mobile || '', email || '')
+    ) {
+      return res.status(409).json({
+        error: 'This mobile number, email, or Member ID is permanently reserved for the MAGIZH SHOPPING Company Root Account (MG786369) and cannot be assigned to an ordinary customer profile.',
+        code: 'RESERVED_COMPANY_CONTACT',
+      });
+    }
 
     const updated = dbService.updateCustomerProfile(customerId, {
       name,
@@ -3670,6 +3679,13 @@ apiRouter.post('/admin/credit-coins', requireAdminAuth, (req, res) => {
     if (!customerId || !coins) {
       return res.status(400).json({ error: 'Customer ID and coins amount are required.' });
     }
+    if (mgCompanyAndExpiryService.isReservedCompanyAccount(customerId)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Permanent Company Root Account MG786369 is a reserved system account and cannot receive ordinary customer MG Coin credits.',
+        code: 'COMPANY_ACCOUNT_PROTECTED',
+      });
+    }
 
     const result = dbService.creditCustomerCoinsWithNotification(
       customerId,
@@ -3714,6 +3730,17 @@ apiRouter.post('/customer/coin-requests', (req, res) => {
 
     if (!customerPhone && !customerId) {
       return res.status(400).json({ error: 'Customer identifier (ID or Mobile) is required.' });
+    }
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(customerId) ||
+      mgCompanyAndExpiryService.isReservedCompanyAccount(mgMemberRefId) ||
+      mgCompanyAndExpiryService.isReservedCompanyContact(customerPhone || '', customerEmail || '')
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Permanent Company Root Account MG786369 cannot submit ordinary customer MG Coin credit requests.',
+        code: 'COMPANY_ACCOUNT_PROTECTED',
+      });
     }
     const coinAmount = parseFloat(coins);
     if (isNaN(coinAmount) || coinAmount <= 0) {

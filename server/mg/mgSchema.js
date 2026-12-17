@@ -109,6 +109,12 @@ export function initMgMembershipSchema() {
     db.run(sql16);
   }
 
+  const migration017Path = path.join(__dirname, '..', '..', 'migrations', '017_company_root_and_ledger_immutability_hardening.sql');
+  if (fs.existsSync(migration017Path)) {
+    const sql17 = fs.readFileSync(migration017Path, 'utf8');
+    db.run(sql17);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -124,7 +130,7 @@ export function initMgMembershipSchema() {
   applyPermanentCompanyRootColumnsAndRecord(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–016 Permanent Company Root MG786369, Separate Ledgers & DB Protection Triggers) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–017 Permanent Company Root MG786369, 13-Field Identity Lock & 4-Ledger Append-Only Triggers) initialized & verified on magizh.sqlite.');
 }
 
 function seedDefaultMgLevels(db) {
@@ -988,23 +994,51 @@ function applyPermanentCompanyRootColumnsAndRecord(db) {
         )
       `, [nowIso, nowIso]);
     } else {
-      db.run(`
-        UPDATE mg_company_accounts
-        SET company_name = 'MAGIZH SHOPPING',
-            account_type = 'COMPANY_RESERVED_SYSTEM',
-            mobile = '9345151709',
-            email = 'magizhcafee@gmail.com',
-            referral_code = 'MG786369',
-            referral_link_path = '/register?ref=MG786369',
-            is_system_account = 1,
-            is_root_sponsor = 1,
-            is_permanent = 1,
-            is_withdrawable_via_member_flow = 0,
-            allow_customer_purchase = 0,
-            status = 'ACTIVE',
-            updated_at = ?
+      // Only run alignment UPDATE if any of the 13 canonical fields differ (avoids redundant writes on already-hardened DBs)
+      const curRowRes = db.exec(`
+        SELECT company_member_id, company_name, account_type, mobile, email,
+               referral_code, referral_link_path, is_system_account, is_root_sponsor,
+               is_permanent, is_withdrawable_via_member_flow, allow_customer_purchase, status
+        FROM mg_company_accounts
         WHERE UPPER(company_member_id) = 'MG786369'
-      `, [nowIso]);
+        LIMIT 1
+      `);
+      const r = curRowRes[0]?.values?.[0];
+      const alreadyAligned = Boolean(
+        r &&
+        String(r[0]) === 'MG786369' &&
+        String(r[1]) === 'MAGIZH SHOPPING' &&
+        String(r[2]) === 'COMPANY_RESERVED_SYSTEM' &&
+        String(r[3]) === '9345151709' &&
+        String(r[4]).toLowerCase() === 'magizhcafee@gmail.com' &&
+        String(r[5]) === 'MG786369' &&
+        String(r[6]) === '/register?ref=MG786369' &&
+        Number(r[7]) === 1 &&
+        Number(r[8]) === 1 &&
+        Number(r[9]) === 1 &&
+        Number(r[10]) === 0 &&
+        Number(r[11]) === 0 &&
+        String(r[12]) === 'ACTIVE'
+      );
+      if (!alreadyAligned) {
+        db.run(`
+          UPDATE mg_company_accounts
+          SET company_name = 'MAGIZH SHOPPING',
+              account_type = 'COMPANY_RESERVED_SYSTEM',
+              mobile = '9345151709',
+              email = 'magizhcafee@gmail.com',
+              referral_code = 'MG786369',
+              referral_link_path = '/register?ref=MG786369',
+              is_system_account = 1,
+              is_root_sponsor = 1,
+              is_permanent = 1,
+              is_withdrawable_via_member_flow = 0,
+              allow_customer_purchase = 0,
+              status = 'ACTIVE',
+              updated_at = ?
+          WHERE UPPER(company_member_id) = 'MG786369'
+        `, [nowIso]);
+      }
     }
   } catch (err) {
     console.warn('[Migration 016] Permanent Company Root MG786369 alignment note:', err.message);

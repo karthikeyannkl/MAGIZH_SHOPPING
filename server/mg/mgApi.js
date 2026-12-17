@@ -820,6 +820,13 @@ mgApiRouter.post('/admin/solvency/record', requireUnifiedAdminAuth, (req, res) =
 mgApiRouter.post('/admin/wallet/adjust', requireUnifiedAdminAuth, (req, res) => {
   try {
     const { memberId, walletType, type, amount, category, description } = req.body;
+    if (mgCompanyAndExpiryService.isReservedCompanyAccount(memberId)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Permanent Company Root Account MG786369 is a reserved system account and cannot be modified via customer/member wallet adjustments.',
+        code: 'COMPANY_ACCOUNT_PROTECTED',
+      });
+    }
     const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
     const result = mgWalletService.adjustWallet(memberId, walletType, type, amount, category, description, adminId);
     res.json({ success: true, result });
@@ -2477,12 +2484,33 @@ mgApiRouter.post('/admin/database/clean-test-data-reset', requireUnifiedAdminAut
       db.run('PRAGMA foreign_keys = ON;');
     }
 
-    // 4. Verify Permanent Company Root Account MG786369 & its 4 Company Ledgers survived intact,
-    //    then verify SQLite integrity & zero FK violations and persist atomically to disk
+    // 4. Verify Permanent Company Root Account MG786369 (all 13 fields), all 4 Company Ledgers,
+    //    and SQLite protection triggers survived intact, then verify integrity & persist atomically
     const compAfter = mgCompanyAndExpiryService.ensureCompanyAccount();
     const compCountAfter = safeCount(db, "SELECT COUNT(*) FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369'");
-    if (!compAfter || compCountAfter !== 1 || String(compAfter.company_member_id).toUpperCase() !== 'MG786369') {
-      throw new Error('Post-reset safeguard failed: Permanent Company Root Account MG786369 verification failed.');
+    const compIdentityIntact = Boolean(
+      compAfter &&
+      compCountAfter === 1 &&
+      String(compAfter.company_member_id) === 'MG786369' &&
+      String(compAfter.company_name) === 'MAGIZH SHOPPING' &&
+      String(compAfter.mobile) === '9345151709' &&
+      String(compAfter.email).toLowerCase() === 'magizhcafee@gmail.com' &&
+      String(compAfter.referral_code) === 'MG786369' &&
+      String(compAfter.referral_link_path) === '/register?ref=MG786369' &&
+      String(compAfter.account_type) === 'COMPANY_RESERVED_SYSTEM' &&
+      Number(compAfter.is_system_account) === 1 &&
+      Number(compAfter.is_root_sponsor) === 1 &&
+      Number(compAfter.is_permanent) === 1 &&
+      Number(compAfter.is_withdrawable_via_member_flow) === 0 &&
+      Number(compAfter.allow_customer_purchase) === 0 &&
+      String(compAfter.status) === 'ACTIVE'
+    );
+    if (!compIdentityIntact) {
+      throw new Error('Post-reset safeguard failed: Permanent Company Root Account MG786369 13-field identity verification failed.');
+    }
+    const triggerCountAfter = safeCount(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_protect_company_%'");
+    if (triggerCountAfter < 12) {
+      throw new Error(`Post-reset safeguard failed: expected >= 12 company protection triggers, found ${triggerCountAfter}.`);
     }
     for (const protectedTbl of PROTECTED_COMPANY_TABLES) {
       if (tableSet.has(protectedTbl)) {
