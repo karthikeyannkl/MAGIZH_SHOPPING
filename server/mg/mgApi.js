@@ -2193,6 +2193,15 @@ const __mgApiDirname = path.dirname(__mgApiFilename);
 const SERVER_ROOT_DIR = path.resolve(__mgApiDirname, '..');
 const SCREENSHOTS_UPLOAD_DIR = path.join(SERVER_ROOT_DIR, 'uploads', 'screenshots');
 
+// Permanently protected Company Root Account & Accounting Ledger tables — NEVER cleared during test-data resets!
+const PROTECTED_COMPANY_TABLES = new Set([
+  'mg_company_accounts',
+  'mg_company_referral_ledger',
+  'mg_company_upgrade_ledger',
+  'mg_company_expired_shopping_cash_ledger',
+  'mg_company_expired_mg_coin_ledger',
+]);
+
 const CLEAN_RESET_FULL_CLEAR_TABLES = [
   'mg_incentive_claims',
   'mg_central_withdrawal_ledger',
@@ -2314,6 +2323,11 @@ function buildLiveDatabaseCounts(db) {
 
   const preservedCounts = {
     adminUsers: safeCount(db, "SELECT COUNT(*) FROM users WHERE LOWER(COALESCE(role, '')) = 'admin' OR id = 'user-admin-1'"),
+    permanentCompanyRoot: safeCount(db, "SELECT COUNT(*) FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369'"),
+    companyReferralLedger: safeCount(db, 'SELECT COUNT(*) FROM mg_company_referral_ledger'),
+    companyUpgradeLedger: safeCount(db, 'SELECT COUNT(*) FROM mg_company_upgrade_ledger'),
+    companyExpiredScLedger: safeCount(db, 'SELECT COUNT(*) FROM mg_company_expired_shopping_cash_ledger'),
+    companyExpiredMcLedger: safeCount(db, 'SELECT COUNT(*) FROM mg_company_expired_mg_coin_ledger'),
     systemRootSponsor: safeCount(db, "SELECT COUNT(*) FROM mg_members WHERE UPPER(member_id) = 'MG00000'"),
     plans: safeCount(db, 'SELECT COUNT(*) FROM mg_membership_plans'),
     levelConfigs: safeCount(db, 'SELECT COUNT(*) FROM mg_plan_level_configurations'),
@@ -2411,21 +2425,24 @@ mgApiRouter.post('/admin/database/clean-test-data-reset', requireUnifiedAdminAut
     db.run('PRAGMA foreign_keys = OFF;');
     db.run('BEGIN TRANSACTION;');
     try {
-      const tablesToClear = [...CLEAN_RESET_FULL_CLEAR_TABLES];
+      const tablesToClear = CLEAN_RESET_FULL_CLEAR_TABLES.filter((t) => !PROTECTED_COMPANY_TABLES.has(t));
       if (clearTestCoupons) tablesToClear.push('coupons');
 
       for (const t of tablesToClear) {
+        if (PROTECTED_COMPANY_TABLES.has(t)) {
+          throw new Error(`Reset safeguard blocked deletion of protected Company table: ${t}`);
+        }
         if (tableSet.has(t)) {
           db.run(`DELETE FROM "${t}"`);
         }
       }
 
-      // Remove ALL test members, retain ONLY protected System Root Sponsor MG00000
+      // Remove ALL test members, retain protected System/Company Root Sponsors (MG786369 & MG00000)
       if (tableSet.has('mg_members')) {
-        db.run("DELETE FROM mg_members WHERE UPPER(member_id) != 'MG00000'");
+        db.run("DELETE FROM mg_members WHERE UPPER(member_id) NOT IN ('MG00000', 'MG786369')");
       }
       if (tableSet.has('mg_unified_wallets')) {
-        db.run("DELETE FROM mg_unified_wallets WHERE UPPER(member_id) != 'MG00000'");
+        db.run("DELETE FROM mg_unified_wallets WHERE UPPER(member_id) NOT IN ('MG00000', 'MG786369')");
         db.run(
           "UPDATE mg_unified_wallets SET mg_coin_balance = 0, shopping_cash_balance = 0, withdrawal_cash_balance = 0, lifetime_earnings = 0, updated_at = ? WHERE UPPER(member_id) = 'MG00000'",
           [nowIso]
@@ -2460,7 +2477,22 @@ mgApiRouter.post('/admin/database/clean-test-data-reset', requireUnifiedAdminAut
       db.run('PRAGMA foreign_keys = ON;');
     }
 
-    // 4. Verify SQLite integrity & zero FK violations, then persist atomically to disk
+    // 4. Verify Permanent Company Root Account MG786369 & its 4 Company Ledgers survived intact,
+    //    then verify SQLite integrity & zero FK violations and persist atomically to disk
+    const compAfter = mgCompanyAndExpiryService.ensureCompanyAccount();
+    const compCountAfter = safeCount(db, "SELECT COUNT(*) FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369'");
+    if (!compAfter || compCountAfter !== 1 || String(compAfter.company_member_id).toUpperCase() !== 'MG786369') {
+      throw new Error('Post-reset safeguard failed: Permanent Company Root Account MG786369 verification failed.');
+    }
+    for (const protectedTbl of PROTECTED_COMPANY_TABLES) {
+      if (tableSet.has(protectedTbl)) {
+        const afterCnt = safeCount(db, `SELECT COUNT(*) FROM "${protectedTbl}"`);
+        if (afterCnt < (beforeCounts[protectedTbl] || 0)) {
+          throw new Error(`Post-reset safeguard failed: protected table ${protectedTbl} lost rows (${beforeCounts[protectedTbl]} -> ${afterCnt}).`);
+        }
+      }
+    }
+
     const integrityRes = db.exec('PRAGMA integrity_check;');
     const integrityCheck = String(integrityRes?.[0]?.values?.[0]?.[0] || 'unknown');
     const fkRes = db.exec('PRAGMA foreign_key_check;');

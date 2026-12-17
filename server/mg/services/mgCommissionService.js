@@ -519,20 +519,20 @@ export const mgCommissionService = {
             });
           }
         } else {
-          // Route unallocated upgrade referral commission to Company Account MG786369
-          mgCompanyAndExpiryService.recordCompanyRoutedReferral({
+          // Route unallocated upgrade allocation strictly to Company Account MG786369's separate Upgrade Ledger
+          mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
             sourceTxId: String(upgradeTransactionId),
             sourceEventType: 'LEVEL_UPGRADE_SHOPPING_CASH',
             downlineMemberId: buyer.member_id,
             ineligibleSponsorId: matchedBeneficiary ? matchedBeneficiary.benMemberId : null,
             planId: planId || 'PLAN_STARTER_1100',
             planName: planId || 'Starter',
-            referralLevel: targetLevel,
+            targetLevel,
             eligibleBaseAmount: baseAmount,
             commissionPercent: tierPct,
             amount: commissionAmount,
             routingReason,
-            idempotencyKey: `UPG-COMP-REF:${upgradeTransactionId}:L${targetLevel}`,
+            idempotencyKey: `UPG-COMP-ALLOC:${upgradeTransactionId}:L${targetLevel}`,
             createdAt: nowIso,
             inTransaction: true,
           });
@@ -543,6 +543,7 @@ export const mgCommissionService = {
             baseAmount,
             creditedAmount: commissionAmount,
             routedToCompany: true,
+            ledger: 'COMPANY_UPGRADE_LEDGER',
             routingReason,
           });
         }

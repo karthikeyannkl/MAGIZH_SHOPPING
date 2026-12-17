@@ -17,6 +17,9 @@ import { getDb, persistDatabase } from '../../db.js';
 
 export const COMPANY_MEMBER_ID = 'MG786369';
 export const COMPANY_NAME = 'MAGIZH SHOPPING';
+export const COMPANY_MOBILE = '9345151709';
+export const COMPANY_EMAIL = 'magizhcafee@gmail.com';
+export const COMPANY_REFERRAL_LINK_PATH = '/register?ref=MG786369';
 export const COMPANY_ACCOUNT_TYPE = 'COMPANY_RESERVED_SYSTEM';
 
 function rowsToArr(res) {
@@ -104,30 +107,72 @@ export function computeBatchExpiryIso(creditedAtIso, durationType, durationDays 
 export const mgCompanyAndExpiryService = {
   COMPANY_MEMBER_ID,
   COMPANY_NAME,
+  COMPANY_MOBILE,
+  COMPANY_EMAIL,
+  COMPANY_REFERRAL_LINK_PATH,
 
   isReservedCompanyAccount(memberId) {
     if (!memberId) return false;
     return String(memberId).trim().toUpperCase() === COMPANY_MEMBER_ID;
   },
 
+  isReservedCompanyContact(mobile = '', email = '') {
+    const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    return (
+      (cleanMobile && cleanMobile === COMPANY_MOBILE) ||
+      (cleanEmail && cleanEmail === COMPANY_EMAIL)
+    );
+  },
+
   ensureCompanyAccount() {
     const db = getDb();
     if (!db) return null;
+    const existing = rowToObj(
+      db.exec('SELECT * FROM mg_company_accounts WHERE UPPER(company_member_id) = ?', [COMPANY_MEMBER_ID]),
+      0
+    );
+    if (existing) {
+      return existing;
+    }
     const nowIso = new Date().toISOString();
-    db.run(`
-      INSERT OR IGNORE INTO mg_company_accounts (
-        company_member_id, company_name, account_type,
-        is_system_account, is_withdrawable_via_member_flow, status, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, 1, 0, 'ACTIVE', ?, ?, ?)
-    `, [
-      COMPANY_MEMBER_ID,
-      COMPANY_NAME,
-      COMPANY_ACCOUNT_TYPE,
-      'Reserved System Company Account for unallocated/ineligible plan referral routing and expired membership wallet accounting.',
-      nowIso,
-      nowIso
-    ]);
-    return rowToObj(db.exec('SELECT * FROM mg_company_accounts WHERE company_member_id = ?', [COMPANY_MEMBER_ID]), 0);
+    try {
+      db.run(`
+        INSERT OR IGNORE INTO mg_company_accounts (
+          company_member_id, company_name, account_type,
+          mobile, email, referral_code, referral_link_path,
+          is_system_account, is_root_sponsor, is_permanent,
+          is_withdrawable_via_member_flow, allow_customer_purchase,
+          status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 0, 0, 'ACTIVE', ?, ?, ?)
+      `, [
+        COMPANY_MEMBER_ID,
+        COMPANY_NAME,
+        COMPANY_ACCOUNT_TYPE,
+        COMPANY_MOBILE,
+        COMPANY_EMAIL,
+        COMPANY_MEMBER_ID,
+        COMPANY_REFERRAL_LINK_PATH,
+        'Permanent Reserved Company Root Account (MG786369) for MAGIZH SHOPPING.',
+        nowIso,
+        nowIso
+      ]);
+    } catch (_) {
+      db.run(`
+        INSERT OR IGNORE INTO mg_company_accounts (
+          company_member_id, company_name, account_type,
+          is_system_account, is_withdrawable_via_member_flow, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, 1, 0, 'ACTIVE', ?, ?, ?)
+      `, [
+        COMPANY_MEMBER_ID,
+        COMPANY_NAME,
+        COMPANY_ACCOUNT_TYPE,
+        'Permanent Reserved Company Root Account (MG786369) for MAGIZH SHOPPING.',
+        nowIso,
+        nowIso
+      ]);
+    }
+    return rowToObj(db.exec('SELECT * FROM mg_company_accounts WHERE UPPER(company_member_id) = ?', [COMPANY_MEMBER_ID]), 0);
   },
 
   /**
@@ -582,6 +627,133 @@ export const mgCompanyAndExpiryService = {
   },
 
   /**
+   * Atomically & idempotently route unallocated / ineligible sponsor upgrade allocations
+   * strictly to Company Account MG786369's dedicated Company Upgrade Allocation Ledger
+   * (mg_company_upgrade_ledger — strictly separate from Referral Ledger and customer wallets).
+   */
+  recordCompanyRoutedUpgradeAllocation({
+    sourceTxId,
+    sourceEventType = 'LEVEL_UPGRADE_ALLOCATION',
+    downlineMemberId,
+    ineligibleSponsorId = null,
+    planId,
+    planCode = '',
+    planName = '',
+    targetLevel = 2,
+    eligibleBaseAmount = 0,
+    commissionPercent = 0,
+    amount = 0,
+    routingReason = '',
+    idempotencyKey = null,
+    createdAt = null,
+    inTransaction = false,
+  }) {
+    const db = getDb();
+    if (!db) return null;
+    const cleanAmt = round2(amount);
+    if (cleanAmt <= 0) return null;
+
+    this.ensureCompanyAccount();
+    const idemKey = idempotencyKey || `COMP-UPG:${sourceTxId}:${planId}:L${targetLevel}`;
+    const existing = rowToObj(
+      db.exec('SELECT * FROM mg_company_upgrade_ledger WHERE idempotency_key = ?', [idemKey]),
+      0
+    );
+    if (existing) {
+      return { routed: false, duplicatePrevented: true, entry: existing };
+    }
+
+    const txCode = genCode('COMP-UPG');
+    const nowIso = createdAt || new Date().toISOString();
+
+    db.run(`
+      INSERT INTO mg_company_upgrade_ledger (
+        tx_code, idempotency_key, company_member_id,
+        source_tx_id, source_event_type, downline_member_id, ineligible_sponsor_id,
+        plan_id, plan_code, plan_name, target_level,
+        eligible_base_amount, commission_percent, amount, routing_reason, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [
+      txCode, idemKey, COMPANY_MEMBER_ID,
+      String(sourceTxId), sourceEventType,
+      String(downlineMemberId || '').trim().toUpperCase(),
+      ineligibleSponsorId ? String(ineligibleSponsorId).trim().toUpperCase() : null,
+      planId || 'PLAN_STARTER_1100',
+      String(planCode || '').toUpperCase(),
+      planName || planId || 'Starter',
+      Number(targetLevel || 2),
+      round2(eligibleBaseAmount),
+      Number(commissionPercent || 0),
+      cleanAmt,
+      String(routingReason || 'Sponsor not eligible for upgrade level allocation'),
+      nowIso
+    ]);
+
+    if (!inTransaction) persistDatabase();
+
+    const entry = rowToObj(
+      db.exec('SELECT * FROM mg_company_upgrade_ledger WHERE tx_code = ?', [txCode]),
+      0
+    );
+    return { routed: true, duplicatePrevented: false, entry };
+  },
+
+  /**
+   * Direct Referral Tree under Permanent Company Root Account MG786369
+   */
+  getCompanyDirectReferralTree({ limit = 200 } = {}) {
+    const db = getDb();
+    if (!db) return { totalDirectMembers: 0, activeDirectMembers: 0, pendingDirectMembers: 0, members: [] };
+    const lim = Math.max(1, Math.min(500, Number(limit) || 200));
+
+    const summaryRow = rowToObj(db.exec(`
+      SELECT
+        COUNT(*) AS total_cnt,
+        SUM(CASE WHEN UPPER(COALESCE(membership_status, '')) = 'ACTIVE' THEN 1 ELSE 0 END) AS active_cnt
+      FROM mg_members
+      WHERE UPPER(COALESCE(sponsor_id, '')) = ?
+        AND UPPER(member_id) NOT IN ('MG00000', ?)
+    `, [COMPANY_MEMBER_ID, COMPANY_MEMBER_ID]), 0) || { total_cnt: 0, active_cnt: 0 };
+
+    const members = rowsToArr(db.exec(`
+      SELECT
+        m.member_id,
+        m.name,
+        m.phone,
+        m.email,
+        m.sponsor_id,
+        m.membership_status,
+        m.mg_level,
+        m.created_at,
+        (
+          SELECT COUNT(*)
+          FROM mg_member_plan_enrollments e
+          WHERE UPPER(e.member_id) = UPPER(m.member_id)
+            AND e.enrollment_status IN ('ACTIVE', 'GRACE_PERIOD')
+        ) AS active_plan_count,
+        (
+          SELECT COUNT(*)
+          FROM mg_members d
+          WHERE UPPER(COALESCE(d.sponsor_id, '')) = UPPER(m.member_id)
+        ) AS sub_direct_count
+      FROM mg_members m
+      WHERE UPPER(COALESCE(m.sponsor_id, '')) = ?
+        AND UPPER(m.member_id) NOT IN ('MG00000', ?)
+      ORDER BY m.created_at DESC
+      LIMIT ?
+    `, [COMPANY_MEMBER_ID, COMPANY_MEMBER_ID, lim]));
+
+    const totalDirectMembers = Number(summaryRow.total_cnt || 0);
+    const activeDirectMembers = Number(summaryRow.active_cnt || 0);
+    return {
+      totalDirectMembers,
+      activeDirectMembers,
+      pendingDirectMembers: Math.max(0, totalDirectMembers - activeDirectMembers),
+      members,
+    };
+  },
+
+  /**
    * Member-facing active & expired membership credit batch summary (for wallet/dashboard transparency)
    */
   getMemberCreditBatches(memberId) {
@@ -631,7 +803,7 @@ export const mgCompanyAndExpiryService = {
       return { where: clauses.join(' AND '), params };
     };
 
-    // 1. Company Referral Income Ledger
+    // 1. Company Referral Income Ledger (strictly Referral Income)
     const refF = buildFilter('created_at', 'downline_member_id');
     const referralRows = rowsToArr(db.exec(`
       SELECT * FROM mg_company_referral_ledger
@@ -643,6 +815,26 @@ export const mgCompanyAndExpiryService = {
       FROM mg_company_referral_ledger
       WHERE ${refF.where}
     `, refF.params), 0) || { tx_count: 0, total_amount: 0 };
+
+    // 1b. Company Upgrade Allocation Ledger (strictly separate table mg_company_upgrade_ledger)
+    let upgradeRows = [];
+    let upgSummaryRow = { tx_count: 0, total_amount: 0 };
+    try {
+      const upgF = buildFilter('created_at', 'downline_member_id');
+      upgradeRows = rowsToArr(db.exec(`
+        SELECT * FROM mg_company_upgrade_ledger
+        WHERE ${upgF.where}
+        ORDER BY entry_id DESC LIMIT ?
+      `, [...upgF.params, lim]));
+      upgSummaryRow = rowToObj(db.exec(`
+        SELECT COUNT(*) AS tx_count, COALESCE(SUM(amount), 0) AS total_amount
+        FROM mg_company_upgrade_ledger
+        WHERE ${upgF.where}
+      `, upgF.params), 0) || { tx_count: 0, total_amount: 0 };
+    } catch (_) {}
+
+    // 1c. Company Direct Referral Tree under Permanent Root MG786369
+    const directReferralTree = this.getCompanyDirectReferralTree({ limit: lim });
 
     // 2. Company Expired Shopping Cash Ledger (₹)
     const scF = buildFilter('processed_at', 'member_id');
@@ -768,27 +960,40 @@ export const mgCompanyAndExpiryService = {
       companyAccount: {
         companyMemberId: account?.company_member_id || COMPANY_MEMBER_ID,
         companyName: account?.company_name || COMPANY_NAME,
+        mobile: account?.mobile || COMPANY_MOBILE,
+        email: account?.email || COMPANY_EMAIL,
+        referralCode: account?.referral_code || COMPANY_MEMBER_ID,
+        referralLinkPath: account?.referral_link_path || COMPANY_REFERRAL_LINK_PATH,
         accountType: account?.account_type || COMPANY_ACCOUNT_TYPE,
         isSystemAccount: true,
+        isRootSponsor: account?.is_root_sponsor !== undefined ? Boolean(account.is_root_sponsor) : true,
+        isPermanent: account?.is_permanent !== undefined ? Boolean(account.is_permanent) : true,
         isWithdrawableViaMemberFlow: false,
+        allowCustomerPurchase: false,
         status: account?.status || 'ACTIVE',
-        accountingNote: 'Expired membership wallet credits are tracked strictly as separate accounting allocations (Shopping Cash in ₹; MG Coins in Coin quantity) and are NOT classified as referral income or member withdrawal entitlements.',
+        accountingNote: 'All 4 Company Account ledgers (Company Referral Income, Company Upgrade Allocations, Expired Shopping Cash in ₹, and Expired MG Coins in Coin quantity) are stored in separate immutable system tables isolated from customer wallets and member withdrawal entitlements.',
       },
       summary: {
         companyReferralIncomeTotal: round2(refSummaryRow.total_amount),
         companyReferralTransactions: Number(refSummaryRow.tx_count || 0),
+        companyUpgradeAllocationTotal: round2(upgSummaryRow.total_amount),
+        companyUpgradeTransactions: Number(upgSummaryRow.tx_count || 0),
         companyExpiredShoppingCashTotal: round2(scSummaryRow.total_expired_rupees),
         companyExpiredShoppingCashTransactions: Number(scSummaryRow.tx_count || 0),
         companyExpiredMgCoinsTotal: round2(mcSummaryRow.total_expired_coins),
         companyExpiredMgCoinTransactions: Number(mcSummaryRow.tx_count || 0),
         totalMembersWithExpiredCredits: uniqueExpMemberSet.size,
         totalExpiryTransactions: Number(scSummaryRow.tx_count || 0) + Number(mcSummaryRow.tx_count || 0),
+        directReferralCount: directReferralTree.totalDirectMembers,
+        activeDirectReferralCount: directReferralTree.activeDirectMembers,
       },
       planWiseExpirySummary,
       dateWiseExpirySummary,
       companyReferralLedger: referralRows,
+      companyUpgradeLedger: upgradeRows,
       expiredShoppingCashLedger: expiredScRows,
       expiredMgCoinLedger: expiredMcRows,
+      directReferralTree,
       filtersApplied: { planId: cleanPlan || 'ALL', memberId: cleanMember || '', startDate: startDate || '', endDate: endDate || '' },
     };
   },

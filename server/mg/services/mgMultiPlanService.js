@@ -1873,23 +1873,42 @@ export const mgMultiPlanService = {
         ]);
       }
 
-      const compRes = mgCompanyAndExpiryService.recordCompanyRoutedReferral({
-        sourceTxId: String(sourceEventId),
-        sourceEventType,
-        downlineMemberId: cleanDownline,
-        ineligibleSponsorId: matchedSponsor ? matchedSponsor.memberId : null,
-        planId,
-        planCode,
-        planName,
-        referralLevel: lvl,
-        eligibleBaseAmount,
-        commissionPercent: percent,
-        amount: calculatedAmount,
-        routingReason: ineligibilityReason,
-        idempotencyKey: eventIdemKey,
-        createdAt: nowIso,
-        inTransaction: true,
-      });
+      const isUpgradeEvent = String(sourceEventType || '').toUpperCase().includes('UPGRADE');
+      const compRes = isUpgradeEvent
+        ? mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
+            sourceTxId: String(sourceEventId),
+            sourceEventType,
+            downlineMemberId: cleanDownline,
+            ineligibleSponsorId: matchedSponsor ? matchedSponsor.memberId : null,
+            planId,
+            planCode,
+            planName,
+            targetLevel: lvl,
+            eligibleBaseAmount,
+            commissionPercent: percent,
+            amount: calculatedAmount,
+            routingReason: ineligibilityReason,
+            idempotencyKey: eventIdemKey,
+            createdAt: nowIso,
+            inTransaction: true,
+          })
+        : mgCompanyAndExpiryService.recordCompanyRoutedReferral({
+            sourceTxId: String(sourceEventId),
+            sourceEventType,
+            downlineMemberId: cleanDownline,
+            ineligibleSponsorId: matchedSponsor ? matchedSponsor.memberId : null,
+            planId,
+            planCode,
+            planName,
+            referralLevel: lvl,
+            eligibleBaseAmount,
+            commissionPercent: percent,
+            amount: calculatedAmount,
+            routingReason: ineligibilityReason,
+            idempotencyKey: eventIdemKey,
+            createdAt: nowIso,
+            inTransaction: true,
+          });
 
       companyRouted = compRes?.entry || {
         companyMemberId: COMPANY_MEMBER_ID,

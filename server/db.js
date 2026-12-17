@@ -2486,6 +2486,15 @@ export const dbService = {
     }
 
     const explicitMemberId = data.memberId ? String(data.memberId).trim().toUpperCase() : null;
+    const rawCustomerId = String(data.customerId || '').trim().toUpperCase();
+    const rawCustomerMobile = String(data.customerMobile || '').replace(/\D/g, '').slice(-10);
+    if (
+      explicitMemberId === 'MG786369' ||
+      rawCustomerId === 'MG786369' ||
+      rawCustomerMobile === '9345151709'
+    ) {
+      throw new Error('Permanent Company Root Account MG786369 is a reserved system account and cannot be billed as an ordinary customer.');
+    }
     let customer = this.findUserById(data.customerId);
     if (!customer && explicitMemberId) {
       try {
@@ -2688,8 +2697,20 @@ export const dbService = {
   },
 
   customerConfirmBillPayment(billId, customerId, paymentMethod, utrNumber = '', options = {}) {
+    if (
+      String(customerId || '').trim().toUpperCase() === 'MG786369' ||
+      String(options?.memberId || '').trim().toUpperCase() === 'MG786369'
+    ) {
+      throw new Error('Permanent Company Root Account MG786369 cannot perform customer Partner Bill payments.');
+    }
     const bill = this.getBillById(billId);
     if (!bill) throw new Error('Bill not found.');
+    if (
+      String(bill.customerId || '').trim().toUpperCase() === 'MG786369' ||
+      String(bill.memberId || '').trim().toUpperCase() === 'MG786369'
+    ) {
+      throw new Error('Permanent Company Root Account MG786369 cannot perform customer Partner Bill payments.');
+    }
 
     if (bill.status === 'COMPLETED') {
       throw new Error(`Bill #${bill.billNumber} has already been completed.`);

@@ -5,6 +5,7 @@ import { getDb, persistDatabase } from '../../db.js';
 import { referralService } from './referralService.js';
 import { mgSeniorityQueueService } from './mgSeniorityQueueService.js';
 import { mgEmailService } from './mgEmailService.js';
+import { mgCompanyAndExpiryService, COMPANY_MEMBER_ID } from './mgCompanyAndExpiryService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -212,6 +213,15 @@ export const membershipService = {
       throw new Error('Please provide a valid 10-digit mobile number to complete MG Membership registration.');
     }
 
+    // Protect Permanent Company Root Account MG786369 & its reserved contact details (9345151709 / magizhcafee@gmail.com)
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(cleanUid) ||
+      mgCompanyAndExpiryService.isReservedCompanyAccount(existingCanonicalMemberId) ||
+      mgCompanyAndExpiryService.isReservedCompanyContact(resolvedPhone, resolvedEmail)
+    ) {
+      throw new Error('This mobile number, email, or Member ID is permanently reserved for the MAGIZH SHOPPING Company Root Account (MG786369) and cannot be registered as an ordinary member.');
+    }
+
     // Check existing MG member profile by email (unique per account; shared mobile up to 5 accounts is allowed!)
     const dupEmail = db.exec('SELECT member_id, shopping_user_id FROM mg_members WHERE LOWER(email) = ?', [resolvedEmail]);
     if (dupEmail[0] && dupEmail[0].values[0]) {
@@ -232,7 +242,8 @@ export const membershipService = {
       throw new Error(`An MG Membership profile (${existingMemId}) is already linked to another account with email ${resolvedEmail}.`);
     }
 
-    // Validate sponsor (prefer explicit sponsorId, fallback to Shopping referred_by)
+    // Validate sponsor (prefer explicit sponsorId, fallback to Shopping referred_by;
+    // if no valid sponsor is provided, attribute to Permanent Company Root Account MG786369 — NEVER overwrite a valid member sponsor!)
     let verifiedSponsorId = null;
     const candidateSponsor = (sponsorId || shoppingRefBy || '').trim();
     if (candidateSponsor) {
@@ -242,6 +253,10 @@ export const membershipService = {
       } else if (sponsorId && sponsorId.trim()) {
         throw new Error(`Invalid Sponsor MG Member ID "${sponsorId.trim().toUpperCase()}". Please verify the code or leave it blank.`);
       }
+    }
+    if (!verifiedSponsorId) {
+      mgCompanyAndExpiryService.ensureCompanyAccount();
+      verifiedSponsorId = COMPANY_MEMBER_ID;
     }
 
     // Reuse canonical MGxxxxx Member ID if already generated at registration, otherwise generate new unique MGxxxxx

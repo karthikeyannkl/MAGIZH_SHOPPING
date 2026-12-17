@@ -98,7 +98,22 @@ export const backupService = {
         coinNotifications: countTable('coin_notifications'),
         productImages: countTable('product_images'),
         auditLogs: countTable('audit_logs'),
+        companyAccounts: countTable('mg_company_accounts'),
+        companyReferralLedger: countTable('mg_company_referral_ledger'),
+        companyUpgradeLedger: countTable('mg_company_upgrade_ledger'),
+        companyExpiredShoppingCashLedger: countTable('mg_company_expired_shopping_cash_ledger'),
+        companyExpiredMgCoinLedger: countTable('mg_company_expired_mg_coin_ledger'),
       };
+
+      let companyRootAccount = null;
+      try {
+        const compRes = tempDb.exec("SELECT company_member_id, company_name, mobile, email, referral_code, referral_link_path, is_root_sponsor, is_permanent, status FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369' LIMIT 1");
+        if (compRes[0] && compRes[0].values[0]) {
+          const cols = compRes[0].columns;
+          const row = compRes[0].values[0];
+          companyRootAccount = Object.fromEntries(cols.map((c, idx) => [c, row[idx]]));
+        }
+      } catch (_) {}
 
       tempDb.close();
 
@@ -112,6 +127,8 @@ export const backupService = {
         sizeBytes,
         checksum,
         tableCounts,
+        companyRootAccount,
+        companyRootProtected: Boolean(companyRootAccount && companyRootAccount.company_member_id === 'MG786369'),
         retentionPolicy: '7_DAILY_VERSIONS_MINIMUM',
         storagePath: `server/data/backups/${backupFilename}`,
         status: 'SUCCESS',
@@ -332,9 +349,30 @@ export const backupService = {
         coin_notifications: queryCount('coin_notifications'),
         product_images: queryCount('product_images'),
         audit_logs: queryCount('audit_logs'),
+        mg_company_accounts: queryCount('mg_company_accounts'),
+        mg_company_referral_ledger: queryCount('mg_company_referral_ledger'),
+        mg_company_upgrade_ledger: queryCount('mg_company_upgrade_ledger'),
+        mg_company_expired_shopping_cash_ledger: queryCount('mg_company_expired_shopping_cash_ledger'),
+        mg_company_expired_mg_coin_ledger: queryCount('mg_company_expired_mg_coin_ledger'),
       };
 
-      // 3. Sample verification: query an active customer and product
+      // 3. Verify Permanent Company Root Account MG786369 & sample customer/product
+      let companyRootVerified = false;
+      let restoredCompanyAccount = null;
+      try {
+        const compRes = stagingDb.exec("SELECT company_member_id, company_name, mobile, email, referral_code, referral_link_path, is_root_sponsor, is_permanent, status FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369' LIMIT 1");
+        if (compRes[0] && compRes[0].values[0]) {
+          const cols = compRes[0].columns;
+          const row = compRes[0].values[0];
+          restoredCompanyAccount = Object.fromEntries(cols.map((c, idx) => [c, row[idx]]));
+          companyRootVerified = restoredCompanyAccount.company_member_id === 'MG786369' && restoredCompanyAccount.status === 'ACTIVE';
+        }
+      } catch (_) {}
+      if (restoredTables.mg_company_accounts >= 0 && !companyRootVerified) {
+        stagingDb.close();
+        throw new Error('Test restore verification failed: Permanent Company Root Account MG786369 is missing or invalid in backup snapshot.');
+      }
+
       const sampleCustomer = stagingDb.exec("SELECT id, name, mobile, role FROM users WHERE role = 'customer' LIMIT 1");
       const sampleProduct = stagingDb.exec("SELECT id, name, category FROM products LIMIT 1");
 
@@ -348,9 +386,11 @@ export const backupService = {
         checksumVerified: true,
         sqliteIntegrityCheck: integrityResult,
         restoredRecordCounts: restoredTables,
+        companyRootVerified,
+        restoredCompanyAccount,
         sampleCustomerVerified: Boolean(sampleCustomer[0] && sampleCustomer[0].values.length > 0),
         sampleProductVerified: Boolean(sampleProduct[0] && sampleProduct[0].values.length > 0),
-        message: 'Staging test restore verified successfully! All 11 tables, checksum, and database integrity confirmed.',
+        message: 'Staging test restore verified successfully! All tables, Permanent Company Root MG786369, Company Ledgers, checksum, and database integrity confirmed.',
       };
 
       dbService.logAudit(

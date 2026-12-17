@@ -25,6 +25,7 @@ import { mgWalletService } from './mg/services/mgWalletService.js';
 import { mgEmailService } from './mg/services/mgEmailService.js';
 import { mgCentralIncentiveService } from './mg/services/mgCentralIncentiveService.js';
 import { partnerReceivableService } from './mg/services/partnerReceivableService.js';
+import { mgCompanyAndExpiryService, COMPANY_MEMBER_ID } from './mg/services/mgCompanyAndExpiryService.js';
 
 function enrichWithCanonicalMgIdentity(userObj, req) {
   if (!userObj) return userObj;
@@ -347,6 +348,14 @@ apiRouter.post('/auth/register', (req, res) => {
       return res.status(400).json({ error: 'Password and Confirm Password do not match.' });
     }
 
+    // Block ordinary customer registration using reserved Permanent Company Root Account MG786369 contact details
+    if (mgCompanyAndExpiryService.isReservedCompanyContact(cleanMobile, cleanEmail)) {
+      return res.status(409).json({
+        error: 'This mobile number or email address is permanently reserved for the MAGIZH SHOPPING Company Root Account (MG786369) and cannot be used to create an ordinary customer account.',
+        code: 'RESERVED_COMPANY_CONTACT',
+      });
+    }
+
     // Strict Atomic Backend Limit: Maximum 5 separate Member IDs per mobile number
     const MAX_ACCOUNTS_PER_MOBILE = 5;
     const existingMobileCount = dbService.countCustomerAccountsByMobile(cleanMobile);
@@ -393,6 +402,12 @@ apiRouter.post('/auth/register', (req, res) => {
       }
       sponsorUserId = sponsor.id;
       finalReferredBy = sponsor.memberId || sponsor.customerCode || sponsor.id;
+    } else {
+      // No sponsor provided: attribute to Permanent Company Root Account MG786369
+      // (Valid member sponsors provided above are ALWAYS preserved untouched!)
+      mgCompanyAndExpiryService.ensureCompanyAccount();
+      sponsorUserId = COMPANY_MEMBER_ID;
+      finalReferredBy = COMPANY_MEMBER_ID;
     }
 
     // Generate Canonical Common Member ID IMMEDIATELY: exactly MG + 5 digits (e.g. MG41477)
@@ -1537,6 +1552,19 @@ apiRouter.post('/orders', (req, res) => {
     const orderData = { ...req.body };
     if (!orderData || !orderData.items || orderData.items.length === 0) {
       return res.status(400).json({ error: 'Order must contain at least one item.' });
+    }
+
+    // Permanent Company Root Account MG786369 Restriction: block ordinary customer shopping checkout
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(orderData.customerId) ||
+      mgCompanyAndExpiryService.isReservedCompanyAccount(orderData.memberId) ||
+      mgCompanyAndExpiryService.isReservedCompanyAccount(orderData.customerCode) ||
+      mgCompanyAndExpiryService.isReservedCompanyContact(orderData.customerMobile || orderData.mobile || '', orderData.customerEmail || orderData.email || '')
+    ) {
+      return res.status(403).json({
+        error: 'Permanent Company Root Account MG786369 is a reserved system account and is not permitted to place ordinary customer orders.',
+        code: 'COMPANY_ACCOUNT_PURCHASE_BLOCKED',
+      });
     }
 
     // Pre-assign stable orderId, orderNumber, and idempotencyKey so atomic wallet debits & retries share exact order identity
@@ -3079,8 +3107,28 @@ apiRouter.post('/customer/bills/:id/confirm-payment', (req, res) => {
   let reservedUsageId = null;
   try {
     const { customerId, memberId, paymentMethod, utrNumber, coinsToRedeem, centralWithdrawalUsed, idempotencyKey } = req.body;
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(customerId) ||
+      mgCompanyAndExpiryService.isReservedCompanyAccount(memberId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Permanent Company Root Account MG786369 cannot perform customer Partner Bill payments.',
+        code: 'COMPANY_ACCOUNT_BILL_PAYMENT_BLOCKED',
+      });
+    }
     const existingBill = dbService.getBillById(req.params.id);
     if (!existingBill) return res.status(404).json({ success: false, error: 'Bill not found.' });
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(existingBill.customerId) ||
+      mgCompanyAndExpiryService.isReservedCompanyAccount(existingBill.memberId)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Permanent Company Root Account MG786369 cannot perform customer Partner Bill payments.',
+        code: 'COMPANY_ACCOUNT_BILL_PAYMENT_BLOCKED',
+      });
+    }
 
     const authCoins = dbService.getAuthoritativeCustomerCoins(existingBill.customerId, existingBill.memberId || memberId || null);
     const cleanCentral = Math.max(0, Math.round((Number(centralWithdrawalUsed || 0)) * 100) / 100);

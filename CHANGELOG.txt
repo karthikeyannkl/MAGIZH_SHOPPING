@@ -1,136 +1,130 @@
 ================================================================================
-MAGIZH SHOPPING - CORRECTIONS #11 TO #14 + VISIBILITY & LISTING FIX (MODIFIED FILES ONLY)
-Generated At: 2026-12-17 19:33:39 +05:30
-Scope: ONLY newly modified and newly created files for this batch (NO dist, NO node_modules, NO DB files, NO unrelated files)
+MAGIZH SHOPPING - PERMANENT COMPANY ROOT ACCOUNT MG786369 (MODIFIED FILES ONLY)
+Generated At: 2026-12-17 20:23:31 +05:30
+Scope: ONLY newly modified and newly created files for MG786369 Permanent Root
+       (NO dist, NO node_modules, NO build, NO .sqlite, NO .env, NO runtime data)
 ================================================================================
 
-CORRECTIONS INCLUDED:
-  #11. Member Dashboard - Removed internal Progress: 0/1 & slot processing counters across L1-L7 & all 4 plans (kept 5-Slot Completion)
-  #12. Company Reserved Member ID MG786369 - Canonical recognition, unallocated referral & upgrade routing, withdrawal lock & Admin report
-  #13. Partner Store Images - Full-Screen Lightbox Viewer with Prev/Next, mobile pinch-to-zoom & desktop zoom controls (no cropping)
-  #14A. Partner Store Cleanup - Individual & bulk Archive/Delete with explicit confirmation modal & protected financial history guard
-  #14B. Admin Sidebar - Moved Partner Franchise immediately below Dashboard (desktop & mobile)
-  Extra 1-3. Partner Store ON/OFF Visibility Control - Persistent is_visible toggle, 7 Admin filters, Partner login preserved when OFF, Customer App & direct URL enforcement
-  Extra 4. Partner Store Listing Lag / Flickering Fix - Eliminated N-loop localStorage event storm, added silent atomic sync, concurrency/sequence guards & structural diff-check
+PERMANENT COMPANY ROOT DETAILS:
+  Company Name       : MAGIZH SHOPPING
+  Permanent ID       : MG786369
+  Mobile             : 9345151709
+  Email              : magizhcafee@gmail.com
+  Account Type       : COMPANY_RESERVED_SYSTEM (Root Sponsor = TRUE, Permanent = TRUE)
+  Referral Link      : /register?ref=MG786369
 
-TOTAL DELIVERED SOURCE / MIGRATION FILES: 16
+CHANGES INCLUDED:
+  1. Migration 016: Separate mg_company_upgrade_ledger table + 6 SQLite immutability triggers protecting MG786369 & all 4 Company Ledgers.
+  2. Referral Registration: No sponsor -> MG786369; valid sponsor preserved untouched; /register?ref=MG786369 binds to MG786369 tree; duplicate 9345151709/magizhcafee@gmail.com blocked.
+  3. Restrictions: Blocked MG786369 customer orders, Partner Bill billing/payment, and member withdrawals.
+  4. 4 Separate Company Ledgers: Referral Income, Upgrade Allocations, Expired Shopping Cash (Rs), Expired MG Coins (Coins) isolated from customer wallets.
+  5. Admin Dashboard: Permanent identity, contact details, Copy/Share referral link, 6 KPIs, 4 ledger tabs, Direct Referral Tree, and updated MG786369 placeholder.
+  6. Reset & Backup Safeguards: Explicit PROTECTED_COMPANY_TABLES denylist, post-reset verification, backup manifest company metadata & restore verification.
+
+TOTAL DELIVERED SOURCE / MIGRATION FILES: 14
 --------------------------------------------------------------------------------
-FILE: migrations/015_partner_visibility_and_archive.sql
-  STATUS     : NEW
-  CORRECTION : #14A, Partner Store ON/OFF Visibility Control
-  CHANGE     : New additive migration adding partner_shops visibility & archive audit support (index idx_partner_shops_visibility_status on status & is_visible).
-  SIZE       : 727 bytes
-  SHA-256    : F6F5F9EE64BC8AF3CD93B5651426EAD3205A85846B6AD0A20092227153D2616F
+FILE: migrations/016_permanent_company_root_account.sql
+  STATUS  : NEW
+  SCOPE   : Database Protection & Separate Upgrade Ledger
+  CHANGE  : New additive migration creating dedicated mg_company_upgrade_ledger table & indexes plus 6 SQLite BEFORE DELETE / BEFORE UPDATE immutability triggers protecting Permanent Company Root Account MG786369 and all 4 Company Accounting Ledgers.
+  SIZE    : 3994 bytes
+  SHA-256 : 51FE27481050E5A8187B664BB8F18EA5A00754D925D301A22987B9AACB7E287B
 
 FILE: server/api.js
-  STATUS     : MODIFIED
-  CORRECTION : #14A, Partner Store ON/OFF Visibility Control
-  CHANGE     : Filtered GET /api/partners customerView/approvedOnly to status=approved AND isVisible!=false; enforced 404 hidden guard on GET /api/partners/:id for non-admin/non-owner callers; allowed Partner login & dashboard while store is OFF (blocking suspended/archived); added Admin visibility toggle, archive, restore, safe delete, and bulk cleanup endpoints.
-  SIZE       : 180047 bytes
-  SHA-256    : 84BF17B13570EFA16C11029FFB92C2BCC59A8C3FD2449E591246A3FB1FF5A2E9
+  STATUS  : MODIFIED
+  SCOPE   : Registration Attribution, Contact Lock & Customer Purchase/Bill Restrictions
+  CHANGE  : Attributed sponsor-less customer signups to permanent root MG786369 (preserving valid member sponsors untouched); blocked duplicate customer registration with 9345151709 or magizhcafee@gmail.com (409); blocked customer checkout (POST /api/orders) and Partner Bill confirmation (403) for MG786369.
+  SIZE    : 182538 bytes
+  SHA-256 : B53877C5B890D9DCC56774D6F9218F8DF7BC80E3088057EA8F01AF5F4CA81E8B
+
+FILE: server/backupService.js
+  STATUS  : MODIFIED
+  SCOPE   : Backup Manifest & Isolated Restore Verification for MG786369
+  CHANGE  : Recorded companyRootAccount (MG786369), companyRootProtected flag, and all 4 Company Ledger counts in backup manifests; enforced MG786369 verification during performTestRestore().
+  SIZE    : 16732 bytes
+  SHA-256 : 86FDAD3417FCB255A6FB250B96CF5784AFCA4328A8658A2EFE7A657280DACCE9
 
 FILE: server/db.js
-  STATUS     : MODIFIED
-  CORRECTION : #14A, Partner Store ON/OFF Visibility Control
-  CHANGE     : Added is_visible, archived_at, archived_by, archive_reason columns in migrateSchema() & mapPartnerRow(); added getPartnerProtectedReferences(), setPartnerVisibility(), archivePartner(), restorePartner(), deletePartnerSafely(), bulkCleanupPartners(), and includeProtectionMeta support in getPartners().
-  SIZE       : 160456 bytes
-  SHA-256    : BB986B3E88CC0E11B74A4E3376AEB318D4732B5C2286FCC4E0DA645EFCA24489
+  STATUS  : MODIFIED
+  SCOPE   : Partner Bill Server-Side Restriction for MG786369
+  CHANGE  : Blocked createPartnerBill() and customerConfirmBillPayment() for Permanent Company Root Account MG786369 / 9345151709 at the database service layer.
+  SIZE    : 161474 bytes
+  SHA-256 : CC4B79086675B36485D413D6F23DEAABEDB0DDB4156C3E27CE0C441E5BA60EC4
+
+FILE: server/mg/mgApi.js
+  STATUS  : MODIFIED
+  SCOPE   : Reset Protection Denylist & Live Counts
+  CHANGE  : Added explicit PROTECTED_COMPANY_TABLES denylist guarding mg_company_accounts and all 4 Company Ledgers in clean-test-data-reset, post-reset MG786369 & ledger row-count assertions, and permanentCompanyRoot + company ledger counts in live-counts.
+  SIZE    : 116616 bytes
+  SHA-256 : 65A991D9D626A5F2B4A2A601660E3492044158754856337C882F3A53348CBC0F
 
 FILE: server/mg/mgSchema.js
-  STATUS     : MODIFIED
-  CORRECTION : #14A, Partner Store ON/OFF Visibility Control
-  CHANGE     : Loaded and executed Migration 015 (015_partner_visibility_and_archive.sql) idempotently during schema bootstrap.
-  SIZE       : 43917 bytes
-  SHA-256    : 303FCD79DD23BA11A25DB542E231D345C864B45D9463C942E4DE748400DEF208
+  STATUS  : MODIFIED
+  SCOPE   : Permanent Company Root Schema & Migration 016 Bootstrap
+  CHANGE  : Added safe idempotent column additions (mobile, email, referral_code, referral_link_path, is_root_sponsor, is_permanent, allow_customer_purchase), canonical single-row MG786369 upsert (9345151709, magizhcafee@gmail.com, /register?ref=MG786369), and automatic Migration 016 trigger installation.
+  SIZE    : 47398 bytes
+  SHA-256 : 3AA88E43108EC3AC2D39DDD7E8B117AFE8CF42D60730F5B0C7881D6F1A14CEE7
 
-FILE: server/mg/services/mgCentralIncentiveService.js
-  STATUS     : MODIFIED
-  CORRECTION : #12 (Company Reserved Member ID MG786369)
-  CHANGE     : Passed targetLevel and triggered distributeLevelMatchedReferralIncome() in submitCentralWithdrawalChoice() upgrade path so unallocated upgrade referral income routes cleanly to MG786369.
-  SIZE       : 130363 bytes
-  SHA-256    : F2F65EDE6CFE5273C07E3648496F3D9A00A0B65A775AB85EB64068890C4AC900
+FILE: server/mg/services/membershipService.js
+  STATUS  : MODIFIED
+  SCOPE   : MG Membership Root Sponsor Fallback & Contact Protection
+  CHANGE  : Blocked ordinary MG Membership registration using reserved company contact (9345151709 / magizhcafee@gmail.com) or MG786369; assigned MG786369 when no valid sponsor is provided while preserving existing valid member sponsors.
+  SIZE    : 35654 bytes
+  SHA-256 : D1165394B0FDC86886FF2E1A7309FE4645173FE49665657AF3E784DEE1B0AA38
 
 FILE: server/mg/services/mgCommissionService.js
-  STATUS     : MODIFIED
-  CORRECTION : #12 (Company Reserved Member ID MG786369)
-  CHANGE     : Updated distributeLevelUpgradeCommission() so missing sponsor_id no longer drops unallocated upgrade commissions; recognized MG786369 during upline walk and routed unallocated upgrade allocations atomically & idempotently to MG786369.
-  SIZE       : 36453 bytes
-  SHA-256    : F6BBFEADC23EE4D98A8C82021C47471AF0A7AC3C1D9E56ECEB33D5757B118688
+  STATUS  : MODIFIED
+  SCOPE   : Separate Company Upgrade Allocation Ledger Routing
+  CHANGE  : Routed unallocated upgrade allocations in distributeLevelUpgradeCommission() strictly to dedicated mg_company_upgrade_ledger via recordCompanyRoutedUpgradeAllocation().
+  SIZE    : 36521 bytes
+  SHA-256 : 4F8A84F534936837A3FE618DA5D9247ADC1D879D28C0E93E45FE6EDB28B349C6
+
+FILE: server/mg/services/mgCompanyAndExpiryService.js
+  STATUS  : MODIFIED
+  SCOPE   : Permanent Company Root Service, 4 Separate Ledgers & Direct Referral Tree
+  CHANGE  : Added canonical COMPANY_MOBILE (9345151709), COMPANY_EMAIL (magizhcafee@gmail.com), COMPANY_REFERRAL_LINK_PATH (/register?ref=MG786369), isReservedCompanyContact(), recordCompanyRoutedUpgradeAllocation() (dedicated mg_company_upgrade_ledger), getCompanyDirectReferralTree(), and separated 4-ledger Admin report output.
+  SIZE    : 40989 bytes
+  SHA-256 : E848F541B305558437F7A75064A1F4C69CD471E40FD1BCAB37BB1B4CF2981274
 
 FILE: server/mg/services/mgMultiPlanService.js
-  STATUS     : MODIFIED
-  CORRECTION : #12 (Company Reserved Member ID MG786369)
-  CHANGE     : Canonically recognized MG786369 in resolveUplineSponsorAtLevel(); passed targetLevel and invoked distributeLevelMatchedReferralIncome() on markPlanUpgradeRequestPaid() so upgrade referral allocations route accurately to eligible sponsor or MG786369.
-  SIZE       : 164534 bytes
-  SHA-256    : 3742A5379926CFD75D8A2C0EEE261C28698A9A8F3B25AA0A878B25456A652020
-
-FILE: server/mg/services/mgSeniorityQueueService.js
-  STATUS     : MODIFIED
-  CORRECTION : #12 (Company Reserved Member ID MG786369)
-  CHANGE     : Passed planId (PLAN_STARTER_1100) and targetLevel to distributeLevelUpgradeCommission() in markUpgradeRequestPaid() for full plan/level-aware upgrade commission routing.
-  SIZE       : 32963 bytes
-  SHA-256    : 59F425614E97DDACFADDE62FABBB13E16C265322C2D9633A331913EA159E9F1C
+  STATUS  : MODIFIED
+  SCOPE   : Separate Company Referral vs Upgrade Ledger Routing
+  CHANGE  : Separated unallocated upgrade-event routing into mg_company_upgrade_ledger while keeping plan-activation referral routing strictly in mg_company_referral_ledger.
+  SIZE    : 165366 bytes
+  SHA-256 : F21E8F0CF8B0C0DAA22AA9DAF705DA97682531272A4105348EF571018C179D15
 
 FILE: server/mg/services/referralService.js
-  STATUS     : MODIFIED
-  CORRECTION : #12 (Company Reserved Member ID MG786369)
-  CHANGE     : Canonically recognized MG786369 (MAGIZH SHOPPING) in validateSponsor(); routed unallocated Starter referral tiers (missing/inactive/MG00000/MG786369 sponsors) atomically & idempotently to MG786369 via mgCompanyAndExpiryService.recordCompanyRoutedReferral().
-  SIZE       : 33292 bytes
-  SHA-256    : 37BC0879B03BF434253D41A137D3CDACF3F2031283991C199A7EC898F6A290E6
+  STATUS  : MODIFIED
+  SCOPE   : Canonical Permanent Company Root Sponsor Validation
+  CHANGE  : Updated validateSponsor(MG786369) to return canonical permanent company contact, isRootSponsor=true, and isPermanent=true metadata.
+  SIZE    : 33469 bytes
+  SHA-256 : 76B545EAA7CDE46F1EAAF473196D78DE141D0C31710C63C5D67480C821EE65FE
 
 FILE: src/components/admin/AdminPanel.tsx
-  STATUS     : MODIFIED
-  CORRECTION : #14A, Partner Store ON/OFF Visibility Control
-  CHANGE     : Added per-store ON/OFF Customer App visibility toggles, 7 filter pills (All, Visible ON, Hidden OFF, Pending, Approved, Suspended, Archived), search, multi-select checkboxes + Select All, Bulk Archive/Delete bar, individual Archive/Restore/Delete buttons, and explicit Confirmation Modal displaying affected stores and protected financial reference counts.
-  SIZE       : 384321 bytes
-  SHA-256    : E2E7B8DB0C6FBFA166ED134BB7141D58A784227AE67686C29D5CC72F5FCEE31E
-
-FILE: src/components/admin/AdminSidebar.tsx
-  STATUS     : MODIFIED
-  CORRECTION : #14B (Partner Franchise Admin Sidebar Position)
-  CHANGE     : Moved Partner Franchise immediately below Dashboard (2nd top item) in both Desktop and Mobile Admin sidebar navigation.
-  SIZE       : 14193 bytes
-  SHA-256    : 0B680284AA6FAC53B8114D8529C0671154BD18473C46CE4DE22190090DF91AA6
-
-FILE: src/components/customer/PartnerShopsDirectory.tsx
-  STATUS     : MODIFIED
-  CORRECTION : #13 (Full-Screen Image Viewer & Zoom), Visibility Control, Listing Lag/Flickering Fix
-  CHANGE     : Eliminated Partner Store listing lag/flickering (silent atomic cache replacement, concurrency & monotonic sequence guards, structural diff-check preventing redundant re-renders/scroll resets, deterministic dedupe/sort, isolated 15s + focus visibility sync, 404 modal close); added #13 Full-Screen Image Viewer Lightbox with object-contain aspect preservation, Prev/Next/keyboard/swipe, mobile pinch-to-zoom + double-tap + drag pan, desktop Zoom In/Out/Reset (1x-4x), and Close button.
-  SIZE       : 109596 bytes
-  SHA-256    : 863419EF515C448AA3D1F62A971AD6C8A5E72F9AB1EBAA67C479D6406DC1447A
+  STATUS  : MODIFIED
+  SCOPE   : Admin Database Reset Preserved Config Indicator
+  CHANGE  : Displayed Company Root (MG786369) preserved count in Admin Database & Backup Reset panel.
+  SIZE    : 384452 bytes
+  SHA-256 : 732E90F6B95F6C33B790DC98759BF1D7EC1C9E2E5F01283AE85DC563678519D0
 
 FILE: src/components/mg/MgAdminCompanyAccountReport.tsx
-  STATUS     : MODIFIED
-  CORRECTION : #12 (Company Reserved Member ID MG786369)
-  CHANGE     : Switched to canonical StorageService.getAdminAuthHeaders(), renamed ledger tab to Company Referral & Upgrade Ledger, and added clear Referral Income vs Upgrade Allocation source badges.
-  SIZE       : 26211 bytes
-  SHA-256    : B29F2F2FAF4819C8F7E5A36B15957BC98FADBE992FD40B8A68E0AB5D25B025C3
+  STATUS  : MODIFIED
+  SCOPE   : Admin Permanent Company Root Dashboard
+  CHANGE  : Displayed Permanent Company ID (MG786369), Name (MAGIZH SHOPPING), Mobile (9345151709), Email (magizhcafee@gmail.com), ACTIVE & Root Sponsor Reset-Protected badges, Permanent Referral Link with Copy & Share actions, 6 KPI cards, 4 separate ledger tabs (Referral, Upgrade Allocation, Expired SC, Expired MG Coins), and Direct Referral Tree tab.
+  SIZE    : 38460 bytes
+  SHA-256 : D2F78943E603C5A6800F4BB565B3660D60DACF738FDFDE06048EF594FC3300D0
 
-FILE: src/components/mg/MgMultiPlanHub.tsx
-  STATUS     : MODIFIED
-  CORRECTION : #11 (Remove Internal Slot Processing Info)
-  CHANGE     : Removed internal Progress: X/Y text from 5-Slot Completion card and internal (X/Y) counter from slot cards across all 4 plans (Starter, Growth, Premium, Elite) and all 7 levels (L1-L7) while preserving 0 / 5 Slots display and all backend calculations.
-  SIZE       : 101523 bytes
-  SHA-256    : 235F1EB58CCD7811AFB2512944335C28DCD2D6E6871EF31B1BA837CA05DF6401
-
-FILE: src/services/storage.ts
-  STATUS     : MODIFIED
-  CORRECTION : Partner Store ON/OFF Visibility Control, Listing Lag/Flickering Fix
-  CHANGE     : Filtered getApprovedPartners() by isVisible !== false; added atomic silent replacePartnersFromServer(serverPartners, silent=true) to eliminate N-loop localStorage event storms and stale hidden store flashes.
-  SIZE       : 62462 bytes
-  SHA-256    : B324B6841AC2E392C6784D99C7647F87E453EAFF85C0C6E9C8AA5C8C4242CA8A
-
-FILE: src/types/index.ts
-  STATUS     : MODIFIED
-  CORRECTION : #14A, Partner Store ON/OFF Visibility Control
-  CHANGE     : Added archived status, isVisible, archivedAt, archivedBy, archiveReason, protectedReferences, and canPermanentlyDelete fields to PartnerShop interface.
-  SIZE       : 14921 bytes
-  SHA-256    : A97633F83E5C80EACA68A097317C2FFB339B604F1930E66FF560C13BFDFE84B7
+FILE: src/components/mg/MgMembershipPortal.tsx
+  STATUS  : MODIFIED
+  SCOPE   : User-Facing Sponsor Placeholder Update
+  CHANGE  : Updated sponsor ID input placeholder from legacy MG00000 to permanent company root example MG786369.
+  SIZE    : 29244 bytes
+  SHA-256 : B95F03A5BDDDB05AB3FF5A93A2CD60EA1651A5481ADA2188CEFF96C3BF5AB078
 
 ================================================================================
 DEPLOYMENT NOTE (ONLY AFTER SEPARATE PRODUCTION APPROVAL):
-  1. Extract preserving folder structure over the project root.
-  2. Run "npm run build" to rebuild dist/ from the updated src/ files.
-  3. Restart server ("npm start"); Migration 015 & partner visibility columns apply automatically & idempotently.
-  4. Existing Partner Stores are NEVER auto-deleted; all approved stores default to is_visible = 1 (ON).
+  1. Extract preserving directory structure over project root.
+  2. Run "npm run build" to rebuild dist/.
+  3. Restart server ("npm start"); Migration 016 & immutability triggers apply automatically & idempotently.
+  4. Existing members, valid sponsor relationships, and historical ledgers are preserved untouched.
 ================================================================================

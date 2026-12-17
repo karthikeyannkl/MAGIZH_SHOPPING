@@ -6505,6 +6505,7 @@ export const AdminPanel: React.FC = () => {
                 <div className="text-[11px] text-emerald-900 bg-emerald-50/90 border border-emerald-200 rounded-xl px-3 py-2 flex flex-wrap gap-x-4 gap-y-1">
                   <span className="font-bold">Preserved Configs:</span>
                   <span>Admin Accounts: <strong>{liveDbCounts.preservedCounts?.adminUsers ?? 0}</strong></span>
+                  <span>Company Root (MG786369): <strong>{liveDbCounts.preservedCounts?.permanentCompanyRoot ?? 1}</strong></span>
                   <span>Root Sponsor (MG00000): <strong>{liveDbCounts.preservedCounts?.systemRootSponsor ?? 0}</strong></span>
                   <span>Plans: <strong>{liveDbCounts.preservedCounts?.plans ?? 0}</strong></span>
                   <span>L1–L7 Rules: <strong>{liveDbCounts.preservedCounts?.levelConfigs ?? 0}</strong></span>

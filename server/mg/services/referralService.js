@@ -51,7 +51,7 @@ export const referralService = {
       return { valid: false, error: 'Self-referral is strictly prohibited.' };
     }
 
-    // Recognize reserved Company Account MG786369 canonically without treating it as an ordinary customer account
+    // Recognize Permanent Reserved Company Root Account MG786369 canonically without treating it as an ordinary customer account
     if (cleanSponsor === COMPANY_MEMBER_ID) {
       const comp = mgCompanyAndExpiryService.ensureCompanyAccount();
       return {
@@ -60,11 +60,13 @@ export const referralService = {
           id: COMPANY_MEMBER_ID,
           member_id: comp?.company_member_id || COMPANY_MEMBER_ID,
           name: comp?.company_name || 'MAGIZH SHOPPING',
-          email: null,
-          phone: null,
+          email: comp?.email || mgCompanyAndExpiryService.COMPANY_EMAIL,
+          phone: comp?.mobile || mgCompanyAndExpiryService.COMPANY_MOBILE,
           status: comp?.status || 'ACTIVE',
           isActive: true,
           isCompanyAccount: true,
+          isRootSponsor: true,
+          isPermanent: true,
         },
       };
     }

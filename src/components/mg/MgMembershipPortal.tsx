@@ -403,7 +403,7 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  placeholder="e.g. MG00000"
+                  placeholder="e.g. MG786369"
                   value={sponsorInput}
                   onChange={(e) => setSponsorInput(e.target.value.toUpperCase())}
                   onBlur={() => validateSponsorCode(sponsorInput)}

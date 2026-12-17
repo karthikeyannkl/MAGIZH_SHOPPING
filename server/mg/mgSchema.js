@@ -100,6 +100,15 @@ export function initMgMembershipSchema() {
     db.run(sql15);
   }
 
+  // Ensure MG786369 permanent columns & values exist BEFORE installing Migration 016 immutability triggers
+  applyPermanentCompanyRootColumnsAndRecord(db);
+
+  const migration016Path = path.join(__dirname, '..', '..', 'migrations', '016_permanent_company_root_account.sql');
+  if (fs.existsSync(migration016Path)) {
+    const sql16 = fs.readFileSync(migration016Path, 'utf8');
+    db.run(sql16);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
@@ -112,9 +121,10 @@ export function initMgMembershipSchema() {
   seedPlanFiveLevelConfigsAndBackfillPlanIds(db);
   seedV64CentralWithdrawalConfigAndFiveSlotsPerLevel(db);
   seedV66CompanyAccountAndPlanDurations(db);
+  applyPermanentCompanyRootColumnsAndRecord(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–012 V6.6 Company Account MG786369, Per-Batch Expiry & Level-Wise Referral Rules) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–016 Permanent Company Root MG786369, Separate Ledgers & DB Protection Triggers) initialized & verified on magizh.sqlite.');
 }
 
 function seedDefaultMgLevels(db) {
@@ -930,6 +940,74 @@ function seedV64CentralWithdrawalConfigAndFiveSlotsPerLevel(db) {
     `, [nowIso]);
   } catch (err) {
     console.warn('[Migration 010] V6.4 seed/alignment note:', err.message);
+  }
+}
+
+function applyPermanentCompanyRootColumnsAndRecord(db) {
+  const nowIso = new Date().toISOString();
+  try {
+    const infoRes = db.exec('PRAGMA table_info(mg_company_accounts)');
+    if (!infoRes[0] || !infoRes[0].values || infoRes[0].values.length === 0) return;
+    const existingCols = new Set(infoRes[0].values.map((r) => String(r[1]).toLowerCase()));
+
+    const additiveCols = [
+      ['mobile', "TEXT NOT NULL DEFAULT '9345151709'"],
+      ['email', "TEXT NOT NULL DEFAULT 'magizhcafee@gmail.com'"],
+      ['referral_code', "TEXT NOT NULL DEFAULT 'MG786369'"],
+      ['referral_link_path', "TEXT NOT NULL DEFAULT '/register?ref=MG786369'"],
+      ['is_root_sponsor', 'INTEGER NOT NULL DEFAULT 1'],
+      ['is_permanent', 'INTEGER NOT NULL DEFAULT 1'],
+      ['allow_customer_purchase', 'INTEGER NOT NULL DEFAULT 0'],
+    ];
+
+    for (const [colName, colDef] of additiveCols) {
+      if (!existingCols.has(colName)) {
+        db.run(`ALTER TABLE mg_company_accounts ADD COLUMN ${colName} ${colDef}`);
+      }
+    }
+
+    // Safely upsert the single Permanent Company Root Account MG786369 (never creates duplicates)
+    const existsRes = db.exec("SELECT COUNT(*) FROM mg_company_accounts WHERE UPPER(company_member_id) = 'MG786369'");
+    const existsCount = Number(existsRes[0]?.values?.[0]?.[0] || 0);
+    if (existsCount === 0) {
+      db.run(`
+        INSERT INTO mg_company_accounts (
+          company_member_id, company_name, account_type,
+          mobile, email, referral_code, referral_link_path,
+          is_system_account, is_root_sponsor, is_permanent,
+          is_withdrawable_via_member_flow, allow_customer_purchase,
+          status, notes, created_at, updated_at
+        ) VALUES (
+          'MG786369', 'MAGIZH SHOPPING', 'COMPANY_RESERVED_SYSTEM',
+          '9345151709', 'magizhcafee@gmail.com', 'MG786369', '/register?ref=MG786369',
+          1, 1, 1,
+          0, 0,
+          'ACTIVE',
+          'Permanent Reserved Company Root Account (MG786369) for MAGIZH SHOPPING. Root referral sponsor, unallocated referral/upgrade routing, and expired membership wallet accounting. Protected against deletion and ordinary customer/member withdrawal or purchase flows.',
+          ?, ?
+        )
+      `, [nowIso, nowIso]);
+    } else {
+      db.run(`
+        UPDATE mg_company_accounts
+        SET company_name = 'MAGIZH SHOPPING',
+            account_type = 'COMPANY_RESERVED_SYSTEM',
+            mobile = '9345151709',
+            email = 'magizhcafee@gmail.com',
+            referral_code = 'MG786369',
+            referral_link_path = '/register?ref=MG786369',
+            is_system_account = 1,
+            is_root_sponsor = 1,
+            is_permanent = 1,
+            is_withdrawable_via_member_flow = 0,
+            allow_customer_purchase = 0,
+            status = 'ACTIVE',
+            updated_at = ?
+        WHERE UPPER(company_member_id) = 'MG786369'
+      `, [nowIso]);
+    }
+  } catch (err) {
+    console.warn('[Migration 016] Permanent Company Root MG786369 alignment note:', err.message);
   }
 }
 
