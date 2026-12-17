@@ -1,0 +1,33 @@
+================================================================================
+MAGIZH SHOPPING + MG MEMBERSHIP - UNIFIED V6.10 FULL CLEAN GITHUB UPLOAD SOURCE
+Generated At: 2026-12-17 20:40:04 +05:30
+Target: Production GitHub Repository (magizhgroup.in / AIC Cloud Deployment)
+================================================================================
+
+INCLUDED RELEASES & VERIFIED FEATURES:
+  - Full V6.6 Premium UI/UX & 7 Framer Motion Animations + Transparent Logo
+  - Calendar-Based Membership Expiry (Starter 3M, Growth 6M, Premium 9M, Elite Lifetime)
+  - Corrections #1-#7: Dashboard Total Earnings Sync, Partner Store Images, Partner Settings,
+    Admin Partner Verification, Membership Auto-UPI Launch, Authoritative MG Coin Billing,
+    Central Withdrawal Balance Atomic Reserve/Confirm/Release & Partner Bill Anti-Flicker Fix
+  - Corrections #8-#10: Canonical Member ID on Admin Orders, Separate Partner Receivable Wallet
+    & Withdrawals (Migration 014), Mobile-Ready Checkout Central Withdrawal Balance Payment
+  - Corrections #11-#14 + Visibility & Listing Fix: Removed internal Progress: 0/1 across L1-L7,
+    Company Account MG786369 canonical routing, Full-Screen Partner Image Lightbox & Zoom,
+    Partner Store ON/OFF Visibility Control & Safe Archive/Delete Cleanup (Migration 015),
+    Admin Sidebar Partner Franchise near top, Partner Store Listing Lag/Flickering Fix
+  - Permanent Company Root Account MG786369 (Migration 016):
+      * MAGIZH SHOPPING | ID: MG786369 | Mobile: 9345151709 | Email: magizhcafee@gmail.com
+      * Permanent Referral Link: /register?ref=MG786369
+      * 6 SQLite immutability triggers protecting MG786369 & all 4 separate Company Ledgers
+        (Referral, Upgrade Allocation, Expired Shopping Cash, Expired MG Coins)
+      * Reset denylist, backup manifest & restore integrity verification
+
+BUILD & DEPLOY INSTRUCTIONS (GITHUB / AIC CLOUD):
+  1. Upload contents preserving exact folder structure (POSIX / paths).
+  2. Cloud build runs: npm install && npm run build
+  3. Start server: npm start (Migrations 001-016 apply automatically & losslessly on boot).
+  4. Existing database records, valid sponsors, uploads, and ledgers are 100% preserved.
+
+TOTAL SOURCE / CONFIG / MIGRATION FILES: 139
+================================================================================
