@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { getDb, persistDatabase, getDbFilePath } from '../db.js';
+import { verifyCompanyToken } from '../security.js';
 import { requireUnifiedAdminAuth, maskAccountNumber } from './mgAuth.js';
 import { membershipService } from './services/membershipService.js';
 import { referralService } from './services/referralService.js';
@@ -2203,6 +2204,7 @@ const SCREENSHOTS_UPLOAD_DIR = path.join(SERVER_ROOT_DIR, 'uploads', 'screenshot
 // Permanently protected Company Root Account & Accounting Ledger tables — NEVER cleared during test-data resets!
 const PROTECTED_COMPANY_TABLES = new Set([
   'mg_company_accounts',
+  'mg_company_auth',
   'mg_company_referral_ledger',
   'mg_company_upgrade_ledger',
   'mg_company_expired_shopping_cash_ledger',
@@ -2864,4 +2866,107 @@ mgApiRouter.get('/admin/central-withdrawal/usage-history', requireUnifiedAdminAu
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
+});
+
+// ===========================================================================
+// 20. DEDICATED COMPANY ROOT (MG786369) PASSWORD AUTH & READ-ONLY DASHBOARD
+// Strictly separate 'company' role; no default password; Admin set/reset only.
+// ===========================================================================
+function requireCompanyAuth(req, res, next) {
+  const token = req.headers.authorization || req.headers['x-company-token'];
+  const session = verifyCompanyToken(token);
+  if (!session || session.role !== 'company' || session.companyMemberId !== 'MG786369') {
+    return res.status(401).json({
+      success: false,
+      error: 'Company Account authentication required. Please sign in with Company ID MG786369.',
+      code: 'COMPANY_AUTH_REQUIRED',
+    });
+  }
+  req.companySession = session;
+  next();
+}
+
+mgApiRouter.get('/admin/company-account/auth-status', requireUnifiedAdminAuth, (_req, res) => {
+  try {
+    const authStatus = mgCompanyAndExpiryService.getCompanyAuthStatus();
+    res.json({ success: true, authStatus });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/company-account/set-password', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const { password, confirmPassword } = req.body || {};
+    if (!password || typeof password !== 'string') {
+      return res.status(400).json({ success: false, error: 'Please enter a secure password (minimum 8 characters).' });
+    }
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      return res.status(400).json({ success: false, error: 'Password and Confirm Password do not match.' });
+    }
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const authStatus = mgCompanyAndExpiryService.setCompanyAccountPassword(password, adminId);
+    res.json({
+      success: true,
+      authStatus,
+      message: 'Company Account (MG786369) password has been securely updated.',
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/company/login', (req, res) => {
+  try {
+    const { companyId, password } = req.body || {};
+    const result = mgCompanyAndExpiryService.authenticateCompanyLogin(companyId, password);
+    if (!result.ok) {
+      return res.status(result.status || 401).json({
+        success: false,
+        code: result.code,
+        error: result.error,
+      });
+    }
+    res.json({
+      success: true,
+      token: result.token,
+      role: result.role,
+      companyAccount: result.companyAccount,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/company/dashboard', requireCompanyAuth, (req, res) => {
+  try {
+    const report = mgCompanyAndExpiryService.getCompanyAccountReport({
+      planId: String(req.query.planId || 'ALL'),
+      memberId: String(req.query.memberId || ''),
+      startDate: String(req.query.startDate || ''),
+      endDate: String(req.query.endDate || ''),
+      limit: Number(req.query.limit) || 200,
+    });
+    const plans = mgMultiPlanService.listPlans({ includeInactive: true });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      role: 'company',
+      restrictions: {
+        allowCustomerShopping: false,
+        allowMemberWalletOperations: false,
+        allowWithdrawals: false,
+        allowOrdinaryRegistration: false,
+        allowIdentityModification: false,
+      },
+      report,
+      plans,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/company/logout', requireCompanyAuth, (_req, res) => {
+  res.json({ success: true, message: 'Company Account session signed out.' });
 });

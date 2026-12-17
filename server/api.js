@@ -571,6 +571,17 @@ apiRouter.post('/auth/login', (req, res) => {
     const { memberId, loginId, identifier, mobile, email, password } = req.body;
     const rawInput = String(memberId || loginId || identifier || '').trim();
 
+    // Prevent Company Root Account MG786369 from logging into ordinary Customer Shopping Login
+    if (
+      mgCompanyAndExpiryService.isReservedCompanyAccount(rawInput) ||
+      mgCompanyAndExpiryService.isReservedCompanyContact(mobile || rawInput, email || rawInput)
+    ) {
+      return res.status(403).json({
+        error: 'MG786369 is the Permanent Company Root Account and cannot sign in as an ordinary customer. Please use the dedicated Company Portal (/company).',
+        code: 'COMPANY_PORTAL_REQUIRED',
+      });
+    }
+
     let user = null;
 
     // 1. Primary Unified Login: Member ID (MG + 5 digits, e.g. MG41477)
@@ -1431,8 +1442,9 @@ apiRouter.post('/categories', requireAdminAuth, (req, res) => {
     const cat = req.body;
     if (!cat.name) return res.status(400).json({ error: 'Category name is required' });
     cat.id = cat.id || `cat-${Date.now()}`;
-    dbService.saveCategory(cat);
-    res.status(201).json({ success: true, category: cat });
+    const categories = dbService.saveCategory(cat);
+    const saved = categories.find((c) => c.id === cat.id) || cat;
+    res.status(201).json({ success: true, category: saved, categories });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

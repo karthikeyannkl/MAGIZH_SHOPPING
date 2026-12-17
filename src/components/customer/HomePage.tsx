@@ -23,6 +23,7 @@ import {
   Crown,
 } from 'lucide-react';
 import { StorageService, subscribe } from '../../services/storage';
+import { CategoryImage } from '../common/CategoryImage';
 import { Product, ProductCategory, WeightVariant, CategoryInfo, PromotionalBanner } from '../../types';
 import { FintechInteractiveCard, FintechCountUp, RevealSection, StaggerItem, m, smoothEase } from '../ui/MotionPrimitives';
 
@@ -718,14 +719,15 @@ export const HomePage: React.FC<HomePageProps> = ({
               return (
                 <button
                   key={cat.id}
+                  data-testid={`customer-category-btn-${cat.id}`}
                   onClick={() => setSelectedCategory(cat.name)}
-                  className={`shrink-0 flex items-center gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition-all duration-200 border snap-start active:scale-95 ${
+                  className={`shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-2xl text-xs font-semibold transition-all duration-200 border snap-start active:scale-95 ${
                     isSelected
                       ? 'bg-magizh-800 text-white border-magizh-800 shadow-md'
                       : 'bg-white text-darkbrown-900 border-cream-300 hover:border-magizh-300 hover:-translate-y-0.5'
                   }`}
                 >
-                  <span className="text-base">{cat.icon || '🌾'}</span>
+                  <CategoryImage icon={cat.icon} name={cat.name} size="sm" selected={isSelected} />
                   <div className="text-left">
                     <span className="block font-bold leading-tight">{cat.name}</span>
                     {cat.tamilName && (

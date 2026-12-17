@@ -19,6 +19,10 @@ import {
   Link2,
   ArrowUpRight,
   Lock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  ExternalLink,
 } from 'lucide-react';
 import { StorageService } from '../../services/storage';
 
@@ -29,6 +33,14 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
   const [processing, setProcessing] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
+  // Company Portal Password Set/Reset state (Admin-only, no default/hardcoded password)
+  const [authStatus, setAuthStatus] = useState<any | null>(null);
+  const [newCompPassword, setNewCompPassword] = useState('');
+  const [confirmCompPassword, setConfirmCompPassword] = useState('');
+  const [showCompPwd, setShowCompPwd] = useState(false);
+  const [savingPwd, setSavingPwd] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   const [planFilter, setPlanFilter] = useState<string>('ALL');
   const [memberFilter, setMemberFilter] = useState<string>('');
@@ -73,9 +85,60 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
     }
   };
 
+  const fetchAuthStatus = async () => {
+    try {
+      const res = await fetch(`/api/mg/admin/company-account/auth-status?_t=${Date.now()}`, {
+        headers: getAdminHeaders(),
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setAuthStatus(data.authStatus);
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     fetchReport();
+    fetchAuthStatus();
   }, []);
+
+  const handleSetCompanyPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg(null);
+    if (newCompPassword.length < 8) {
+      setPwdMsg({ text: 'Password must be at least 8 characters long.', type: 'error' });
+      return;
+    }
+    if (newCompPassword !== confirmCompPassword) {
+      setPwdMsg({ text: 'Password and Confirm Password do not match.', type: 'error' });
+      return;
+    }
+    setSavingPwd(true);
+    try {
+      const res = await fetch('/api/mg/admin/company-account/set-password', {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({
+          password: newCompPassword,
+          confirmPassword: confirmCompPassword,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setAuthStatus(data.authStatus);
+        setNewCompPassword('');
+        setConfirmCompPassword('');
+        setPwdMsg({ text: data.message || 'Company Account password updated securely.', type: 'success' });
+      } else {
+        setPwdMsg({ text: data?.error || 'Failed to update Company password.', type: 'error' });
+      }
+    } catch (err: any) {
+      setPwdMsg({ text: err?.message || 'Network error updating password.', type: 'error' });
+    } finally {
+      setSavingPwd(false);
+    }
+  };
 
   const handleRunExpirySweep = async () => {
     setProcessing(true);
@@ -280,6 +343,121 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
           <span>{statusMsg.text}</span>
         </div>
       )}
+
+      {/* ADMIN COMPANY PORTAL PASSWORD MANAGEMENT (MG786369 — NO DEFAULT/HARDCODED PASSWORD) */}
+      <div
+        data-testid="admin-company-password-panel"
+        className="bg-white rounded-3xl border border-cream-300 p-4 sm:p-5 shadow-2xs space-y-3 text-xs"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-black text-darkbrown-900 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4 text-magizh-700 shrink-0" />
+              <span>Company Portal Password Security ({acct.companyMemberId})</span>
+            </h3>
+            <p className="text-[11px] text-gray-500">
+              Set or reset the dedicated read-only login password for Company ID <strong>{acct.companyMemberId}</strong>. Stored strictly as a salted cryptographic hash; never hardcoded.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span
+              data-testid="admin-company-pwd-status-badge"
+              className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
+                authStatus?.passwordConfigured
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              {authStatus?.passwordConfigured ? 'Password Configured' : 'Not Configured Yet'}
+            </span>
+            <a
+              href="/company"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-xl bg-darkbrown-900 hover:bg-darkbrown-800 text-amber-300 text-[11px] font-black inline-flex items-center gap-1.5"
+            >
+              <span>Open Company Portal</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        </div>
+
+        {pwdMsg && (
+          <div
+            data-testid="admin-company-pwd-feedback"
+            className={`p-2.5 rounded-xl border font-bold flex items-center gap-2 ${
+              pwdMsg.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>{pwdMsg.text}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSetCompanyPassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">
+              {authStatus?.passwordConfigured ? 'New Company Password' : 'Set Company Password'} (min 8 chars)
+            </label>
+            <div className="relative">
+              <input
+                type={showCompPwd ? 'text' : 'password'}
+                data-testid="admin-company-new-pwd"
+                value={newCompPassword}
+                onChange={(e) => setNewCompPassword(e.target.value)}
+                placeholder="Enter strong password"
+                minLength={8}
+                required
+                className="w-full pl-3 pr-9 py-2 rounded-xl border border-cream-300 bg-cream-50/50 font-bold text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCompPwd((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-500 cursor-pointer"
+                aria-label="Toggle password visibility"
+              >
+                {showCompPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Confirm Password</label>
+            <input
+              type={showCompPwd ? 'text' : 'password'}
+              data-testid="admin-company-confirm-pwd"
+              value={confirmCompPassword}
+              onChange={(e) => setConfirmCompPassword(e.target.value)}
+              placeholder="Re-enter password"
+              minLength={8}
+              required
+              className="w-full px-3 py-2 rounded-xl border border-cream-300 bg-cream-50/50 font-bold text-xs"
+            />
+          </div>
+
+          <button
+            type="submit"
+            data-testid="admin-company-save-pwd-btn"
+            disabled={savingPwd}
+            className="px-4 py-2 rounded-xl bg-magizh-800 hover:bg-magizh-900 disabled:opacity-50 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>{savingPwd ? 'Saving...' : authStatus?.passwordConfigured ? 'Reset Company Password' : 'Set Company Password'}</span>
+          </button>
+        </form>
+
+        {authStatus?.passwordConfigured && (
+          <div className="text-[11px] text-gray-500 flex flex-wrap gap-x-4 gap-y-1">
+            <span>Last Updated: <strong>{String(authStatus.passwordUpdatedAt || '').slice(0, 19).replace('T', ' ')} UTC</strong></span>
+            <span>Set By: <strong>{authStatus.passwordSetBy || 'Admin'}</strong></span>
+            {authStatus.lastLoginAt && (
+              <span>Last Company Login: <strong>{String(authStatus.lastLoginAt).slice(0, 19).replace('T', ' ')} UTC</strong></span>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* 6 SEPARATE ACCOUNTING & REFERRAL KPI CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">

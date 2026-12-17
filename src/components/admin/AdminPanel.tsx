@@ -66,6 +66,7 @@ import {
   creditOrderCompletionReward,
 } from '../../services/rewardsEngine';
 import { ImageUploadField } from './ImageUploadField';
+import { CategoryImage, isCategoryImageUrl } from '../common/CategoryImage';
 import {
   User,
   Product,
@@ -4387,16 +4388,15 @@ export const AdminPanel: React.FC = () => {
               return (
                 <div
                   key={cat.id}
-                  className="p-4 border border-cream-300 rounded-2xl bg-cream-50/40 text-xs flex items-center justify-between"
+                  data-testid={`admin-category-card-${cat.id}`}
+                  className="p-3.5 sm:p-4 border border-cream-300 rounded-2xl bg-cream-50/40 text-xs flex items-center justify-between gap-2 min-w-0"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-white border border-cream-300 flex items-center justify-center text-xl shadow-2xs">
-                      {cat.icon || '🌾'}
-                    </div>
-                    <div>
-                      <h4 className="font-extrabold text-darkbrown-900">{cat.name}</h4>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <CategoryImage icon={cat.icon} name={cat.name} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <h4 className="font-extrabold text-darkbrown-900 truncate">{cat.name}</h4>
                       {cat.tamilName && (
-                        <p className="text-[11px] text-gray-500">{cat.tamilName}</p>
+                        <p className="text-[11px] text-gray-500 truncate">{cat.tamilName}</p>
                       )}
                       <span className="text-[10px] text-magizh-800 font-bold">
                         {productCount} Products
@@ -7403,21 +7403,28 @@ export const AdminPanel: React.FC = () => {
               <div>
                 <ImageUploadField
                   label="Category Icon / Photo"
-                  value={
-                    editingCategory.icon &&
-                    (editingCategory.icon.startsWith('http') ||
-                      editingCategory.icon.startsWith('/api/') ||
-                      editingCategory.icon.startsWith('data:'))
-                      ? editingCategory.icon
-                      : ''
-                  }
+                  value={isCategoryImageUrl(editingCategory.icon) ? editingCategory.icon : ''}
                   assignedCategoryId={editingCategory.id}
                   title={`Category: ${editingCategory.name}`}
                   onChange={(url) => setEditingCategory({ ...editingCategory, icon: url })}
                   onRemove={() => setEditingCategory({ ...editingCategory, icon: '🌾' })}
                   placeholderUrl="https://images.unsplash.com/..."
-                  helperText="Upload category image (JPEG, PNG, WebP, SVG < 5 MB) or use the emoji field below."
+                  helperText="Upload category image (JPEG, PNG, WebP, SVG) or use the emoji field below."
                 />
+              </div>
+
+              {/* Live Storefront Category Pill Preview */}
+              <div className="p-2.5 rounded-2xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CategoryImage icon={editingCategory.icon} name={editingCategory.name || 'Category'} size="md" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] uppercase font-black text-gray-400">Live Preview</div>
+                    <div className="font-bold text-darkbrown-900 truncate">{editingCategory.name || 'Category Name'}</div>
+                  </div>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0">
+                  {isCategoryImageUrl(editingCategory.icon) ? 'Image' : 'Emoji'}
+                </span>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -7425,7 +7432,7 @@ export const AdminPanel: React.FC = () => {
                   <label className="block text-gray-700 font-bold mb-1">Emoji Symbol (Optional Fallback)</label>
                   <input
                     type="text"
-                    value={editingCategory.icon && editingCategory.icon.length <= 4 ? editingCategory.icon : ''}
+                    value={editingCategory.icon && !isCategoryImageUrl(editingCategory.icon) && editingCategory.icon.length <= 6 ? editingCategory.icon : ''}
                     onChange={(e) => setEditingCategory({ ...editingCategory, icon: e.target.value })}
                     placeholder="🌾"
                     className="w-full p-2 bg-cream-50/50 border border-cream-300 rounded-xl text-center text-lg"

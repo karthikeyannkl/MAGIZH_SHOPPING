@@ -115,6 +115,12 @@ export function initMgMembershipSchema() {
     db.run(sql17);
   }
 
+  const migration018Path = path.join(__dirname, '..', '..', 'migrations', '018_company_login_auth.sql');
+  if (fs.existsSync(migration018Path)) {
+    const sql18 = fs.readFileSync(migration018Path, 'utf8');
+    db.run(sql18);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);

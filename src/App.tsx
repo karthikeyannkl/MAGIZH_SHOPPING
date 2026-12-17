@@ -20,6 +20,7 @@ import { MgMembershipPortal } from './components/mg/MgMembershipPortal';
 import { MgIncentiveDedicatedPage } from './components/mg/MgIncentiveDedicatedPage';
 import { PartnerAuthGuard } from './components/common/PartnerAuthGuard';
 import { AdminAuthGuard } from './components/common/AdminAuthGuard';
+import { CompanyPortal } from './components/company/CompanyPortal';
 import { RoyalCelebrationModal, CelebrationData } from './components/common/RoyalCelebrationModal';
 import { IntroVideoModal } from './components/common/IntroVideoModal';
 import { LiveCreditCelebration } from './components/common/LiveCreditCelebration';
@@ -35,6 +36,7 @@ export const getRouteFromPath = (pathname: string): string => {
   if (p === '/membership' || p.startsWith('/membership/') || p === '/user' || p.startsWith('/user/')) return 'membership';
   if (p === '/join' || p.startsWith('/join/')) return 'home';
   if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
+  if (p === '/company' || p.startsWith('/company/')) return 'company';
   if (p === '/partner' || p.startsWith('/partner/')) return 'partner';
   if (p === '/referral' || p.startsWith('/referral/') || p === '/sales' || p.startsWith('/sales/')) return 'membership';
   if (p === '/cart' || p.startsWith('/cart/')) return 'cart';
@@ -57,6 +59,8 @@ export const getPathFromRoute = (route: string): string => {
     case 'admin-orders':
     case 'test-suite':
       return '/admin';
+    case 'company':
+      return '/company';
     case 'membership':
     case 'user':
     case 'referral':
@@ -605,6 +609,8 @@ export default function App() {
           );
         }
         return <PartnerShopsDirectory key={currentUser.id} onBackToShopping={() => navigateTo('home')} />;
+      case 'company':
+        return <CompanyPortal onBackToStorefront={() => navigateTo('home')} />;
       case 'categories':
       case 'home':
       default:
@@ -648,11 +654,12 @@ export default function App() {
 
   const isAdminRoute =
     currentTab === 'admin' || currentTab === 'admin-orders' || currentTab === 'test-suite';
+  const isCompanyRoute = currentTab === 'company';
   const isPartnerRoute =
     currentTab === 'partner' ||
     currentTab === 'partner-orders' ||
     currentTab === 'partner-inventory';
-  const isCustomerRoute = !isAdminRoute && !isPartnerRoute;
+  const isCustomerRoute = !isAdminRoute && !isPartnerRoute && !isCompanyRoute;
 
   return (
     <MotionProvider>

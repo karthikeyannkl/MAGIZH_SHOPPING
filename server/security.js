@@ -181,3 +181,52 @@ export function verifyPartnerToken(token) {
   }
 }
 
+const COMPANY_SECRET = process.env.COMPANY_SECRET || 'MAGIZH_COMPANY_ROOT_HMAC_SECRET_2026';
+
+/**
+ * Generates an HMAC-signed Bearer token strictly for the reserved Company Root Account (MG786369).
+ * Completely separate role ('company') and secret from Admin & Customer tokens.
+ */
+export function generateCompanyToken(companyMemberId = 'MG786369') {
+  const cleanId = String(companyMemberId || '').trim().toUpperCase();
+  if (cleanId !== 'MG786369') {
+    throw new Error('Company token can only be issued for permanent Company Root Account MG786369.');
+  }
+  const payload = `company:${cleanId}:${Date.now()}`;
+  const signature = crypto.createHmac('sha256', COMPANY_SECRET).update(payload).digest('hex');
+  return Buffer.from(`${payload}:${signature}`).toString('base64');
+}
+
+/**
+ * Validates a Company Root Bearer token using timing-safe signature comparison and 24h expiration.
+ */
+export function verifyCompanyToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const raw = token.startsWith('Bearer ') ? token.slice(7).trim() : token.trim();
+    const decoded = Buffer.from(raw, 'base64').toString('utf8');
+    const parts = decoded.split(':');
+    if (parts.length !== 4) return null;
+    const [role, companyMemberId, timestampStr, signature] = parts;
+    if (role !== 'company' || String(companyMemberId).toUpperCase() !== 'MG786369') return null;
+
+    const payload = `${role}:${companyMemberId}:${timestampStr}`;
+    const expectedSignature = crypto.createHmac('sha256', COMPANY_SECRET).update(payload).digest('hex');
+
+    const sigBuf = Buffer.from(signature, 'hex');
+    const expBuf = Buffer.from(expectedSignature, 'hex');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+
+    const timestamp = parseInt(timestampStr, 10);
+    if (isNaN(timestamp) || Date.now() - timestamp > 24 * 60 * 60 * 1000) {
+      return null;
+    }
+
+    return { role: 'company', companyMemberId: 'MG786369', timestamp };
+  } catch (err) {
+    return null;
+  }
+}
+

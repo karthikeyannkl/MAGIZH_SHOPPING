@@ -14,6 +14,7 @@
  */
 import crypto from 'crypto';
 import { getDb, persistDatabase } from '../../db.js';
+import { hashPassword, verifyPassword, generateCompanyToken } from '../../security.js';
 
 export const COMPANY_MEMBER_ID = 'MG786369';
 export const COMPANY_NAME = 'MAGIZH SHOPPING';
@@ -995,6 +996,187 @@ export const mgCompanyAndExpiryService = {
       expiredMgCoinLedger: expiredMcRows,
       directReferralTree,
       filtersApplied: { planId: cleanPlan || 'ALL', memberId: cleanMember || '', startDate: startDate || '', endDate: endDate || '' },
+    };
+  },
+
+  /**
+   * Company Portal Auth Status (never exposes password hash)
+   */
+  getCompanyAuthStatus() {
+    const db = getDb();
+    if (!db) return { passwordConfigured: false, passwordSetBy: null, passwordUpdatedAt: null, lastLoginAt: null, isLocked: false };
+    try {
+      const row = rowToObj(
+        db.exec(
+          'SELECT company_member_id, password_set_by, password_updated_at, failed_attempts, locked_until, last_login_at FROM mg_company_auth WHERE UPPER(company_member_id) = ?',
+          [COMPANY_MEMBER_ID]
+        ),
+        0
+      );
+      if (!row) {
+        return { passwordConfigured: false, passwordSetBy: null, passwordUpdatedAt: null, lastLoginAt: null, isLocked: false };
+      }
+      const isLocked = Boolean(row.locked_until && new Date(row.locked_until).getTime() > Date.now());
+      return {
+        passwordConfigured: true,
+        passwordSetBy: row.password_set_by || 'Admin',
+        passwordUpdatedAt: row.password_updated_at || null,
+        lastLoginAt: row.last_login_at || null,
+        failedAttempts: Number(row.failed_attempts || 0),
+        isLocked,
+        lockedUntil: isLocked ? row.locked_until : null,
+      };
+    } catch (_) {
+      return { passwordConfigured: false, passwordSetBy: null, passwordUpdatedAt: null, lastLoginAt: null, isLocked: false };
+    }
+  },
+
+  /**
+   * Admin-only: Securely set or reset the password for Company Root Account MG786369.
+   * Stores strictly scrypt salted password hash in mg_company_auth (never plaintext, no default password).
+   */
+  setCompanyAccountPassword(newPassword, adminId = 'Admin') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized.');
+    const raw = typeof newPassword === 'string' ? newPassword : '';
+    if (raw.length < 8) {
+      throw new Error('Company Account password must be at least 8 characters long.');
+    }
+    if (raw.length > 128) {
+      throw new Error('Company Account password must not exceed 128 characters.');
+    }
+
+    this.ensureCompanyAccount();
+    const pwdHash = hashPassword(raw);
+    const nowIso = new Date().toISOString();
+    const existing = rowToObj(
+      db.exec('SELECT company_member_id FROM mg_company_auth WHERE UPPER(company_member_id) = ?', [COMPANY_MEMBER_ID]),
+      0
+    );
+
+    if (existing) {
+      db.run(
+        `UPDATE mg_company_auth
+         SET password_hash = ?, password_set_by = ?, password_updated_at = ?, failed_attempts = 0, locked_until = NULL
+         WHERE UPPER(company_member_id) = ?`,
+        [pwdHash, String(adminId || 'Admin'), nowIso, COMPANY_MEMBER_ID]
+      );
+    } else {
+      db.run(
+        `INSERT INTO mg_company_auth (
+           company_member_id, password_hash, password_set_by, password_updated_at, failed_attempts, locked_until, last_login_at
+         ) VALUES (?, ?, ?, ?, 0, NULL, NULL)`,
+        [COMPANY_MEMBER_ID, pwdHash, String(adminId || 'Admin'), nowIso]
+      );
+    }
+
+    try {
+      db.run(
+        `INSERT INTO mg_admin_configuration_audit (
+           section, action_type, admin_id, summary, old_value_json, new_value_json, created_at
+         ) VALUES ('COMPANY_ACCOUNT', ?, ?, ?, '{}', ?, ?)`,
+        [
+          existing ? 'COMPANY_PASSWORD_RESET' : 'COMPANY_PASSWORD_SET',
+          String(adminId || 'Admin'),
+          `${existing ? 'Reset' : 'Configured'} secure password for Permanent Company Root Account MG786369.`,
+          JSON.stringify({ companyMemberId: COMPANY_MEMBER_ID, passwordUpdatedAt: nowIso }),
+          nowIso,
+        ]
+      );
+    } catch (_) {}
+
+    persistDatabase();
+    return this.getCompanyAuthStatus();
+  },
+
+  /**
+   * Authenticate Permanent Company Root Account MG786369 with separate 'company' role token.
+   */
+  authenticateCompanyLogin(companyId, password) {
+    const db = getDb();
+    if (!db) return { ok: false, status: 500, code: 'DB_ERROR', error: 'Database not initialized.' };
+
+    const cleanId = String(companyId || '').trim().toUpperCase();
+    const rawPwd = typeof password === 'string' ? password : '';
+
+    if (!cleanId || !rawPwd) {
+      return { ok: false, status: 400, code: 'MISSING_CREDENTIALS', error: 'Company ID and password are required.' };
+    }
+    if (cleanId !== COMPANY_MEMBER_ID) {
+      return { ok: false, status: 401, code: 'INVALID_CREDENTIALS', error: 'Invalid Company ID or password.' };
+    }
+
+    const authRow = rowToObj(
+      db.exec('SELECT * FROM mg_company_auth WHERE UPPER(company_member_id) = ?', [COMPANY_MEMBER_ID]),
+      0
+    );
+    if (!authRow || !authRow.password_hash) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'COMPANY_PASSWORD_NOT_CONFIGURED',
+        error: 'Company Account password has not been set yet. Please ask Super Admin to set a password in Admin -> Company Account (MG786369).',
+      };
+    }
+
+    // Brute-force lockout check (5 failed attempts -> 15 min lock)
+    if (authRow.locked_until && new Date(authRow.locked_until).getTime() > Date.now()) {
+      return {
+        ok: false,
+        status: 423,
+        code: 'COMPANY_ACCOUNT_LOCKED',
+        error: 'Too many failed login attempts. Please wait 15 minutes or ask Super Admin to reset the Company password.',
+      };
+    }
+
+    const valid = verifyPassword(rawPwd, authRow.password_hash);
+    const nowIso = new Date().toISOString();
+    if (!valid) {
+      const nextFails = Number(authRow.failed_attempts || 0) + 1;
+      const lockUntil = nextFails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+      db.run(
+        'UPDATE mg_company_auth SET failed_attempts = ?, locked_until = ? WHERE UPPER(company_member_id) = ?',
+        [nextFails, lockUntil, COMPANY_MEMBER_ID]
+      );
+      persistDatabase();
+      return {
+        ok: false,
+        status: 401,
+        code: 'INVALID_CREDENTIALS',
+        error: lockUntil
+          ? 'Invalid Company ID or password. Account temporarily locked for 15 minutes after 5 failed attempts.'
+          : 'Invalid Company ID or password.',
+      };
+    }
+
+    db.run(
+      'UPDATE mg_company_auth SET failed_attempts = 0, locked_until = NULL, last_login_at = ? WHERE UPPER(company_member_id) = ?',
+      [nowIso, COMPANY_MEMBER_ID]
+    );
+    persistDatabase();
+
+    const acct = this.ensureCompanyAccount();
+    const token = generateCompanyToken(COMPANY_MEMBER_ID);
+    return {
+      ok: true,
+      status: 200,
+      token,
+      role: 'company',
+      companyAccount: {
+        companyMemberId: acct?.company_member_id || COMPANY_MEMBER_ID,
+        companyName: acct?.company_name || COMPANY_NAME,
+        mobile: acct?.mobile || COMPANY_MOBILE,
+        email: acct?.email || COMPANY_EMAIL,
+        referralCode: acct?.referral_code || COMPANY_MEMBER_ID,
+        referralLinkPath: acct?.referral_link_path || COMPANY_REFERRAL_LINK_PATH,
+        accountType: acct?.account_type || COMPANY_ACCOUNT_TYPE,
+        isSystemAccount: true,
+        isRootSponsor: true,
+        isPermanent: true,
+        isWithdrawableViaMemberFlow: false,
+        allowCustomerPurchase: false,
+        status: acct?.status || 'ACTIVE',
+      },
     };
   },
 };
