@@ -529,7 +529,7 @@ export const mgCommissionService = {
           );
           if (!dupRes[0] || !dupRes[0].values[0]) {
             db.run(`
-              INSERT INTO mg_upline_commission_ledger (
+              INSERT OR IGNORE INTO mg_upline_commission_ledger (
                 commission_type, source_id, buyer_member_id, beneficiary_member_id,
                 upline_level, commission_percent, calculation_base_policy, calculation_base_amount,
                 credited_amount, destination_wallet, status, created_at
@@ -540,41 +540,45 @@ export const mgCommissionService = {
               commissionAmount, nowIso
             ]);
 
-            db.run(`
-              INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
-              VALUES (?, ?, ?, 0.0, 0.0, 0.0, ?)
-              ON CONFLICT(member_id) DO UPDATE SET
-                shopping_cash_balance = shopping_cash_balance + ?,
-                updated_at = ?
-            `, [benUserId, benMemberId, commissionAmount, nowIso, commissionAmount, nowIso]);
+            // Only credit wallet & write wallet transaction when the unique ledger row was actually inserted!
+            const insertedCount = typeof db.getRowsModified === 'function' ? db.getRowsModified() : 1;
+            if (insertedCount > 0) {
+              db.run(`
+                INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+                VALUES (?, ?, ?, 0.0, 0.0, 0.0, ?)
+                ON CONFLICT(member_id) DO UPDATE SET
+                  shopping_cash_balance = shopping_cash_balance + ?,
+                  updated_at = ?
+              `, [benUserId, benMemberId, commissionAmount, nowIso, commissionAmount, nowIso]);
 
-            const balRes = db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE member_id = ?', [benMemberId]);
-            const balAfter = balRes[0]?.values[0]?.[0] || commissionAmount;
+              const balRes = db.exec('SELECT shopping_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [benMemberId.toUpperCase()]);
+              const balAfter = balRes[0]?.values[0]?.[0] || commissionAmount;
 
-            db.run(`
-              INSERT INTO mg_unified_wallet_transactions (
-                member_id, wallet_type, type, category, amount, balance_after,
-                reference_id, description, plan_id, created_at
-              ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?, ?)
-            `, [
-              benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
-              `U${pos} (${tierPct}%) Level ${targetLevel} Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
-              planId,
-              nowIso
-            ]);
+              db.run(`
+                INSERT INTO mg_unified_wallet_transactions (
+                  member_id, wallet_type, type, category, amount, balance_after,
+                  reference_id, description, plan_id, created_at
+                ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?, ?)
+              `, [
+                benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
+                `U${pos} (${tierPct}%) Level ${targetLevel} Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
+                planId,
+                nowIso
+              ]);
 
-            distributed.push({
-              position: pos,
-              level: pos,
-              targetLevel,
-              beneficiary: benMemberId,
-              name: benName,
-              percent: tierPct,
-              baseAmount,
-              creditedAmount: commissionAmount,
-              wallet: 'SHOPPING_CASH',
-              routedToCompany: false,
-            });
+              distributed.push({
+                position: pos,
+                level: pos,
+                targetLevel,
+                beneficiary: benMemberId,
+                name: benName,
+                percent: tierPct,
+                baseAmount,
+                creditedAmount: commissionAmount,
+                wallet: 'SHOPPING_CASH',
+                routedToCompany: false,
+              });
+            }
           }
         } else {
           companyPortions.push({
@@ -587,43 +591,49 @@ export const mgCommissionService = {
         }
       }
 
-      const companyTotal = Math.round(companyPortions.reduce((s, c) => s + c.amount, 0) * 100) / 100;
-      const companyTotalPct = Math.round(companyPortions.reduce((s, c) => s + c.percent, 0) * 100) / 100;
+      // Requirement 4: Create ONE separate immutable Company Upgrade Ledger row PER ineligible enabled Upline position (Uk..U5)
+      // — NEVER combine multiple Upline allocations into one lump-sum entry!
+      const planCode = options.planCode || (planId ? String(planId).replace(/^PLAN_/, '').split('_')[0] : 'STARTER');
+      for (const cp of companyPortions) {
+        if (cp.amount <= 0) continue;
+        const posReason = `U${cp.position} (${cp.ineligibleSponsor || 'NONE'}) ineligible — Continuous Eligibility Stopped at U${blockingPosition}${blockingMemberId ? ` (${blockingMemberId})` : ''}: ${cp.routingReason}`;
+        const posIdemKey = `UPG-COMP-ALLOC:${String(upgradeTransactionId)}:${planId || 'PLAN_STARTER_1100'}:L${targetLevel}:U${cp.position}`;
 
-      if (companyTotal > 0) {
-        const posSummary = companyPortions.map((c) => `U${c.position}(${c.percent}%=₹${c.amount})`).join(', ');
-        const primaryIneligible = blockingMemberId || companyPortions.find((c) => c.ineligibleSponsor)?.ineligibleSponsor || null;
-        const consolidatedReason = `Continuous Eligibility Stopped at U${blockingPosition}${blockingMemberId ? ` (${blockingMemberId})` : ''}: ${blockingReason}. Allocated Shopping Cash Upgrade Commission [${posSummary}] to MG786369.`;
-
-        mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
+        const compRes = mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
           sourceTxId: String(upgradeTransactionId),
           sourceEventType: 'LEVEL_UPGRADE_SHOPPING_CASH',
           downlineMemberId: buyer.member_id,
-          ineligibleSponsorId: primaryIneligible,
+          ineligibleSponsorId: cp.ineligibleSponsor,
+          blockingMemberId: blockingMemberId || cp.ineligibleSponsor,
+          uplinePosition: cp.position,
           planId: planId || 'PLAN_STARTER_1100',
+          planCode,
           planName,
           targetLevel,
           eligibleBaseAmount: baseAmount,
-          commissionPercent: companyTotalPct,
-          amount: companyTotal,
-          routingReason: consolidatedReason,
-          idempotencyKey: `UPG-COMP-ALLOC:${upgradeTransactionId}:L${targetLevel}`,
+          commissionPercent: cp.percent,
+          amount: cp.amount,
+          routingReason: posReason,
+          idempotencyKey: posIdemKey,
           createdAt: nowIso,
           inTransaction: true,
         });
 
         distributed.push({
+          position: cp.position,
           level: targetLevel,
-          positions: companyPortions.map((c) => c.position),
+          uplinePosition: cp.position,
           beneficiary: COMPANY_MEMBER_ID,
-          blockingMemberId,
+          ineligibleSponsor: cp.ineligibleSponsor,
+          blockingMemberId: blockingMemberId || cp.ineligibleSponsor,
           blockingPosition,
-          percent: companyTotalPct,
+          percent: cp.percent,
           baseAmount,
-          creditedAmount: companyTotal,
+          creditedAmount: cp.amount,
           routedToCompany: true,
+          duplicatePrevented: Boolean(compRes?.duplicatePrevented),
           ledger: 'COMPANY_UPGRADE_LEDGER',
-          routingReason: consolidatedReason,
+          routingReason: posReason,
         });
       }
 

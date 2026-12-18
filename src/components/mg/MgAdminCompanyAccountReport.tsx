@@ -449,11 +449,36 @@ export const MgAdminCompanyAccountReport: React.FC = () => {
         </form>
 
         {authStatus?.passwordConfigured && (
-          <div className="text-[11px] text-gray-500 flex flex-wrap gap-x-4 gap-y-1">
+          <div className="text-[11px] text-gray-500 flex flex-wrap items-center gap-x-4 gap-y-2">
             <span>Last Updated: <strong>{String(authStatus.passwordUpdatedAt || '').slice(0, 19).replace('T', ' ')} UTC</strong></span>
             <span>Set By: <strong>{authStatus.passwordSetBy || 'Admin'}</strong></span>
             {authStatus.lastLoginAt && (
               <span>Last Company Login: <strong>{String(authStatus.lastLoginAt).slice(0, 19).replace('T', ' ')} UTC</strong></span>
+            )}
+            {authStatus.isLocked && (
+              <button
+                type="button"
+                data-testid="admin-company-unlock-btn"
+                onClick={async () => {
+                  setPwdMsg(null);
+                  try {
+                    const res = await fetch('/api/mg/admin/company-account/unlock', {
+                      method: 'POST',
+                      headers: getAdminHeaders(),
+                      body: JSON.stringify({ reason: 'Super Admin unlocked MG786369 from Company Account Report' }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) throw new Error(data.error || 'Unlock failed');
+                    if (data.authStatus) setAuthStatus(data.authStatus);
+                    setPwdMsg({ type: 'success', text: data.message || 'Company Account lockout cleared.' });
+                  } catch (err: any) {
+                    setPwdMsg({ type: 'error', text: err.message });
+                  }
+                }}
+                className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px]"
+              >
+                Unlock Account ({authStatus.failedAttempts || 5} Failed Attempts)
+              </button>
             )}
           </div>
         )}

@@ -569,6 +569,8 @@ export const mgCompanyAndExpiryService = {
     sourceEventType = 'PLAN_ACTIVATION',
     downlineMemberId,
     ineligibleSponsorId = null,
+    blockingMemberId = null,
+    uplinePosition = null,
     planId,
     planCode = '',
     planName = '',
@@ -587,7 +589,8 @@ export const mgCompanyAndExpiryService = {
     if (cleanAmt <= 0) return null;
 
     this.ensureCompanyAccount();
-    const idemKey = idempotencyKey || `COMP-REF:${sourceTxId}:${planId}:L${referralLevel}`;
+    const posNum = Number(uplinePosition || referralLevel || 1);
+    const idemKey = idempotencyKey || `COMP-REF:${sourceTxId}:${planId}:U${posNum}`;
     const existing = rowToObj(
       db.exec('SELECT * FROM mg_company_referral_ledger WHERE idempotency_key = ?', [idemKey]),
       0
@@ -598,21 +601,25 @@ export const mgCompanyAndExpiryService = {
 
     const txCode = genCode('COMP-REF');
     const nowIso = createdAt || new Date().toISOString();
+    const cleanIneligible = ineligibleSponsorId ? String(ineligibleSponsorId).trim().toUpperCase() : null;
+    const cleanBlocking = blockingMemberId ? String(blockingMemberId).trim().toUpperCase() : cleanIneligible;
 
     db.run(`
       INSERT INTO mg_company_referral_ledger (
         tx_code, idempotency_key, company_member_id,
         source_tx_id, source_event_type, downline_member_id, ineligible_sponsor_id,
-        plan_id, plan_code, plan_name, referral_level,
+        plan_id, plan_code, plan_name, referral_level, upline_position, blocking_member_id,
         eligible_base_amount, commission_percent, amount, routing_reason, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       txCode, idemKey, COMPANY_MEMBER_ID,
       String(sourceTxId), sourceEventType,
       String(downlineMemberId || '').trim().toUpperCase(),
-      ineligibleSponsorId ? String(ineligibleSponsorId).trim().toUpperCase() : null,
+      cleanIneligible,
       planId, String(planCode || '').toUpperCase(), planName || planId,
-      Number(referralLevel || 1),
+      Number(referralLevel || posNum),
+      posNum,
+      cleanBlocking,
       round2(eligibleBaseAmount), Number(commissionPercent || 0),
       cleanAmt, String(routingReason || 'Sponsor not eligible for downline plan'),
       nowIso
@@ -631,12 +638,15 @@ export const mgCompanyAndExpiryService = {
    * Atomically & idempotently route unallocated / ineligible sponsor upgrade allocations
    * strictly to Company Account MG786369's dedicated Company Upgrade Allocation Ledger
    * (mg_company_upgrade_ledger — strictly separate from Referral Ledger and customer wallets).
+   * Records ONE row per ineligible enabled Upline position (U1..U5) with exact position & blocking ID.
    */
   recordCompanyRoutedUpgradeAllocation({
     sourceTxId,
-    sourceEventType = 'LEVEL_UPGRADE_ALLOCATION',
+    sourceEventType = 'LEVEL_UPGRADE_SHOPPING_CASH',
     downlineMemberId,
     ineligibleSponsorId = null,
+    blockingMemberId = null,
+    uplinePosition = 1,
     planId,
     planCode = '',
     planName = '',
@@ -655,7 +665,8 @@ export const mgCompanyAndExpiryService = {
     if (cleanAmt <= 0) return null;
 
     this.ensureCompanyAccount();
-    const idemKey = idempotencyKey || `COMP-UPG:${sourceTxId}:${planId}:L${targetLevel}`;
+    const posNum = Math.max(1, Math.min(5, Number(uplinePosition || 1)));
+    const idemKey = idempotencyKey || `COMP-UPG:${sourceTxId}:${planId}:L${targetLevel}:U${posNum}`;
     const existing = rowToObj(
       db.exec('SELECT * FROM mg_company_upgrade_ledger WHERE idempotency_key = ?', [idemKey]),
       0
@@ -666,23 +677,27 @@ export const mgCompanyAndExpiryService = {
 
     const txCode = genCode('COMP-UPG');
     const nowIso = createdAt || new Date().toISOString();
+    const cleanIneligible = ineligibleSponsorId ? String(ineligibleSponsorId).trim().toUpperCase() : null;
+    const cleanBlocking = blockingMemberId ? String(blockingMemberId).trim().toUpperCase() : cleanIneligible;
 
     db.run(`
       INSERT INTO mg_company_upgrade_ledger (
         tx_code, idempotency_key, company_member_id,
         source_tx_id, source_event_type, downline_member_id, ineligible_sponsor_id,
-        plan_id, plan_code, plan_name, target_level,
+        plan_id, plan_code, plan_name, target_level, upline_position, blocking_member_id,
         eligible_base_amount, commission_percent, amount, routing_reason, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       txCode, idemKey, COMPANY_MEMBER_ID,
       String(sourceTxId), sourceEventType,
       String(downlineMemberId || '').trim().toUpperCase(),
-      ineligibleSponsorId ? String(ineligibleSponsorId).trim().toUpperCase() : null,
+      cleanIneligible,
       planId || 'PLAN_STARTER_1100',
       String(planCode || '').toUpperCase(),
       planName || planId || 'Starter',
       Number(targetLevel || 2),
+      posNum,
+      cleanBlocking,
       round2(eligibleBaseAmount),
       Number(commissionPercent || 0),
       cleanAmt,
@@ -1070,20 +1085,62 @@ export const mgCompanyAndExpiryService = {
       );
     }
 
-    try {
-      db.run(
-        `INSERT INTO mg_admin_configuration_audit (
-           section, action_type, admin_id, summary, old_value_json, new_value_json, created_at
-         ) VALUES ('COMPANY_ACCOUNT', ?, ?, ?, '{}', ?, ?)`,
-        [
-          existing ? 'COMPANY_PASSWORD_RESET' : 'COMPANY_PASSWORD_SET',
-          String(adminId || 'Admin'),
-          `${existing ? 'Reset' : 'Configured'} secure password for Permanent Company Root Account MG786369.`,
-          JSON.stringify({ companyMemberId: COMPANY_MEMBER_ID, passwordUpdatedAt: nowIso }),
-          nowIso,
-        ]
-      );
-    } catch (_) {}
+    // Record audited password configuration event using actual mg_admin_configuration_audit columns
+    // (NEVER stores plaintext password!)
+    db.run(
+      `INSERT INTO mg_admin_configuration_audit (
+         entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+       ) VALUES ('COMPANY_ACCOUNT', ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        COMPANY_MEMBER_ID,
+        existing ? 'COMPANY_PASSWORD_RESET' : 'COMPANY_PASSWORD_SET',
+        JSON.stringify({ passwordConfigured: Boolean(existing) }),
+        JSON.stringify({ companyMemberId: COMPANY_MEMBER_ID, passwordConfigured: true, passwordUpdatedAt: nowIso }),
+        String(adminId || 'Admin'),
+        `${existing ? 'Reset' : 'Configured'} secure password for Permanent Company Root Account MG786369.`,
+        nowIso,
+      ]
+    );
+
+    persistDatabase();
+    return this.getCompanyAuthStatus();
+  },
+
+  /**
+   * Admin-only: Clear brute-force failed-login lockout on Company Root Account MG786369
+   * without weakening password hashing, rate-limit thresholds, or any SQLite protection trigger.
+   */
+  unlockCompanyAccount(adminId = 'Admin', reason = 'Super Admin cleared failed-login lockout for MG786369') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized.');
+
+    const existing = rowToObj(
+      db.exec('SELECT company_member_id, failed_attempts, locked_until FROM mg_company_auth WHERE UPPER(company_member_id) = ?', [COMPANY_MEMBER_ID]),
+      0
+    );
+    if (!existing) {
+      throw new Error('Company Account password has not been configured yet; nothing to unlock.');
+    }
+
+    const nowIso = new Date().toISOString();
+    db.run(
+      'UPDATE mg_company_auth SET failed_attempts = 0, locked_until = NULL WHERE UPPER(company_member_id) = ?',
+      [COMPANY_MEMBER_ID]
+    );
+
+    db.run(
+      `INSERT INTO mg_admin_configuration_audit (
+         entity_type, entity_id, action_type, previous_value_json, new_value_json, admin_id, reason, created_at
+       ) VALUES ('COMPANY_ACCOUNT', ?, 'COMPANY_ACCOUNT_UNLOCK', ?, ?, ?, ?, ?)`,
+      [
+        COMPANY_MEMBER_ID,
+        JSON.stringify({ failedAttempts: Number(existing.failed_attempts || 0), lockedUntil: existing.locked_until || null }),
+        JSON.stringify({ failedAttempts: 0, lockedUntil: null, unlockedAt: nowIso }),
+        String(adminId || 'Admin'),
+        String(reason || 'Super Admin cleared failed-login lockout for MG786369').trim(),
+        nowIso,
+      ]
+    );
 
     persistDatabase();
     return this.getCompanyAuthStatus();

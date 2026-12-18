@@ -127,8 +127,15 @@ export function initMgMembershipSchema() {
     db.run(sql19);
   }
 
+  const migration020Path = path.join(__dirname, '..', '..', 'migrations', '020_upgrade_idempotency_and_company_position_hardening.sql');
+  if (fs.existsSync(migration020Path)) {
+    const sql20 = fs.readFileSync(migration020Path, 'utf8');
+    db.run(sql20);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
   applyV612PhonePePaymentConfigColumns(db);
+  applyV613CompanyPositionLedgerColumns(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
   seedDefaultMgPaymentConfig(db);
@@ -143,7 +150,26 @@ export function initMgMembershipSchema() {
   applyPermanentCompanyRootColumnsAndRecord(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–019 Continuous Commission Notifications & Direct PhonePe Upgrades) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–020 Atomic Upgrade Idempotency & Position-Level Company Ledgers) initialized & verified on magizh.sqlite.');
+}
+
+function applyV613CompanyPositionLedgerColumns(db) {
+  // Strictly additive columns for per-position U1-U5 Company Ledger accountability.
+  // Never touches existing rows or any of the 14 MG786369 SQLite protection triggers.
+  for (const tbl of ['mg_company_upgrade_ledger', 'mg_company_referral_ledger']) {
+    try {
+      const info = db.exec(`PRAGMA table_info(${tbl})`);
+      const cols = new Set((info[0]?.values || []).map((r) => String(r[1] || '').toLowerCase()));
+      if (!cols.has('upline_position')) {
+        db.run(`ALTER TABLE ${tbl} ADD COLUMN upline_position INTEGER DEFAULT 1`);
+      }
+      if (!cols.has('blocking_member_id')) {
+        db.run(`ALTER TABLE ${tbl} ADD COLUMN blocking_member_id TEXT`);
+      }
+    } catch (err) {
+      console.warn(`[MG Schema] Additive position column check skipped for ${tbl}:`, err.message);
+    }
+  }
 }
 
 function applyV612PhonePePaymentConfigColumns(db) {

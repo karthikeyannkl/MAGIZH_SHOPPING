@@ -2918,6 +2918,21 @@ mgApiRouter.post('/admin/company-account/set-password', requireUnifiedAdminAuth,
   }
 });
 
+mgApiRouter.post('/admin/company-account/unlock', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const reason = req.body?.reason || 'Super Admin cleared failed-login lockout for MG786369';
+    const authStatus = mgCompanyAndExpiryService.unlockCompanyAccount(adminId, reason);
+    res.json({
+      success: true,
+      authStatus,
+      message: 'Company Account (MG786369) login lockout has been cleared and audited.',
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
 mgApiRouter.post('/company/login', (req, res) => {
   try {
     const { companyId, password } = req.body || {};

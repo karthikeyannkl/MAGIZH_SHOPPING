@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Crown,
   CheckCircle2,
@@ -132,6 +132,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     successMsg: null,
   });
   const [memberDirectUpgrades, setMemberDirectUpgrades] = useState<any[]>([]);
+  const directUpgradeSubmitLockRef = useRef(false);
 
   const loadMemberDirectUpgrades = async (planId?: string | null) => {
     try {
@@ -186,8 +187,10 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
 
   const handleSubmitDirectUpgrade = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (directUpgradeSubmitLockRef.current) return;
     const opts = directUpgradeModal.options;
     if (!opts?.planId || !opts?.nextLevel) return;
+    directUpgradeSubmitLockRef.current = true;
     setDirectUpgradeModal((prev) => ({ ...prev, submitting: true, error: null, successMsg: null }));
     try {
       const res = await fetch('/api/mg/direct-upgrade/apply', {
@@ -222,6 +225,8 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
         submitting: false,
         error: err.message || 'Direct Upgrade submission failed.',
       }));
+    } finally {
+      directUpgradeSubmitLockRef.current = false;
     }
   };
 
@@ -1603,54 +1608,109 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                             </div>
                           </div>
 
-                          {/* PhonePe QR & UPI Details from Admin Payment Settings */}
-                          <div className="p-4 rounded-2xl bg-purple-50/60 border border-purple-200 space-y-3">
+                          {/* UPI App Launch (Native Chooser + PhonePe / GPay) + Admin QR Fallback */}
+                          <div className="p-4 rounded-2xl bg-purple-50/60 border border-purple-200 space-y-3" data-testid="direct-upgrade-upi-payment-box">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-black text-purple-950">Pay via PhonePe / UPI</span>
+                              <span className="font-black text-purple-950">Pay Now via UPI App (PhonePe / GPay / Any UPI)</span>
                               <span className="text-[10px] font-bold text-purple-800">
                                 {directUpgradeModal.options.phonePeConfig?.merchantName || 'MAGIZH SHOPPING'}
                               </span>
                             </div>
 
-                            {directUpgradeModal.options.phonePeConfig?.qrCodeUrl ? (
-                              <div className="flex flex-col items-center justify-center bg-white rounded-2xl border border-purple-200 p-3">
-                                <img
-                                  src={directUpgradeModal.options.phonePeConfig.qrCodeUrl}
-                                  alt="Admin PhonePe QR Code"
-                                  className="w-44 h-44 object-contain"
-                                />
-                                <span className="text-[10px] text-gray-500 mt-1">Scan using PhonePe to pay exact upgrade amount</span>
-                              </div>
-                            ) : (
-                              <div className="p-3 rounded-xl bg-white border border-purple-200 text-[11px] text-purple-900">
-                                Use the official UPI ID below in PhonePe to transfer ₹{Number(directUpgradeModal.options.nextLevel.upgradeAmount || 0).toLocaleString('en-IN')}.
-                              </div>
-                            )}
+                            {(() => {
+                              const upiIdClean = String(directUpgradeModal.options.phonePeConfig?.upiId || '').trim();
+                              const payeeName = String(directUpgradeModal.options.phonePeConfig?.merchantName || 'MAGIZH SHOPPING').trim();
+                              const amtNum = Number(directUpgradeModal.options.nextLevel.upgradeAmount || 0);
+                              const amtStr = amtNum.toFixed(2);
+                              const refCode = `MGDIR${String(memberId || '').replace(/[^A-Za-z0-9]/g, '')}L${directUpgradeModal.options.nextLevel.levelNumber}`.slice(0, 28);
+                              const noteStr = `Magizh ${directUpgradeModal.options.planName} Level ${directUpgradeModal.options.nextLevel.levelNumber} Upgrade ${memberId}`.trim();
+                              const upiQuery = `pa=${encodeURIComponent(upiIdClean)}&pn=${encodeURIComponent(payeeName)}&am=${amtStr}&cu=INR&tr=${encodeURIComponent(refCode)}&tn=${encodeURIComponent(noteStr)}`;
+                              const genericUpiUri = `upi://pay?${upiQuery}`;
+                              const phonePeUri = `phonepe://pay?${upiQuery}`;
+                              const gpayUri = `tez://upi/pay?${upiQuery}`;
 
-                            {directUpgradeModal.options.phonePeConfig?.upiId && (
-                              <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-purple-200">
-                                <div className="min-w-0">
-                                  <span className="text-[10px] text-gray-500 block">Official PhonePe / UPI ID</span>
-                                  <strong className="font-mono text-darkbrown-900 break-all">
-                                    {directUpgradeModal.options.phonePeConfig.upiId}
-                                  </strong>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (navigator?.clipboard) {
-                                      navigator.clipboard.writeText(directUpgradeModal.options.phonePeConfig.upiId);
-                                      setCopiedField('phonepe_upi');
-                                      setTimeout(() => setCopiedField(null), 2000);
-                                    }
-                                  }}
-                                  className="px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white font-black text-[11px] inline-flex items-center gap-1 shrink-0"
-                                >
-                                  {copiedField === 'phonepe_upi' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                                  <span>{copiedField === 'phonepe_upi' ? 'Copied' : 'Copy UPI'}</span>
-                                </button>
-                              </div>
-                            )}
+                              return (
+                                <>
+                                  {upiIdClean ? (
+                                    <div className="space-y-2">
+                                      <a
+                                        href={genericUpiUri}
+                                        data-testid="direct-upgrade-pay-now-upi-btn"
+                                        className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-purple-700 via-magizh-800 to-emerald-700 hover:from-purple-800 hover:to-emerald-800 text-white font-black text-xs sm:text-sm shadow-md flex items-center justify-center gap-2 transition-all"
+                                      >
+                                        <span>Pay Now ₹{amtNum.toLocaleString('en-IN')} via UPI App Chooser</span>
+                                        <ArrowRight className="w-4 h-4 shrink-0" />
+                                      </a>
+                                      <div className="grid grid-cols-2 gap-2">
+                                        <a
+                                          href={phonePeUri}
+                                          data-testid="direct-upgrade-launch-phonepe-btn"
+                                          className="py-2 px-3 rounded-xl bg-white hover:bg-purple-100 border border-purple-300 text-purple-950 font-black text-[11px] text-center transition-colors"
+                                        >
+                                          Open PhonePe
+                                        </a>
+                                        <a
+                                          href={gpayUri}
+                                          data-testid="direct-upgrade-launch-gpay-btn"
+                                          className="py-2 px-3 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-950 font-black text-[11px] text-center transition-colors"
+                                        >
+                                          Open Google Pay
+                                        </a>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-purple-200">
+                                        <div className="min-w-0">
+                                          <span className="text-[10px] text-gray-500 block">
+                                            Official UPI ID &bull; Ref: <span className="font-mono font-bold">{refCode}</span>
+                                          </span>
+                                          <strong className="font-mono text-darkbrown-900 break-all">
+                                            {upiIdClean}
+                                          </strong>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (navigator?.clipboard) {
+                                              navigator.clipboard.writeText(upiIdClean);
+                                              setCopiedField('phonepe_upi');
+                                              setTimeout(() => setCopiedField(null), 2000);
+                                            }
+                                          }}
+                                          className="px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white font-black text-[11px] inline-flex items-center gap-1 shrink-0"
+                                        >
+                                          {copiedField === 'phonepe_upi' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                          <span>{copiedField === 'phonepe_upi' ? 'Copied' : 'Copy UPI'}</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-950 font-bold">
+                                      Admin has not configured a UPI ID yet. Please scan the QR code below or contact support.
+                                    </div>
+                                  )}
+
+                                  {/* QR Code Fallback (Desktop or when no UPI app opens) */}
+                                  {directUpgradeModal.options.phonePeConfig?.qrCodeUrl ? (
+                                    <div className="flex flex-col items-center justify-center bg-white rounded-2xl border border-purple-200 p-3" data-testid="direct-upgrade-qr-fallback">
+                                      <span className="text-[10px] font-black uppercase text-purple-900 mb-1.5">
+                                        QR Code Fallback (Scan via PhonePe / GPay / Paytm)
+                                      </span>
+                                      <img
+                                        src={directUpgradeModal.options.phonePeConfig.qrCodeUrl}
+                                        alt="Admin Official UPI QR Code"
+                                        className="w-44 h-44 object-contain"
+                                      />
+                                      <span className="text-[10px] text-gray-500 mt-1 text-center">
+                                        If no UPI app opens automatically, scan this Admin QR code to pay ₹{amtNum.toLocaleString('en-IN')}.
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <p className="text-[10px] text-gray-600 leading-relaxed">
+                                      If you are on a desktop or no UPI app opens, copy the official UPI ID above to transfer ₹{amtNum.toLocaleString('en-IN')}, then enter your UTR and upload the payment screenshot below.
+                                    </p>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
 
                           {directUpgradeModal.options.pendingApplication ? (

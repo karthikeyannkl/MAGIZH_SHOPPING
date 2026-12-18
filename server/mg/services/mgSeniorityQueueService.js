@@ -625,18 +625,30 @@ export const mgSeniorityQueueService = {
         try { db.run('UPDATE mg_members SET mg_level = ? WHERE id = ?', [nextLvlNum, userId]); } catch (_) {}
       }
 
-      // Level Upgrade Upline Shopping Cash Commission (Configurable L1–L4, Approved Upgrade Fee Base)
+      // Level Upgrade Upline Shopping Cash Commission ONLY (canonical lock prevents cross-path duplicate upgrade/credit!)
       const approvedUpgradeFee = Number(req.next_level_upgrade_amount) || 0;
-      if (approvedUpgradeFee > 0) {
+      const cleanMemberId = String(req.member_id || '').trim().toUpperCase();
+      const canonicalLockKey = `LEVEL-UPGRADE-CANONICAL:PLAN_STARTER_1100:${cleanMemberId}:L${nextLvlNum}`;
+      const existingLock = db.exec('SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?', [canonicalLockKey]);
+      if (!existingLock[0] || !existingLock[0].values[0]) {
         try {
-          upgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
-            requestCode,
-            req.member_id,
-            approvedUpgradeFee,
-            { inTransaction: false, planId: 'PLAN_STARTER_1100', targetLevel: nextLvlNum }
-          );
-        } catch (commErr) {
-          console.error('[Seniority Engine] Level Upgrade Shopping Cash Commission error:', commErr.message);
+          db.run(`
+            INSERT INTO mg_plan_financial_idempotency (
+              idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+            ) VALUES (?, 'CANONICAL_INTERNAL_LEVEL_UPGRADE', ?, 'PLAN_STARTER_1100', ?, ?, ?)
+          `, [canonicalLockKey, cleanMemberId, requestCode, approvedUpgradeFee, nowIso]);
+        } catch (_) {}
+        if (approvedUpgradeFee > 0) {
+          try {
+            upgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
+              requestCode,
+              req.member_id,
+              approvedUpgradeFee,
+              { inTransaction: false, planId: 'PLAN_STARTER_1100', planName: 'Starter', targetLevel: nextLvlNum }
+            );
+          } catch (commErr) {
+            console.error('[Seniority Engine] Level Upgrade Shopping Cash Commission error:', commErr.message);
+          }
         }
       }
     } else if (req.chosen_option === 'OPTION_B_CLOSE') {

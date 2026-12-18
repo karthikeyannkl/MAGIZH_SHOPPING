@@ -1111,6 +1111,21 @@ export const mgCentralIncentiveService = {
           nowIso
         ]);
 
+        // Canonical Atomic Lock across ALL internal level upgrade paths (prevents cross-path duplicate upgrade/credit!)
+        const canonicalUpgKey = `LEVEL-UPGRADE-CANONICAL:${upgradeOpt.planId}:${cleanId}:L${upgradeOpt.nextLevel}`;
+        const existingCanonicalUpg = db.exec(
+          'SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?',
+          [canonicalUpgKey]
+        );
+        if (existingCanonicalUpg[0] && existingCanonicalUpg[0].values[0]) {
+          throw new Error(`Duplicate level upgrade blocked: ${cleanId} has already been upgraded to Level ${upgradeOpt.nextLevel} in ${upgradeOpt.planName}.`);
+        }
+        db.run(`
+          INSERT INTO mg_plan_financial_idempotency (
+            idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+          ) VALUES (?, 'CANONICAL_INTERNAL_LEVEL_UPGRADE', ?, ?, ?, ?, ?)
+        `, [canonicalUpgKey, cleanId, upgradeOpt.planId, upgradeOpt.enrollmentId, upgradeAlloc, nowIso]);
+
         // Advance enrollment & seniority queue into Next Level (atomic with ledger debit!)
         const member = membershipService.getUserProfile(cleanId);
         upgradeSeniorityAssigned = mgMultiPlanService.assignPlanSequentialSeniority(
@@ -1135,25 +1150,14 @@ export const mgCentralIncentiveService = {
           } catch (_) {}
         }
 
-        // Distribute configured Level Upgrade commissions safely inside this transaction
+        // Requirement 2B: Internal Level Upgrade distributes Internal Level Upgrade Shopping Cash ONLY!
+        // NEVER trigger Plan Referral Income (distributeLevelMatchedReferralIncome)!
         upgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
           upgradeTxCode,
           cleanId,
           upgradeAlloc,
-          { inTransaction: true, planId: upgradeOpt.planId, targetLevel: upgradeOpt.nextLevel }
+          { inTransaction: true, planId: upgradeOpt.planId, planName: upgradeOpt.planName, targetLevel: upgradeOpt.nextLevel }
         );
-        try {
-          mgMultiPlanService.distributeLevelMatchedReferralIncome({
-            sourceEventId: upgradeTxCode,
-            sourceEventType: 'LEVEL_UPGRADE',
-            planId: upgradeOpt.planId,
-            downlineMemberId: cleanId,
-            directSponsorId: member?.sponsor_id || null,
-            targetLevel: upgradeOpt.nextLevel,
-            eligibleBaseAmountOverride: upgradeAlloc,
-            skipPersist: true,
-          });
-        } catch (_) {}
 
         // Credit Admin-configured Shopping Cash & MG Coin Level Upgrade Benefits (if > 0) atomically
         const scBenefit = round2(upgradeOpt.shoppingCashBenefitAmount || 0);
@@ -1755,6 +1759,21 @@ export const mgCentralIncentiveService = {
           nowIso
         ]);
 
+        // Canonical Atomic Lock across ALL internal level upgrade paths (prevents cross-path duplicate upgrade/credit!)
+        const canonicalPlanLvlLock = `LEVEL-UPGRADE-CANONICAL:${cleanPlanId}:${cleanId}:L${summary.nextLevelNumber}`;
+        const existingPlanLvlLock = db.exec(
+          'SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?',
+          [canonicalPlanLvlLock]
+        );
+        if (existingPlanLvlLock[0] && existingPlanLvlLock[0].values[0]) {
+          throw new Error(`Duplicate level upgrade blocked: ${cleanId} has already been upgraded to Level ${summary.nextLevelNumber} in ${summary.planName}.`);
+        }
+        db.run(`
+          INSERT INTO mg_plan_financial_idempotency (
+            idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+          ) VALUES (?, 'CANONICAL_INTERNAL_LEVEL_UPGRADE', ?, ?, ?, ?, ?)
+        `, [canonicalPlanLvlLock, cleanId, cleanPlanId, summary.enrollmentId, upgradeAllocated, nowIso]);
+
         const member = membershipService.getUserProfile(cleanId);
         upgradeSeniorityAssigned = mgMultiPlanService.assignPlanSequentialSeniority(
           cleanPlanId,
@@ -1778,26 +1797,14 @@ export const mgCentralIncentiveService = {
           } catch (_) {}
         }
 
+        // Requirement 2B: Internal Level Upgrade distributes Internal Level Upgrade Shopping Cash ONLY!
+        // NEVER trigger Plan Referral Income (distributeLevelMatchedReferralIncome)!
         upgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
           upgradeTxCode,
           cleanId,
           upgradeAllocated,
-          { inTransaction: true, planId: cleanPlanId, targetLevel: summary.nextLevelNumber }
+          { inTransaction: true, planId: cleanPlanId, planName: summary.planName, targetLevel: summary.nextLevelNumber }
         );
-
-        // V6.6 Correction 2 & 5: Level-Matched Referral Income for Level 2..7 upgrade (ONLY matching-level sponsor, or Company MG786369 if ineligible)
-        try {
-          mgMultiPlanService.distributeLevelMatchedReferralIncome({
-            sourceEventId: upgradeTxCode,
-            sourceEventType: 'LEVEL_UPGRADE',
-            planId: cleanPlanId,
-            downlineMemberId: cleanId,
-            directSponsorId: member?.sponsor_id || null,
-            targetLevel: summary.nextLevelNumber,
-            eligibleBaseAmountOverride: upgradeAllocated,
-            skipPersist: true,
-          });
-        } catch (_) {}
 
         const planMeta = mgMultiPlanService.getPlan(cleanPlanId);
 

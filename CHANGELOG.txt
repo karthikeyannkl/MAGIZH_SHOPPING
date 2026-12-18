@@ -1,36 +1,34 @@
 ﻿===============================================================================
-MAGIZH SHOPPING V6.12 — CONTINUOUS U1-U5 COMMISSION, TAMIL ALERTS & DIRECT PHONEPE UPGRADE
+MAGIZH SHOPPING V6.13 — REFERRAL COMMISSION, LEVEL UPGRADE, COMPANY ROOT & UPI FIXES
 MODIFIED-FILES-ONLY DELIVERY PACKAGE (STAGING PORT 3003 VERIFIED)
 ===============================================================================
-Generated At: 2026-12-18T11:55:53.7816670+05:30
-Pre-Edit Backup: C:\Users\SARAVANA STUDIO\.gemini\antigravity\scratch\MAGIZH_BACKUPS\pre_v6_12_referral_direct_upgrade_backup_20261218_112130
-Production Port 3002 / Live magizhgroup.in: 100% UNTOUCHED
+Generated At: 2026-12-18T14:01:51.9952245+05:30
+Pre-Edit Backup: C:\Users\SARAVANA STUDIO\.gemini\antigravity\scratch\MAGIZH_BACKUPS\pre_v6_13_upgrade_company_upi_fix_backup_20261218_134721
+Production Port 3002 / Live magizhgroup.in / Production GitHub: 100% UNTOUCHED
 
-INCLUDED FILES (13 total: 2 NEW, 11 MODIFIED):
+INCLUDED FILES (12 total: 2 NEW, 10 MODIFIED):
 -------------------------------------------------------------------------------
-[NEW] migrations/019_continuous_commission_notifications_and_direct_upgrade.sql (Phases 2, 3 & 4)
-    Additive Migration 019 creating mg_referral_commission_notifications and mg_direct_upgrade_applications tables and indexes.
-[NEW] migrations/019_continuous_commission_notifications_and_direct_upgrade_rollback.sql (Rollback Safety)
-    Additive-only rollback script dropping ONLY Migration 019 tables/indexes while preserving 100% of pre-existing data and MG786369 triggers.
-[MODIFIED] server/mg/mgSchema.js (Phases 2, 3 & 4)
-    Registers Migration 019 after Migration 018 and adds idempotent additive PhonePe UPI/QR columns on mg_admin_payment_config.
-[MODIFIED] server/mg/services/mgMultiPlanService.js (Phases 2, 3 & 4)
-    Implements Unified Continuous U1-U5 Commission Engine (L1 no-stop exception, L2-L7 stop at first ineligible Uk, MG786369 company allocation), short Tamil notification emitter (Uk..U5 including blocking member, never paid uplines), and Direct Upgrade with PhonePe payment lifecycle.
-[MODIFIED] server/mg/services/mgCommissionService.js (Phases 2 & 3)
-    Upgrades LEVEL_UPGRADE_SHOPPING_CASH (U1-U5) to Continuous Eligibility Stop Engine for L2-L7 (fixing L6/L7 bug), routes stopped amounts to MG786369 mg_company_upgrade_ledger, and writes deduplicated Tamil notifications to Uk..U5.
-[MODIFIED] server/mg/services/membershipService.js (Phase 4)
-    Persists and returns additive PhonePe UPI/QR/merchant settings on mg_admin_payment_config with fallback to Primary Account UPI/QR.
-[MODIFIED] server/mg/mgApi.js (Phases 3 & 4)
-    Adds member commission notification routes (/notifications/commission/:memberId, /mark-read) and Direct Upgrade member & Admin API routes (/direct-upgrade/*, /admin/direct-upgrade/*).
-[MODIFIED] src/types/mg.ts (Phase 4)
-    Adds optional phonepe_upi_id, phonepe_qr_url, and phonepe_merchant_name fields to PaymentConfig interface.
-[MODIFIED] src/components/mg/MgMultiPlanHub.tsx (Phase 4)
-    Adds separate "Upgrade Now – Pay Directly" card, PhonePe QR/UPI copy modal, real payment screenshot file upload, and Direct Upgrade application status list.
-[MODIFIED] src/components/mg/MgMembershipPortal.tsx (Phase 3)
-    Renders short dynamic Tamil missed-commission notification banner on Member Dashboard for affected unpaid uplines with mark-read controls.
-[MODIFIED] src/components/mg/MgReferralHub.tsx (Phase 3)
-    Displays short dynamic Tamil missed-commission alerts inside Referral Hub with mark-read controls.
-[MODIFIED] src/components/mg/MgAdminFourPlanHub.tsx (Phases 2 & 4)
-    Adds "Direct Upgrade Payment Applications — PhonePe" sub-tab with full-screen AdminScreenshotLightbox and Approve/Reject confirmation; clearly separates Section 1 (Plan Referral Commission U1-U5 + Elite payout_enabled) and Section 2 (Internal Level Upgrade Shopping Cash U1-U5).
-[MODIFIED] src/components/mg/MgAdminConsole.tsx (Phase 4)
-    Adds PhonePe Direct Upgrade Payment Settings (Merchant Name, UPI ID, QR Image Upload) inside Admin Bank Details & Payment QR settings.
+[NEW] migrations/020_upgrade_idempotency_and_company_position_hardening.sql (Section 3 (Migration 020))
+    Adds UNIQUE commission ledger index (commission_type, source_id, beneficiary_member_id, upline_level) and partial UNIQUE indexes for active pending/approved direct upgrades and UTRs.
+[NEW] migrations/020_upgrade_idempotency_and_company_position_hardening_rollback.sql (Section 3 (Rollback))
+    Additive-only rollback dropping ONLY Migration 020 unique indexes while preserving all existing tables, records, and 14 MG786369 triggers.
+[MODIFIED] server/mg/mgSchema.js (Sections 3 & 4)
+    Registers Migration 020 and adds idempotent additive upline_position & blocking_member_id columns on mg_company_upgrade_ledger and mg_company_referral_ledger.
+[MODIFIED] server/mg/services/mgMultiPlanService.js (Sections 2A, 2B, 3, 4 & 7)
+    Enforces hard backend guard blocking internal level upgrades from Plan Referral engine; removes Plan Referral calls from approveDirectUpgradeApplication & recordPlanUpgradePayout; applies Continuous U1-U5 stop & per-position Company Referral rows on Plan-to-Plan upgrades; enforces atomic canonical lock LEVEL-UPGRADE-CANONICAL:<planId>:<memberId>:L<lvl> and guarded WHERE status=PENDING_ADMIN_APPROVAL inside one transaction.
+[MODIFIED] server/mg/services/mgCentralIncentiveService.js (Sections 2B & 3)
+    Removes Plan Referral cross-triggers from submitCentralWithdrawalRequest and processPlanLevelClaimDecision; enforces canonical atomic lock LEVEL-UPGRADE-CANONICAL:<planId>:<memberId>:L<lvl>.
+[MODIFIED] server/mg/services/mgCommissionService.js (Sections 2B, 3, 4 & 7)
+    Enforces INSERT OR IGNORE + getRowsModified() wallet lock; creates ONE separate Company Upgrade Ledger row per ineligible enabled upline position (Uk..U5) with exact upline_position, ineligible_sponsor_id, blocking_member_id, percent & amount; notifies ONLY blocking member & unpaid uplines above it in Tamil.
+[MODIFIED] server/mg/services/mgSeniorityQueueService.js (Sections 2B & 3)
+    Enforces canonical LEVEL-UPGRADE-CANONICAL lock before legacy seniority upgrade Shopping Cash commission.
+[MODIFIED] server/mg/services/mgCompanyAndExpiryService.js (Sections 4 & 5)
+    Persists upline_position & blocking_member_id on Company Referral & Upgrade Ledgers; fixes setCompanyAccountPassword audit logging to actual mg_admin_configuration_audit columns (zero plaintext); adds audited Admin unlockCompanyAccount() helper.
+[MODIFIED] server/mg/mgApi.js (Section 5)
+    Adds Admin-protected POST /api/mg/admin/company-account/unlock endpoint.
+[MODIFIED] src/components/mg/MgMultiPlanHub.tsx (Sections 3 & 6)
+    Adds UPI Intent App Chooser (upi://pay?...), PhonePe & Google Pay quick launchers, Admin-configured QR fallback, prefilled UPI ID/amount/ref (zero hardcoding), and synchronous useRef double-submit guard.
+[MODIFIED] src/components/mg/MgAdminFourPlanHub.tsx (Sections 3 & 6)
+    Adds synchronous useRef double-click lock on Direct Upgrade & Plan Approval buttons and clarifies confirmation notice for Internal Level Upgrade Shopping Cash ONLY.
+[MODIFIED] src/components/mg/MgAdminCompanyAccountReport.tsx (Section 5)
+    Adds Super Admin Unlock Account button when MG786369 is locked after failed login attempts.

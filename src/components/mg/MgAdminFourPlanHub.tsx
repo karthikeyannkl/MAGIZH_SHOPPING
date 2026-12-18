@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Crown,
   CheckCircle2,
@@ -137,6 +137,7 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string; subtitle: string } | null>(null);
   const [notes, setNotes] = useState('');
   const [processing, setProcessing] = useState(false);
+  const approvalActionLockRef = useRef(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadApprovals = async () => {
@@ -167,7 +168,8 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
   }, [selectedPlanId, statusFilter, directStatusFilter]);
 
   const handleApproveDirectUpgrade = async () => {
-    if (!reviewDirectItem) return;
+    if (!reviewDirectItem || approvalActionLockRef.current) return;
+    approvalActionLockRef.current = true;
     setProcessing(true);
     setNotice(null);
     try {
@@ -176,7 +178,7 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
         {
           method: 'POST',
           headers: getAdminAuthHeaders(),
-          body: JSON.stringify({ remarks: directNotes || `Verified PhonePe UTR ${reviewDirectItem.payment_utr} & approved Direct Upgrade` }),
+          body: JSON.stringify({ remarks: directNotes || `Verified PhonePe/UPI UTR ${reviewDirectItem.payment_utr} & approved Direct Upgrade` }),
         }
       );
       const data = await res.json();
@@ -193,11 +195,13 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
       setNotice({ type: 'error', text: err.message });
     } finally {
       setProcessing(false);
+      approvalActionLockRef.current = false;
     }
   };
 
   const handleRejectDirectUpgrade = async () => {
-    if (!reviewDirectItem) return;
+    if (!reviewDirectItem || approvalActionLockRef.current) return;
+    approvalActionLockRef.current = true;
     setProcessing(true);
     setNotice(null);
     try {
@@ -206,7 +210,7 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
         {
           method: 'POST',
           headers: getAdminAuthHeaders(),
-          body: JSON.stringify({ remarks: directNotes || 'PhonePe payment proof verification failed' }),
+          body: JSON.stringify({ remarks: directNotes || 'PhonePe/UPI payment proof verification failed' }),
         }
       );
       const data = await res.json();
@@ -223,11 +227,13 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
       setNotice({ type: 'error', text: err.message });
     } finally {
       setProcessing(false);
+      approvalActionLockRef.current = false;
     }
   };
 
   const handleApprove = async () => {
-    if (!reviewItem) return;
+    if (!reviewItem || approvalActionLockRef.current) return;
+    approvalActionLockRef.current = true;
     setProcessing(true);
     setNotice(null);
     try {
@@ -249,6 +255,7 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
       setNotice({ type: 'error', text: err.message });
     } finally {
       setProcessing(false);
+      approvalActionLockRef.current = false;
     }
   };
 
@@ -627,7 +634,7 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
                 {confirmDirectApproveStep ? (
                   <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-2.5">
                     <p className="font-black text-amber-950">
-                      Confirm Approval: Activate Level {reviewDirectItem.target_level} ({reviewDirectItem.plan_name}) for {reviewDirectItem.member_id} and execute Continuous L2–L7 Upline Commissions?
+                      Confirm Approval: Activate Level {reviewDirectItem.target_level} ({reviewDirectItem.plan_name}) for {reviewDirectItem.member_id} and execute Continuous L2–L7 Internal Level Upgrade Shopping Cash Commission ONLY (no Plan Referral Income)?
                     </p>
                     <div className="flex items-center justify-end gap-2">
                       <button type="button" disabled={processing} onClick={() => setConfirmDirectApproveStep(false)} className="px-3.5 py-2 rounded-xl bg-white border border-cream-300 font-bold">
