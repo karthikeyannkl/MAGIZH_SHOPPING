@@ -1842,6 +1842,7 @@ export const mgCentralIncentiveService = {
             creditedAt: nowIso,
             durationType: planMeta?.duration_type || '3_MONTHS',
             durationDays: planMeta?.duration_days ?? null,
+            durationMonths: planMeta?.duration_months ?? null,
             idempotencyKey: `MCB:${upgradeTxCode}:SHOPPING_CASH`,
             inTransaction: true,
           });
@@ -1877,6 +1878,7 @@ export const mgCentralIncentiveService = {
             creditedAt: nowIso,
             durationType: planMeta?.duration_type || '3_MONTHS',
             durationDays: planMeta?.duration_days ?? null,
+            durationMonths: planMeta?.duration_months ?? null,
             idempotencyKey: `MCB:${upgradeTxCode}:MG_COIN`,
             inTransaction: true,
           });

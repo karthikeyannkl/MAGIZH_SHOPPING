@@ -637,11 +637,11 @@ export const mgCommissionService = {
         });
       }
 
-      // Phase 3 Confirmed Rule: Short dynamic Tamil notification to ALL affected unpaid uplines (Uk..U5)
+      // Phase 3 & V6.14 Confirmed Rule: Short dynamic Tamil referral alert to ALL affected unpaid uplines (Uk..U5)
       const notificationsSent = [];
       if (chainStopped && blockingMemberId && affectedUnpaidUplines.length > 0) {
         const cleanBlocking = String(blockingMemberId).trim().toUpperCase();
-        const tamilMessage = `Member ID ${cleanBlocking} இன்னும் Upgrade செய்யவில்லை. அதனால் உங்களுக்கு Referral Commission வரவில்லை. தயவுசெய்து Upgrade செய்யுங்கள்.`;
+        const tamilMessage = `உங்கள் Referral Member (${cleanBlocking}) இன்னும் தேவையான Plan Upgrade-ஐ நிறைவு செய்யவில்லை. அதனால் இந்த Upgrade-க்கான Referral Commission தற்போது உங்களுக்கு கிடைக்கவில்லை. Member Upgrade நிறைவு செய்தவுடன் தகுதியின்படி Referral Commission வழங்கப்படும்.`;
         for (const u of affectedUnpaidUplines) {
           if (!u || !u.exists || u.isSystemRoot || !u.benMemberId) continue;
           const recMid = String(u.benMemberId).trim().toUpperCase();

@@ -24,6 +24,7 @@ import { ReferralHub } from './MgReferralHub';
 import { WalletsRewards } from './MgWalletsRewards';
 import { MgLevelTracking } from './MgLevelTracking';
 import { MgMultiPlanHub } from './MgMultiPlanHub';
+import { MgReferralAlertBanner } from './MgReferralAlertBanner';
 
 interface MgMembershipPortalProps {
   shoppingUser: ShoppingUser;
@@ -47,7 +48,6 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
     mgCoins: 0,
   });
   const [dashboardTotalEarnings, setDashboardTotalEarnings] = useState<number>(0);
-  const [commissionAlerts, setCommissionAlerts] = useState<any[]>([]);
   const [isLoadingBridge, setIsLoadingBridge] = useState(true);
   const [activeTab, setActiveTab] = useState<'plans' | 'membership' | 'wallets' | 'leveltracking'>(
     initialSubTab === 'membership' ? 'plans' : initialSubTab
@@ -311,43 +311,6 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
     }
   };
 
-  const loadCommissionAlerts = async (memberId: string) => {
-    try {
-      const res = await fetch(`/api/mg/notifications/commission/${encodeURIComponent(memberId)}?unreadOnly=true&limit=10&_t=${Date.now()}`, {
-        cache: 'no-store',
-      });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.notifications)) {
-        setCommissionAlerts(data.notifications);
-      }
-    } catch (_) {}
-  };
-
-  const handleMarkCommissionAlertRead = async (notificationId?: number) => {
-    if (!mgMember?.member_id) return;
-    try {
-      await fetch('/api/mg/notifications/commission/mark-read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          memberId: mgMember.member_id,
-          notificationIds: notificationId ? [notificationId] : undefined,
-        }),
-      });
-      if (notificationId) {
-        setCommissionAlerts((prev) => prev.filter((n) => n.notification_id !== notificationId));
-      } else {
-        setCommissionAlerts([]);
-      }
-    } catch (_) {}
-  };
-
-  useEffect(() => {
-    if (mgMember?.member_id) {
-      loadCommissionAlerts(mgMember.member_id);
-    }
-  }, [mgMember?.member_id]);
-
   if (isLoadingBridge) {
     return (
       <div className="max-w-3xl mx-auto my-12 p-8 bg-white rounded-3xl border border-cream-200 text-center space-y-3 shadow-sm">
@@ -548,51 +511,8 @@ export const MgMembershipPortal: React.FC<MgMembershipPortalProps> = ({
         </div>
       </div>
 
-      {/* PHASE 3: SHORT DYNAMIC TAMIL BLOCKED-COMMISSION ALERTS (ONLY FOR AFFECTED UNPAID UPLINES) */}
-      {commissionAlerts.length > 0 && (
-        <div
-          data-testid="member-commission-alerts-banner"
-          className="bg-amber-50 border-2 border-amber-300 rounded-3xl p-4 space-y-2.5 shadow-sm"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-black text-amber-950">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-              <span>Referral Commission Alert ({commissionAlerts.length})</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleMarkCommissionAlertRead()}
-              className="text-[11px] font-bold text-amber-900 hover:underline shrink-0"
-            >
-              Mark all read
-            </button>
-          </div>
-          <div className="space-y-2">
-            {commissionAlerts.slice(0, 5).map((alert) => (
-              <div
-                key={alert.notification_id}
-                data-testid={`commission-alert-item-${alert.notification_id}`}
-                className="flex items-start justify-between gap-3 bg-white rounded-2xl border border-amber-200 p-3 text-xs text-darkbrown-900"
-              >
-                <div className="space-y-1 min-w-0">
-                  <p className="font-bold leading-relaxed break-words">{alert.message}</p>
-                  <p className="text-[10px] text-gray-500">
-                    {alert.plan_name ? `${alert.plan_name} • ` : ''}Level {alert.upgrade_level} • {new Date(alert.created_at).toLocaleString('en-IN')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleMarkCommissionAlertRead(alert.notification_id)}
-                  className="p-1 rounded-lg hover:bg-amber-100 text-amber-800 shrink-0"
-                  title="Dismiss"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* V6.14 RED ANIMATED REFERRAL ALERT (DB-PERSISTED UNREAD/READ, COMPACT PENDING MEMBER ID) */}
+      <MgReferralAlertBanner memberId={mgMember.member_id} testIdPrefix="dashboard-referral-alert" />
 
       {/* MEMBER DASHBOARD: 3 CLICKABLE WALLET CARDS (SHOPPING CASH | MG COIN | INCENTIVE) — EACH OPENS ITS OWN DEDICATED FULL PAGE! */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" data-testid="membership-dashboard-wallet-cards">

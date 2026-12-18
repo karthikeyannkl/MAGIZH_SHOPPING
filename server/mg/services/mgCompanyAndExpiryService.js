@@ -73,11 +73,16 @@ export function computeBatchExpiryIso(creditedAtIso, durationType, durationDays 
     ? Math.floor(Number(durationMonths))
     : null;
   if (calendarMonths === null) {
-    if (dtType === '3_MONTHS') calendarMonths = 3;
-    else if (dtType === '6_MONTHS') calendarMonths = 6;
-    else if (dtType === '9_MONTHS' || (dtType === 'CUSTOM' && Number(durationDays) === 270)) calendarMonths = 9;
-    else if (dtType === '1_YEAR' || dtType === '12_MONTHS') calendarMonths = 12;
-    else if (dtType === '2_YEARS') calendarMonths = 24;
+    const monthMatch = dtType.match(/^(\d+)_MONTHS?$/);
+    if (monthMatch) {
+      calendarMonths = Math.floor(Number(monthMatch[1]));
+    } else if (dtType === '1_YEAR') {
+      calendarMonths = 12;
+    } else if (dtType === '2_YEARS') {
+      calendarMonths = 24;
+    } else if (dtType === 'CUSTOM' && Number(durationDays) === 270) {
+      calendarMonths = 9;
+    }
   }
 
   let targetYear = istYear;
@@ -192,6 +197,7 @@ export const mgCompanyAndExpiryService = {
     creditedAt = null,
     durationType = '3_MONTHS',
     durationDays = null,
+    durationMonths = null,
     idempotencyKey = null,
     inTransaction = false,
   }) {
@@ -207,7 +213,7 @@ export const mgCompanyAndExpiryService = {
     const cleanMemberId = String(memberId).trim().toUpperCase();
     const nowIso = creditedAt || new Date().toISOString();
     const isLifetime = String(durationType || '').toUpperCase() === 'LIFETIME' ? 1 : 0;
-    const expiresAt = isLifetime ? null : computeBatchExpiryIso(nowIso, durationType, durationDays);
+    const expiresAt = isLifetime ? null : computeBatchExpiryIso(nowIso, durationType, durationDays, durationMonths);
     const idemKey = idempotencyKey || `MCB:${cleanMemberId}:${planId}:${enrollmentId}:${walletType}:${creditOrigin}`;
 
     const existing = rowToObj(
@@ -258,6 +264,7 @@ export const mgCompanyAndExpiryService = {
     newPlanId,
     newDurationType,
     newDurationDays = null,
+    newDurationMonths = null,
     activatedAt = null,
     inTransaction = false,
   }) {
@@ -276,7 +283,7 @@ export const mgCompanyAndExpiryService = {
     });
 
     const isNewLifetime = String(newDurationType || '').toUpperCase() === 'LIFETIME';
-    const newExpiresAt = isNewLifetime ? null : computeBatchExpiryIso(nowIso, newDurationType, newDurationDays);
+    const newExpiresAt = isNewLifetime ? null : computeBatchExpiryIso(nowIso, newDurationType, newDurationDays, newDurationMonths);
     const newExpMs = newExpiresAt ? new Date(newExpiresAt).getTime() : null;
 
     const activeBatches = rowsToArr(

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Share2, Copy, Check, Users, ShieldCheck, MessageCircle, Layers } from 'lucide-react';
 import { UserProfile } from '../../types/mg';
+import { MgReferralAlertBanner } from './MgReferralAlertBanner';
 
 interface ReferralHubProps {
   user: UserProfile;
@@ -20,28 +21,6 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive 
   const [refClaimStats, setRefClaimStats] = useState<{ earned: number; claimed: number; pendingClaim: number }>({ earned: 0, claimed: 0, pendingClaim: 0 });
   const [claimingRef, setClaimingRef] = useState(false);
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
-  const [commissionAlerts, setCommissionAlerts] = useState<any[]>([]);
-
-  const loadCommissionAlerts = async () => {
-    try {
-      const res = await fetch(`/api/mg/notifications/commission/${encodeURIComponent(user.member_id)}?limit=15&_t=${Date.now()}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (data.success && Array.isArray(data.notifications)) {
-        setCommissionAlerts(data.notifications);
-      }
-    } catch (_) {}
-  };
-
-  const handleMarkAlertsRead = async () => {
-    try {
-      await fetch('/api/mg/notifications/commission/mark-read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ memberId: user.member_id }),
-      });
-      setCommissionAlerts((prev) => prev.map((a) => ({ ...a, is_read: 1 })));
-    } catch (_) {}
-  };
 
   const loadRefClaimStats = async () => {
     try {
@@ -114,7 +93,6 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive 
   useEffect(() => {
     fetchReferralData(selectedPlanId);
     loadRefClaimStats();
-    loadCommissionAlerts();
   }, [user.member_id, selectedPlanId]);
 
   const handleCopyLink = () => {
@@ -225,41 +203,8 @@ export const ReferralHub: React.FC<ReferralHubProps> = ({ user, onOpenIncentive 
         </div>
       </div>
 
-      {/* PHASE 3: SHORT DYNAMIC TAMIL MISSED-COMMISSION ALERTS */}
-      {commissionAlerts.length > 0 && (
-        <div
-          data-testid="referral-hub-commission-alerts"
-          className="bg-amber-50 border border-amber-300 rounded-3xl p-4 space-y-2.5 text-xs"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-black text-amber-950">
-              Referral Commission Alerts ({commissionAlerts.filter((a) => !a.is_read).length} Unread)
-            </span>
-            {commissionAlerts.some((a) => !a.is_read) && (
-              <button
-                type="button"
-                onClick={handleMarkAlertsRead}
-                className="text-[11px] font-bold text-amber-900 hover:underline"
-              >
-                Mark all read
-              </button>
-            )}
-          </div>
-          <div className="space-y-1.5 max-h-52 overflow-y-auto">
-            {commissionAlerts.slice(0, 8).map((a) => (
-              <div
-                key={a.notification_id}
-                className={`p-2.5 rounded-2xl border ${a.is_read ? 'bg-white/70 border-amber-200/70 text-gray-700' : 'bg-white border-amber-300 text-darkbrown-900 font-bold'}`}
-              >
-                <p className="leading-relaxed break-words">{a.message}</p>
-                <span className="text-[10px] text-gray-500 block mt-0.5">
-                  {a.plan_name ? `${a.plan_name} • ` : ''}Level {a.upgrade_level} • {new Date(a.created_at).toLocaleString('en-IN')}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* V6.14 RED ANIMATED REFERRAL ALERT (DB-PERSISTED UNREAD/READ, COMPACT PENDING MEMBER ID) */}
+      <MgReferralAlertBanner memberId={user.member_id} testIdPrefix="referral-hub-alert" />
 
       {/* V6.6 PLAN-WISE DIRECT REFERRAL QUALIFICATION MATRIX (ONE NETWORK, INDEPENDENT PLAN COUNTS: L1=3..L7=21) */}
       {planWiseQualification && Array.isArray(planWiseQualification.plans) && (

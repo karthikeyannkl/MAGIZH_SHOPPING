@@ -1926,7 +1926,7 @@ mgApiRouter.get('/admin/unified-approvals', requireUnifiedAdminAuth, (req, res) 
 
     let sql = `
       SELECT e.*, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
-             p.plan_name, p.plan_code, p.duration_type, p.duration_days
+             p.plan_name, p.plan_code, p.duration_type, p.duration_days, p.duration_months
       FROM mg_member_plan_enrollments e
       LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
       LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id

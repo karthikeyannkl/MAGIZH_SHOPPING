@@ -40,8 +40,12 @@ interface MembershipPlan {
   plan_code: string;
   plan_name: string;
   joining_amount: number;
-  duration_type: '3_MONTHS' | '6_MONTHS' | '1_YEAR' | '2_YEARS' | 'LIFETIME' | 'CUSTOM';
+  duration_type: string;
   duration_days: number | null;
+  duration_months?: number | null;
+  validity_key?: string;
+  validity_label?: string;
+  is_lifetime?: boolean;
   grace_period_days: number;
   description: string;
   benefits: string[];
@@ -64,14 +68,42 @@ interface MembershipPlan {
   };
 }
 
-const DURATION_LABELS: Record<string, string> = {
-  '3_MONTHS': '3 Months (90 Days)',
-  '6_MONTHS': '6 Months (180 Days)',
-  '1_YEAR': '1 Year (365 Days)',
-  '2_YEARS': '2 Years (730 Days)',
-  LIFETIME: 'Lifetime (Never Expires)',
-  CUSTOM: 'Custom Duration (Days)',
-};
+const PLAN_VALIDITY_OPTIONS: Array<{ value: string; label: string; months: number | null }> = [
+  { value: '1_MONTH', label: '1 Month', months: 1 },
+  { value: '2_MONTHS', label: '2 Months', months: 2 },
+  { value: '3_MONTHS', label: '3 Months', months: 3 },
+  { value: '4_MONTHS', label: '4 Months', months: 4 },
+  { value: '5_MONTHS', label: '5 Months', months: 5 },
+  { value: '6_MONTHS', label: '6 Months', months: 6 },
+  { value: '7_MONTHS', label: '7 Months', months: 7 },
+  { value: '8_MONTHS', label: '8 Months', months: 8 },
+  { value: '9_MONTHS', label: '9 Months', months: 9 },
+  { value: '10_MONTHS', label: '10 Months', months: 10 },
+  { value: '11_MONTHS', label: '11 Months', months: 11 },
+  { value: '12_MONTHS', label: '12 Months', months: 12 },
+  { value: 'LIFETIME', label: 'Lifetime', months: null },
+];
+
+function resolveValidityKeyFromPlan(plan: Partial<MembershipPlan>): string {
+  if (plan.validity_key && PLAN_VALIDITY_OPTIONS.some((o) => o.value === plan.validity_key)) {
+    return plan.validity_key;
+  }
+  const dt = String(plan.duration_type || '').toUpperCase();
+  if (dt === 'LIFETIME' || plan.is_lifetime) return 'LIFETIME';
+  const m = Number(plan.duration_months || 0);
+  if (m >= 1 && m <= 12) return m === 1 ? '1_MONTH' : `${m}_MONTHS`;
+  if (dt === '1_YEAR') return '12_MONTHS';
+  if (dt === '3_MONTHS') return '3_MONTHS';
+  if (dt === '6_MONTHS') return '6_MONTHS';
+  if (dt === 'CUSTOM' && Number(plan.duration_days) === 270) return '9_MONTHS';
+  return '12_MONTHS';
+}
+
+function formatValidityLabel(plan: Partial<MembershipPlan>): string {
+  if (plan.validity_label) return plan.validity_label;
+  const key = resolveValidityKeyFromPlan(plan);
+  return PLAN_VALIDITY_OPTIONS.find((o) => o.value === key)?.label || key;
+}
 
 export const MgAdminPlanManager: React.FC = () => {
   const adminUser = StorageService.getAdminUser();
@@ -96,7 +128,7 @@ export const MgAdminPlanManager: React.FC = () => {
     plan_name: '',
     plan_code: '',
     joining_amount: 2000,
-    duration_type: '1_YEAR' as MembershipPlan['duration_type'],
+    validity_key: '12_MONTHS',
     duration_days: 365,
     grace_period_days: 15,
     description: '',
@@ -210,7 +242,7 @@ export const MgAdminPlanManager: React.FC = () => {
       plan_name: '',
       plan_code: '',
       joining_amount: 2000,
-      duration_type: '1_YEAR',
+      validity_key: '12_MONTHS',
       duration_days: 365,
       grace_period_days: 15,
       description: '',
@@ -235,7 +267,7 @@ export const MgAdminPlanManager: React.FC = () => {
       plan_name: plan.plan_name,
       plan_code: plan.plan_code,
       joining_amount: plan.joining_amount,
-      duration_type: plan.duration_type,
+      validity_key: resolveValidityKeyFromPlan(plan),
       duration_days: plan.duration_days || 365,
       grace_period_days: plan.grace_period_days ?? 15,
       description: plan.description || '',
@@ -259,12 +291,16 @@ export const MgAdminPlanManager: React.FC = () => {
     setSavingPlan(true);
     setBannerMsg(null);
     try {
+      const selectedOpt = PLAN_VALIDITY_OPTIONS.find((o) => o.value === planForm.validity_key);
+      const isLifetimeSelected = planForm.validity_key === 'LIFETIME';
       const payload = {
         plan_name: planForm.plan_name.trim(),
         plan_code: planForm.plan_code.trim().toUpperCase(),
         joining_amount: Number(planForm.joining_amount),
-        duration_type: planForm.duration_type,
-        duration_days: planForm.duration_type === 'CUSTOM' ? Number(planForm.duration_days) : null,
+        validity_key: planForm.validity_key,
+        duration_type: planForm.validity_key,
+        duration_months: isLifetimeSelected ? null : (selectedOpt?.months ?? null),
+        duration_days: isLifetimeSelected ? null : (selectedOpt?.months ? selectedOpt.months * 30 : Number(planForm.duration_days)),
         grace_period_days: Number(planForm.grace_period_days),
         description: planForm.description.trim(),
         benefits: planForm.benefitsText
@@ -580,12 +616,10 @@ export const MgAdminPlanManager: React.FC = () => {
                     <p className="text-[10px] uppercase font-bold text-gray-500 flex items-center justify-end gap-1">
                       <Calendar className="w-3 h-3" /> Duration
                     </p>
-                    <p className="text-xs font-black text-amber-800">
-                      {plan.duration_type === 'CUSTOM'
-                        ? `${plan.duration_days} Days (Custom)`
-                        : DURATION_LABELS[plan.duration_type] || plan.duration_type}
+                    <p className="text-xs font-black text-amber-800" data-testid={`admin-plan-validity-${plan.plan_code}`}>
+                      {formatValidityLabel(plan)}
                     </p>
-                    {plan.duration_type !== 'LIFETIME' && (
+                    {plan.duration_type !== 'LIFETIME' && !plan.is_lifetime && (
                       <p className="text-[10px] text-gray-500 font-semibold">
                         +{plan.grace_period_days}d Grace Period
                       </p>
@@ -1096,34 +1130,32 @@ export const MgAdminPlanManager: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">Plan Duration *</label>
+                  <label className="block font-bold mb-1">Plan Validity *</label>
                   <select
-                    value={planForm.duration_type}
+                    data-testid="admin-plan-validity-select"
+                    value={planForm.validity_key}
                     onChange={(e) =>
-                      setPlanForm({ ...planForm, duration_type: e.target.value as MembershipPlan['duration_type'] })
+                      setPlanForm({ ...planForm, validity_key: e.target.value })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-cream-300 font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-cream-300 font-bold bg-white"
                   >
-                    <option value="3_MONTHS">3 Months</option>
-                    <option value="6_MONTHS">6 Months</option>
-                    <option value="1_YEAR">1 Year</option>
-                    <option value="2_YEARS">2 Years</option>
-                    <option value="LIFETIME">Lifetime</option>
-                    <option value="CUSTOM">Custom Duration</option>
+                    {PLAN_VALIDITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
                   <label className="block font-bold mb-1">
-                    {planForm.duration_type === 'CUSTOM' ? 'Custom Days *' : 'Grace Period (Days)'}
+                    {planForm.validity_key === 'LIFETIME' ? 'Permanent Validity' : 'Grace Period (Days)'}
                   </label>
-                  {planForm.duration_type === 'CUSTOM' ? (
+                  {planForm.validity_key === 'LIFETIME' ? (
                     <input
-                      type="number"
-                      required
-                      min={1}
-                      value={planForm.duration_days}
-                      onChange={(e) => setPlanForm({ ...planForm, duration_days: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono"
+                      type="text"
+                      disabled
+                      value="Never Expires (Lifetime)"
+                      className="w-full px-3 py-2 rounded-xl border border-cream-200 bg-emerald-50 text-emerald-900 font-bold"
                     />
                   ) : (
                     <input

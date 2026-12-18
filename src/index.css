@@ -70,3 +70,40 @@
     scrollbar-width: none;
   }
 }
+
+/* V6.14 Red Animated Referral Alert (Gentle Continuous Pulse + Bell Ring, Reduced-Motion Safe) */
+@keyframes mg-referral-alert-pulse {
+  0%, 100% {
+    border-color: #ef4444;
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.35), 0 8px 24px -6px rgba(220, 38, 38, 0.22);
+  }
+  50% {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.14), 0 12px 28px -4px rgba(220, 38, 38, 0.34);
+  }
+}
+
+@keyframes mg-referral-bell-ring {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  12% { transform: rotate(14deg) scale(1.06); }
+  24% { transform: rotate(-12deg) scale(1.06); }
+  36% { transform: rotate(8deg) scale(1.03); }
+  48% { transform: rotate(-6deg) scale(1.02); }
+  60% { transform: rotate(0deg) scale(1); }
+}
+
+.mg-referral-alert-pulse {
+  animation: mg-referral-alert-pulse 2.2s ease-in-out infinite;
+}
+
+.mg-referral-bell-ring {
+  animation: mg-referral-bell-ring 2.2s ease-in-out infinite;
+  transform-origin: top center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mg-referral-alert-pulse,
+  .mg-referral-bell-ring {
+    animation: none !important;
+  }
+}

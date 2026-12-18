@@ -51,30 +51,131 @@ function saveBase64Screenshot(dataUrl, filePrefix) {
   return `/uploads/screenshots/${filename}`;
 }
 
-export function resolveDurationDays(durationType, customDays = null) {
-  switch (durationType) {
-    case '3_MONTHS':
-      return 90;
-    case '6_MONTHS':
-      return 180;
-    case '9_MONTHS':
-      return 270;
-    case '1_YEAR':
-      return 365;
-    case '2_YEARS':
-      return 730;
-    case 'LIFETIME':
-      return null;
-    case 'CUSTOM': {
-      const d = Number(customDays);
-      if (isNaN(d) || d < 1 || d > 36500) {
-        throw new Error('Custom duration must be a valid positive number of days (1 to 36500).');
-      }
-      return Math.floor(d);
-    }
-    default:
-      throw new Error(`Unsupported duration type: ${durationType}`);
+export function normalizePlanValidity(rawDurationType, rawDurationMonths = undefined, rawCustomDays = null) {
+  const upper = String(rawDurationType || '').trim().toUpperCase();
+
+  // Permanent Lifetime validity — strictly separate from numeric months!
+  if (upper === 'LIFETIME') {
+    return {
+      dbDurationType: 'LIFETIME',
+      durationMonths: null,
+      durationDays: null,
+      validityKey: 'LIFETIME',
+      validityLabel: 'Lifetime',
+      isLifetime: true,
+    };
   }
+
+  // Check explicit duration_months (1..12) when not CUSTOM days-only
+  let months = null;
+  const monthTokenMatch = upper.match(/^(\d+)_MONTHS?$/);
+  if (monthTokenMatch) {
+    months = Math.floor(Number(monthTokenMatch[1]));
+  } else if (upper === '1_YEAR') {
+    months = 12;
+  } else if (upper === '2_YEARS') {
+    months = 24;
+  } else if (
+    rawDurationMonths !== undefined &&
+    rawDurationMonths !== null &&
+    String(rawDurationMonths).trim() !== '' &&
+    Number(rawDurationMonths) > 0
+  ) {
+    months = Math.floor(Number(rawDurationMonths));
+  }
+
+  if (months !== null) {
+    if (isNaN(months) || months < 1 || months > 24) {
+      throw new Error('Plan validity must be between 1 and 12 Months, or Lifetime.');
+    }
+    // Map cleanly to Migration 004 CHECK-compatible duration_type while storing authoritative duration_months!
+    let dbDurationType = 'CUSTOM';
+    let durationDays = months * 30;
+    if (months === 3) {
+      dbDurationType = '3_MONTHS';
+      durationDays = 90;
+    } else if (months === 6) {
+      dbDurationType = '6_MONTHS';
+      durationDays = 180;
+    } else if (months === 12) {
+      dbDurationType = '1_YEAR';
+      durationDays = 365;
+    } else if (months === 24) {
+      dbDurationType = '2_YEARS';
+      durationDays = 730;
+    }
+    const validityKey = months === 1 ? '1_MONTH' : `${months}_MONTHS`;
+    const validityLabel = months === 1 ? '1 Month' : `${months} Months`;
+    return {
+      dbDurationType,
+      durationMonths: months,
+      durationDays,
+      validityKey,
+      validityLabel,
+      isLifetime: false,
+    };
+  }
+
+  if (upper === 'CUSTOM') {
+    const d = Number(rawCustomDays);
+    if (isNaN(d) || d < 1 || d > 36500) {
+      throw new Error('Custom duration must be a valid positive number of days (1 to 36500).');
+    }
+    const cleanDays = Math.floor(d);
+    return {
+      dbDurationType: 'CUSTOM',
+      durationMonths: null,
+      durationDays: cleanDays,
+      validityKey: 'CUSTOM',
+      validityLabel: `${cleanDays} Days`,
+      isLifetime: false,
+    };
+  }
+
+  throw new Error(`Unsupported duration type: ${rawDurationType}`);
+}
+
+export function formatPlanValidityMeta(row = {}) {
+  const dt = String(row.duration_type || '').toUpperCase();
+  if (dt === 'LIFETIME') {
+    return {
+      duration_months: null,
+      validity_key: 'LIFETIME',
+      validity_label: 'Lifetime',
+      is_lifetime: true,
+    };
+  }
+  const explicitMonths =
+    row.duration_months !== null && row.duration_months !== undefined && Number(row.duration_months) > 0
+      ? Math.floor(Number(row.duration_months))
+      : null;
+  let months = explicitMonths;
+  if (months === null) {
+    const m = dt.match(/^(\d+)_MONTHS?$/);
+    if (m) months = Math.floor(Number(m[1]));
+    else if (dt === '1_YEAR') months = 12;
+    else if (dt === '2_YEARS') months = 24;
+    else if (dt === 'CUSTOM' && Number(row.duration_days) === 270) months = 9;
+  }
+  if (months !== null && months >= 1) {
+    return {
+      duration_months: months,
+      validity_key: months === 1 ? '1_MONTH' : `${months}_MONTHS`,
+      validity_label: months === 1 ? '1 Month' : `${months} Months`,
+      is_lifetime: false,
+    };
+  }
+  const days = Number(row.duration_days || 0);
+  return {
+    duration_months: null,
+    validity_key: 'CUSTOM',
+    validity_label: days > 0 ? `${days} Days` : dt || 'Custom',
+    is_lifetime: false,
+  };
+}
+
+export function resolveDurationDays(durationType, customDays = null, durationMonths = undefined) {
+  return normalizePlanValidity(durationType, durationMonths, customDays).durationDays;
 }
 
 function addDaysIso(baseIso, days) {
@@ -131,8 +232,10 @@ export const mgMultiPlanService = {
         [p.plan_id]
       )[0]?.values[0]?.[0] || 0;
 
+      const valMeta = formatPlanValidityMeta(p);
       return {
         ...p,
+        ...valMeta,
         benefits,
         referral_payout_enabled: Boolean(p.referral_payout_enabled),
         is_original_plan: Boolean(p.is_original_plan),
@@ -161,8 +264,10 @@ export const mgMultiPlanService = {
     const versions = rowsToArray(
       db.exec('SELECT * FROM mg_membership_plan_versions WHERE plan_id = ? ORDER BY version_number DESC LIMIT 20', [row.plan_id])
     );
+    const valMeta = formatPlanValidityMeta(row);
     return {
       ...row,
+      ...valMeta,
       benefits,
       referral_payout_enabled: Boolean(row.referral_payout_enabled),
       is_original_plan: Boolean(row.is_original_plan),
@@ -178,8 +283,15 @@ export const mgMultiPlanService = {
     const planName = String(payload.plan_name || payload.planName || '').trim();
     const rawCode = String(payload.plan_code || payload.planCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     const joiningAmount = Number(payload.joining_amount ?? payload.joiningAmount);
-    const durationType = String(payload.duration_type || payload.durationType || '1_YEAR').toUpperCase();
-    const durationDays = resolveDurationDays(durationType, payload.duration_days ?? payload.durationDays);
+    const rawDurInput = payload.validity_key || payload.validityKey || payload.duration_type || payload.durationType || '12_MONTHS';
+    const normVal = normalizePlanValidity(
+      rawDurInput,
+      payload.duration_months ?? payload.durationMonths,
+      payload.duration_days ?? payload.durationDays
+    );
+    const durationType = normVal.dbDurationType;
+    const durationDays = normVal.durationDays;
+    const durationMonths = normVal.durationMonths;
     const graceDays = Math.max(0, Number(payload.grace_period_days ?? payload.gracePeriodDays ?? 15));
 
     if (!planName || planName.length < 2) throw new Error('Plan name is required (minimum 2 characters).');
@@ -215,15 +327,15 @@ export const mgMultiPlanService = {
       db.run(`
         INSERT INTO mg_membership_plans (
           plan_id, plan_code, plan_name, joining_amount,
-          duration_type, duration_days, grace_period_days,
+          duration_type, duration_days, duration_months, grace_period_days,
           description, benefits_json,
           activation_shopping_cash, activation_mg_coins,
           referral_payout_enabled, referral_tier1_amount, referral_tier2_amount, referral_tier3_amount, referral_tier4_amount, referral_tier5_amount,
           is_original_plan, status, current_version, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?)
       `, [
         planId, rawCode, planName, joiningAmount,
-        durationType, durationDays, graceDays,
+        durationType, durationDays, durationMonths, graceDays,
         description, JSON.stringify(benefitsArr),
         actCash, actCoins,
         refEnabled, t1, t2, t3, t4, t5,
@@ -247,6 +359,9 @@ export const mgMultiPlanService = {
         joining_amount: joiningAmount,
         duration_type: durationType,
         duration_days: durationDays,
+        duration_months: durationMonths,
+        validity_key: normVal.validityKey,
+        validity_label: normVal.validityLabel,
         grace_period_days: graceDays,
         activation_shopping_cash: actCash,
         activation_mg_coins: actCoins,
@@ -328,12 +443,38 @@ export const mgMultiPlanService = {
     const joiningAmount = updates.joining_amount !== undefined ? Number(updates.joining_amount) : existing.joining_amount;
     if (isNaN(joiningAmount) || joiningAmount <= 0) throw new Error('Joining amount must be greater than ₹0.');
 
-    const durationType = updates.duration_type !== undefined
-      ? String(updates.duration_type).toUpperCase()
-      : existing.duration_type;
-    const durationDays = updates.duration_type !== undefined || updates.duration_days !== undefined
-      ? resolveDurationDays(durationType, updates.duration_days ?? existing.duration_days)
-      : existing.duration_days;
+    const validityChanged =
+      updates.validity_key !== undefined ||
+      updates.validityKey !== undefined ||
+      updates.duration_type !== undefined ||
+      updates.durationType !== undefined ||
+      updates.duration_months !== undefined ||
+      updates.durationMonths !== undefined ||
+      updates.duration_days !== undefined ||
+      updates.durationDays !== undefined;
+
+    let durationType = existing.duration_type;
+    let durationDays = existing.duration_days;
+    let durationMonths = existing.duration_months ?? null;
+    let validityKey = existing.validity_key || formatPlanValidityMeta(existing).validity_key;
+    let validityLabel = existing.validity_label || formatPlanValidityMeta(existing).validity_label;
+
+    if (validityChanged) {
+      const rawDur =
+        updates.validity_key ??
+        updates.validityKey ??
+        updates.duration_type ??
+        updates.durationType ??
+        (updates.duration_months !== undefined || updates.durationMonths !== undefined ? 'CUSTOM' : existing.duration_type);
+      const rawMonths = updates.duration_months !== undefined ? updates.duration_months : updates.durationMonths;
+      const rawDays = updates.duration_days !== undefined ? updates.duration_days : (updates.durationDays ?? existing.duration_days);
+      const norm = normalizePlanValidity(rawDur, rawMonths, rawDays);
+      durationType = norm.dbDurationType;
+      durationDays = norm.durationDays;
+      durationMonths = norm.durationMonths;
+      validityKey = norm.validityKey;
+      validityLabel = norm.validityLabel;
+    }
     const graceDays = updates.grace_period_days !== undefined
       ? Math.max(0, Number(updates.grace_period_days))
       : existing.grace_period_days;
@@ -371,6 +512,9 @@ export const mgMultiPlanService = {
       joining_amount: joiningAmount,
       duration_type: durationType,
       duration_days: durationDays,
+      duration_months: durationMonths,
+      validity_key: validityKey,
+      validity_label: validityLabel,
       grace_period_days: graceDays,
       activation_shopping_cash: actCash,
       activation_mg_coins: actCoins,
@@ -388,7 +532,7 @@ export const mgMultiPlanService = {
       db.run(`
         UPDATE mg_membership_plans SET
           plan_name = ?, joining_amount = ?,
-          duration_type = ?, duration_days = ?, grace_period_days = ?,
+          duration_type = ?, duration_days = ?, duration_months = ?, grace_period_days = ?,
           description = ?, benefits_json = ?,
           activation_shopping_cash = ?, activation_mg_coins = ?,
           referral_payout_enabled = ?,
@@ -397,7 +541,7 @@ export const mgMultiPlanService = {
         WHERE plan_id = ?
       `, [
         planName, joiningAmount,
-        durationType, durationDays, graceDays,
+        durationType, durationDays, durationMonths, graceDays,
         description, JSON.stringify(benefitsArr),
         actCash, actCoins,
         refEnabled, t1, t2, t3, t4, t5,
@@ -805,6 +949,9 @@ export const mgMultiPlanService = {
       joining_amount: plan.joining_amount,
       duration_type: plan.duration_type,
       duration_days: plan.duration_days,
+      duration_months: plan.duration_months ?? null,
+      validity_key: plan.validity_key,
+      validity_label: plan.validity_label,
       grace_period_days: plan.grace_period_days,
       activation_shopping_cash: plan.activation_shopping_cash,
       activation_mg_coins: plan.activation_mg_coins,
@@ -1013,11 +1160,17 @@ export const mgMultiPlanService = {
 
     const nowIso = new Date().toISOString();
     const effectiveDurationType = snap.duration_type || plan.duration_type || '3_MONTHS';
+    const effectiveDurationMonths = effectiveDurationType === 'LIFETIME'
+      ? null
+      : (snap.duration_months !== undefined ? snap.duration_months : (plan.duration_months ?? null));
     const durationDays = effectiveDurationType === 'LIFETIME' ? null : (snap.duration_days ?? plan.duration_days ?? null);
+    const effectiveValidityLabel = effectiveDurationType === 'LIFETIME'
+      ? 'Lifetime'
+      : (snap.validity_label || formatPlanValidityMeta({ duration_type: effectiveDurationType, duration_months: effectiveDurationMonths, duration_days: durationDays }).validity_label);
     const graceDays = Number(snap.grace_period_days ?? plan.grace_period_days ?? 15);
     const expiryDate = effectiveDurationType === 'LIFETIME'
       ? null
-      : computeBatchExpiryIso(nowIso, effectiveDurationType, durationDays);
+      : computeBatchExpiryIso(nowIso, effectiveDurationType, durationDays, effectiveDurationMonths);
     const graceUntil = expiryDate ? addDaysIso(expiryDate, graceDays) : null;
 
     const actCash = Number(snap.activation_shopping_cash ?? 0);
@@ -1074,6 +1227,7 @@ export const mgMultiPlanService = {
         newPlanId: plan.plan_id,
         newDurationType: effectiveDurationType,
         newDurationDays: durationDays,
+        newDurationMonths: effectiveDurationMonths,
         activatedAt: nowIso,
         inTransaction: true,
       });
@@ -1122,6 +1276,7 @@ export const mgMultiPlanService = {
             creditedAt: nowIso,
             durationType: effectiveDurationType,
             durationDays,
+            durationMonths: effectiveDurationMonths,
             idempotencyKey: `MCB:${enr.enrollment_id}:SHOPPING_CASH`,
             inTransaction: true,
           });
@@ -1152,6 +1307,7 @@ export const mgMultiPlanService = {
             creditedAt: nowIso,
             durationType: effectiveDurationType,
             durationDays,
+            durationMonths: effectiveDurationMonths,
             idempotencyKey: `MCB:${enr.enrollment_id}:MG_COIN`,
             inTransaction: true,
           });
@@ -1675,7 +1831,7 @@ export const mgMultiPlanService = {
   // =========================================================================
   buildBlockingCommissionTamilMessage(blockingMemberId) {
     const cleanBlocking = String(blockingMemberId || '').trim().toUpperCase();
-    return `Member ID ${cleanBlocking} இன்னும் Upgrade செய்யவில்லை. அதனால் உங்களுக்கு Referral Commission வரவில்லை. தயவுசெய்து Upgrade செய்யுங்கள்.`;
+    return `உங்கள் Referral Member (${cleanBlocking}) இன்னும் தேவையான Plan Upgrade-ஐ நிறைவு செய்யவில்லை. அதனால் இந்த Upgrade-க்கான Referral Commission தற்போது உங்களுக்கு கிடைக்கவில்லை. Member Upgrade நிறைவு செய்தவுடன் தகுதியின்படி Referral Commission வழங்கப்படும்.`;
   },
 
   resolveFiveUplineChain(downlineMemberId, directSponsorId = null, planId = null) {
@@ -2351,13 +2507,17 @@ export const mgMultiPlanService = {
       const qualifiedMaxLevel = levels.reduce((mx, l) => (l.qualified ? l.level : mx), 0);
       const nextUnmet = levels.find((l) => !l.countMet) || null;
 
+      const valMeta = formatPlanValidityMeta(p);
       return {
         planId: p.plan_id,
         planCode: p.plan_code,
         planName: p.plan_name,
         joiningAmount: Number(p.joining_amount || 0),
         durationType: p.duration_type,
-        durationLabel: p.duration_months ? `${p.duration_months} Months` : (durationLabels[p.duration_type] || (Number(p.duration_days) === 270 ? '9 Months' : `${p.duration_days || 0} Days`)),
+        durationMonths: valMeta.duration_months,
+        validityKey: valMeta.validity_key,
+        durationLabel: valMeta.validity_label,
+        isLifetime: valMeta.is_lifetime,
         sponsorHasPlanActive,
         sponsorEnrollmentStatus: sponsorEnr?.enrollment_status || 'NOT_ACTIVATED',
         activeDirectCount,
@@ -2707,10 +2867,9 @@ export const mgMultiPlanService = {
     }
 
     const nowIso = new Date().toISOString();
-    const durationDays = plan.duration_days || 365;
     const graceDays = Number(plan.grace_period_days ?? 15);
-    const newExpiry = addDaysIso(nowIso, durationDays);
-    const newGrace = addDaysIso(newExpiry, graceDays);
+    const newExpiry = computeBatchExpiryIso(nowIso, plan.duration_type, plan.duration_days, plan.duration_months ?? null);
+    const newGrace = newExpiry ? addDaysIso(newExpiry, graceDays) : null;
 
     if (autoApprove) {
       db.run(`
@@ -2940,7 +3099,7 @@ export const mgMultiPlanService = {
     if (!db) return [];
     let sql = `
       SELECT e.*, m.name AS member_name, m.email AS member_email, m.phone AS member_phone,
-             p.plan_name, p.duration_type, p.duration_days
+             p.plan_name, p.duration_type, p.duration_days, p.duration_months
       FROM mg_member_plan_enrollments e
       LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(e.member_id)
       LEFT JOIN mg_membership_plans p ON p.plan_id = e.plan_id
@@ -3356,6 +3515,10 @@ export const mgMultiPlanService = {
         description: plan.description,
         durationType: plan.duration_type,
         durationDays: plan.duration_days,
+        durationMonths: plan.duration_months ?? null,
+        validityKey: plan.validity_key || formatPlanValidityMeta(plan).validity_key,
+        validityLabel: plan.validity_label || formatPlanValidityMeta(plan).validity_label,
+        isLifetime: plan.duration_type === 'LIFETIME',
         gracePeriodDays: plan.grace_period_days,
         isOriginalPlan: plan.is_original_plan
       },
@@ -4331,6 +4494,7 @@ export const mgMultiPlanService = {
               creditedAt: nowIso,
               durationType: plan.duration_type,
               durationDays: plan.duration_days,
+              durationMonths: plan.duration_months ?? null,
               idempotencyKey: `DIR-MCB:${app.application_code}:SC`,
               inTransaction: true,
             });
@@ -4361,6 +4525,7 @@ export const mgMultiPlanService = {
               creditedAt: nowIso,
               durationType: plan.duration_type,
               durationDays: plan.duration_days,
+              durationMonths: plan.duration_months ?? null,
               idempotencyKey: `DIR-MCB:${app.application_code}:MC`,
               inTransaction: true,
             });

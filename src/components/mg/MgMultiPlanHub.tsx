@@ -33,14 +33,39 @@ interface MgMultiPlanHubProps {
   onOpenWallets?: () => void;
 }
 
-const DURATION_BADGE: Record<string, string> = {
-  '3_MONTHS': '3 Months',
-  '6_MONTHS': '6 Months',
-  '9_MONTHS': '9 Months',
-  '1_YEAR': '1 Year',
-  '2_YEARS': '2 Years',
-  LIFETIME: 'Lifetime',
-  CUSTOM: 'Custom',
+const formatPlanValidityDisplay = (source: any): string => {
+  if (!source) return '—';
+  const directLabel = source.validityLabel ?? source.validity_label;
+  if (directLabel && String(directLabel).trim()) return String(directLabel).trim();
+
+  const dt = String(source.durationType ?? source.duration_type ?? '').trim().toUpperCase();
+  const isLife = Boolean(source.isLifetime ?? source.is_lifetime) || dt === 'LIFETIME';
+  if (isLife) return 'Lifetime';
+
+  const dm = source.durationMonths ?? source.duration_months;
+  if (dm !== null && dm !== undefined && Number(dm) > 0) {
+    const m = Math.floor(Number(dm));
+    return m === 1 ? '1 Month' : `${m} Months`;
+  }
+
+  const monthMatch = dt.match(/^(\d+)_MONTHS?$/);
+  if (monthMatch) {
+    const m = Math.floor(Number(monthMatch[1]));
+    return m === 1 ? '1 Month' : `${m} Months`;
+  }
+  if (dt === '1_YEAR') return '12 Months';
+  if (dt === '2_YEARS') return '24 Months';
+
+  const dd = Number(source.durationDays ?? source.duration_days ?? 0);
+  if (dd > 0) {
+    const approx = Math.round(dd / 30);
+    if (approx >= 1 && approx <= 12 && approx * 30 === dd) {
+      return approx === 1 ? '1 Month' : `${approx} Months`;
+    }
+    return `${dd} Days`;
+  }
+
+  return dt || '—';
 };
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
@@ -631,8 +656,8 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
               <div>
                 <h2 className="text-xl sm:text-2xl font-black">{pInfo.planName}</h2>
                 <p className="text-xs text-cream-200">
-                  Member ID: <strong className="font-mono text-amber-300">{memberId}</strong> • Duration:{' '}
-                  <strong>{DURATION_BADGE[pInfo.durationType] || pInfo.durationType}</strong>
+                  Member ID: <strong className="font-mono text-amber-300">{memberId}</strong> • Validity:{' '}
+                  <strong>{formatPlanValidityDisplay(pInfo)}</strong>
                 </p>
               </div>
               <div className="text-left sm:text-right">
@@ -1024,7 +1049,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                 <span className="text-[10px] uppercase text-amber-200 font-bold block">Plan Amount</span>
                 <span className="text-3xl font-mono font-black">₹{Number(pInfo.price || 0).toLocaleString('en-IN')}</span>
                 <span className="block text-[11px] text-cream-200">
-                  Duration: {DURATION_BADGE[pInfo.durationType] || pInfo.durationType}
+                  Validity: {formatPlanValidityDisplay(pInfo)}
                 </span>
               </div>
 
@@ -1078,7 +1103,7 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                   ? 'Lifetime Validity'
                   : expInfo.expiryDate
                   ? `Exp: ${new Date(expInfo.expiryDate).toLocaleDateString('en-IN')}`
-                  : DURATION_BADGE[pInfo.durationType] || pInfo.durationType}
+                  : formatPlanValidityDisplay(pInfo)}
               </span>
             </div>
 
@@ -2264,8 +2289,8 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                   <span className="text-2xl tabular-nums font-black text-darkbrown-900 tracking-tight">
                     ₹{Number(p.joining_amount || 0).toLocaleString('en-IN')}
                   </span>
-                  <span className="text-[11px] font-bold text-gray-500 ml-1.5">
-                    / {p.duration_months ? `${p.duration_months} Months` : (Number(p.duration_days) === 270 ? '9 Months' : (DURATION_BADGE[p.duration_type] || p.duration_type))}
+                  <span className="text-[11px] font-bold text-gray-500 ml-1.5" data-testid={`plan-validity-badge-${p.plan_code}`}>
+                    / {formatPlanValidityDisplay(p)}
                   </span>
                 </div>
 

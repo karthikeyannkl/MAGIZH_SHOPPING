@@ -1123,20 +1123,28 @@ function seedV66CompanyAccountAndPlanDurations(db) {
       )
     `, [nowIso, nowIso]);
 
-    // 2. Align standard 4-Plan validity durations per confirmed V6.6 policy (Asia/Kolkata calendar months):
-    //    Starter = 3 Calendar Months, Growth = 6 Calendar Months, Premium = 9 Calendar Months, Elite = Unlimited / Lifetime
-    //    (Uses duration_months column alongside CHECK-compatible duration_type so zero destructive table rebuild is needed!)
-    const durationRules = [
+    // 2. Non-destructive initial backfill ONLY for legacy rows missing duration_months!
+    //    NEVER overwrite Admin-configured Plan validity on server restart!
+    const defaultDurationBackfill = [
       ['PLAN_STARTER_1100', '3_MONTHS', 90, 3],
       ['PLAN_GROWTH_2000', '6_MONTHS', 180, 6],
       ['PLAN_PREMIUM_3000', 'CUSTOM', 270, 9],
       ['PLAN_ELITE_5000', 'LIFETIME', null, null],
     ];
-    for (const [planId, durType, durDays, durMonths] of durationRules) {
-      db.run(
-        'UPDATE mg_membership_plans SET duration_type = ?, duration_days = ?, duration_months = ?, updated_at = ? WHERE plan_id = ?',
-        [durType, durDays, durMonths, nowIso, planId]
-      );
+    for (const [planId, durType, durDays, durMonths] of defaultDurationBackfill) {
+      if (durType === 'LIFETIME') {
+        // Only normalize legacy non-configured Elite rows that still have NULL duration_type
+        db.run(
+          "UPDATE mg_membership_plans SET duration_type = 'LIFETIME', duration_days = NULL, duration_months = NULL, updated_at = ? WHERE plan_id = ? AND (duration_type IS NULL OR TRIM(duration_type) = '')",
+          [nowIso, planId]
+        );
+      } else {
+        // Only backfill duration_months if it was NULL on a non-LIFETIME plan (never clobbers Admin edits!)
+        db.run(
+          "UPDATE mg_membership_plans SET duration_months = ?, updated_at = ? WHERE plan_id = ? AND duration_type != 'LIFETIME' AND duration_months IS NULL",
+          [durMonths, nowIso, planId]
+        );
+      }
     }
 
     // 3. Ensure every Plan's L1-L7 direct referral thresholds are strictly 3, 6, 9, 12, 15, 18, 21

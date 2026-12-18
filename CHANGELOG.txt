@@ -1,34 +1,32 @@
-﻿===============================================================================
-MAGIZH SHOPPING V6.13 — REFERRAL COMMISSION, LEVEL UPGRADE, COMPANY ROOT & UPI FIXES
-MODIFIED-FILES-ONLY DELIVERY PACKAGE (STAGING PORT 3003 VERIFIED)
-===============================================================================
-Generated At: 2026-12-18T14:01:51.9952245+05:30
-Pre-Edit Backup: C:\Users\SARAVANA STUDIO\.gemini\antigravity\scratch\MAGIZH_BACKUPS\pre_v6_13_upgrade_company_upi_fix_backup_20261218_134721
-Production Port 3002 / Live magizhgroup.in / Production GitHub: 100% UNTOUCHED
+﻿MAGIZH SHOPPING V6.14 — DYNAMIC PLAN VALIDITY (1-12 MONTHS + LIFETIME) & RED ANIMATED REFERRAL ALERT
+====================================================================================================
+Release Type: MODIFIED-FILES-ONLY Package (Staging Port 3003 Verified; Production Port 3002 Untouched)
+Database Migration Required: NONE (Non-destructive — uses existing mg_membership_plans.duration_months + CHECK-compatible duration_type; preserves all existing enrollments, expiry dates, ledgers, and 14 MG786369 triggers)
+Generated At: 2026-12-18 21:08:07 +05:30
 
-INCLUDED FILES (12 total: 2 NEW, 10 MODIFIED):
--------------------------------------------------------------------------------
-[NEW] migrations/020_upgrade_idempotency_and_company_position_hardening.sql (Section 3 (Migration 020))
-    Adds UNIQUE commission ledger index (commission_type, source_id, beneficiary_member_id, upline_level) and partial UNIQUE indexes for active pending/approved direct upgrades and UTRs.
-[NEW] migrations/020_upgrade_idempotency_and_company_position_hardening_rollback.sql (Section 3 (Rollback))
-    Additive-only rollback dropping ONLY Migration 020 unique indexes while preserving all existing tables, records, and 14 MG786369 triggers.
-[MODIFIED] server/mg/mgSchema.js (Sections 3 & 4)
-    Registers Migration 020 and adds idempotent additive upline_position & blocking_member_id columns on mg_company_upgrade_ledger and mg_company_referral_ledger.
-[MODIFIED] server/mg/services/mgMultiPlanService.js (Sections 2A, 2B, 3, 4 & 7)
-    Enforces hard backend guard blocking internal level upgrades from Plan Referral engine; removes Plan Referral calls from approveDirectUpgradeApplication & recordPlanUpgradePayout; applies Continuous U1-U5 stop & per-position Company Referral rows on Plan-to-Plan upgrades; enforces atomic canonical lock LEVEL-UPGRADE-CANONICAL:<planId>:<memberId>:L<lvl> and guarded WHERE status=PENDING_ADMIN_APPROVAL inside one transaction.
-[MODIFIED] server/mg/services/mgCentralIncentiveService.js (Sections 2B & 3)
-    Removes Plan Referral cross-triggers from submitCentralWithdrawalRequest and processPlanLevelClaimDecision; enforces canonical atomic lock LEVEL-UPGRADE-CANONICAL:<planId>:<memberId>:L<lvl>.
-[MODIFIED] server/mg/services/mgCommissionService.js (Sections 2B, 3, 4 & 7)
-    Enforces INSERT OR IGNORE + getRowsModified() wallet lock; creates ONE separate Company Upgrade Ledger row per ineligible enabled upline position (Uk..U5) with exact upline_position, ineligible_sponsor_id, blocking_member_id, percent & amount; notifies ONLY blocking member & unpaid uplines above it in Tamil.
-[MODIFIED] server/mg/services/mgSeniorityQueueService.js (Sections 2B & 3)
-    Enforces canonical LEVEL-UPGRADE-CANONICAL lock before legacy seniority upgrade Shopping Cash commission.
-[MODIFIED] server/mg/services/mgCompanyAndExpiryService.js (Sections 4 & 5)
-    Persists upline_position & blocking_member_id on Company Referral & Upgrade Ledgers; fixes setCompanyAccountPassword audit logging to actual mg_admin_configuration_audit columns (zero plaintext); adds audited Admin unlockCompanyAccount() helper.
-[MODIFIED] server/mg/mgApi.js (Section 5)
-    Adds Admin-protected POST /api/mg/admin/company-account/unlock endpoint.
-[MODIFIED] src/components/mg/MgMultiPlanHub.tsx (Sections 3 & 6)
-    Adds UPI Intent App Chooser (upi://pay?...), PhonePe & Google Pay quick launchers, Admin-configured QR fallback, prefilled UPI ID/amount/ref (zero hardcoding), and synchronous useRef double-submit guard.
-[MODIFIED] src/components/mg/MgAdminFourPlanHub.tsx (Sections 3 & 6)
-    Adds synchronous useRef double-click lock on Direct Upgrade & Plan Approval buttons and clarifies confirmation notice for Internal Level Upgrade Shopping Cash ONLY.
-[MODIFIED] src/components/mg/MgAdminCompanyAccountReport.tsx (Section 5)
-    Adds Super Admin Unlock Account button when MG786369 is locked after failed login attempts.
+INCLUDED FILES (12 total: 11 Modified, 1 New):
+----------------------------------------------
+[MODIFIED] server/mg/mgSchema.js
+    Changed seedV66CompanyAccountAndPlanDurations from unconditional startup UPDATE to non-destructive backfill (only when duration_months IS NULL AND duration_type != LIFETIME) so Admin-configured Plan validities persist across server restarts.
+[MODIFIED] server/mg/mgApi.js
+    Included p.duration_months in Admin plan enrollments query for consistent dynamic validity metadata.
+[MODIFIED] server/mg/services/mgCompanyAndExpiryService.js
+    Updated computeBatchExpiryIso, recordMembershipCreditBatch, and extendUnexpiredBatchesOnPlanActivation to accept dynamic durationMonths (1-12 Months) and treat LIFETIME as a distinct permanent validity type with null expiry in Asia/Kolkata calendar math.
+[MODIFIED] server/mg/services/mgMultiPlanService.js
+    Added normalizePlanValidity and formatPlanValidityMeta (1-12 Months + Lifetime); persisted duration_months alongside CHECK-compatible duration_type in createPlan/updatePlan; hydrated validity_key/validity_label/duration_months/is_lifetime in all Plan & Member APIs; applied dynamic calendar-month validity to enrollInPlan, approveEnrollment, renewPlanEnrollment, and approveDirectUpgradeApplication; updated buildBlockingCommissionTamilMessage to exact V6.14 Tamil referral alert message.
+[MODIFIED] server/mg/services/mgCommissionService.js
+    Updated distributeLevelUpgradeCommission blocking-member notification to exact V6.14 Tamil referral alert message with dynamic blocking Member ID.
+[MODIFIED] server/mg/services/mgCentralIncentiveService.js
+    Passed planMeta.duration_months to both SHOPPING_CASH and MG_COIN recordMembershipCreditBatch calls so Level Claim/Upgrade credit batches inherit dynamic Plan validity.
+[MODIFIED] src/index.css
+    Added gentle continuous red border/glow pulse (@keyframes mg-referral-alert-pulse) and animated red notification bell (@keyframes mg-referral-bell-ring) with prefers-reduced-motion fallback.
+[MODIFIED] src/components/mg/MgAdminPlanManager.tsx
+    Replaced legacy 6-option dropdown with all 13 Plan Validity options (1 Month through 12 Months + Lifetime), submits validity_key/duration_type/duration_months/duration_days, and displays clean validity labels without Custom/270 Days.
+[MODIFIED] src/components/mg/MgMultiPlanHub.tsx
+    Replaced hardcoded DURATION_BADGE lookup with dynamic formatPlanValidityDisplay across Plan cards, Plan Detail header, Expiry box, and Activation/Renewal Payment screen.
+[NEW] src/components/mg/MgReferralAlertBanner.tsx
+    New Red Animated REFERRAL ALERT component: red pulsing border & soft glow, animated red bell, unread count, compact Pending Member ID list, click-to-open full Tamil detail modal, SQLite-persisted READ state marked ONLY on click via POST /api/mg/notifications/commission/mark-read, immediate animation stop when all read, and cross-view sync.
+[MODIFIED] src/components/mg/MgMembershipPortal.tsx
+    Integrated MgReferralAlertBanner in Member Portal and removed legacy amber banner and duplicate alert polling.
+[MODIFIED] src/components/mg/MgReferralHub.tsx
+    Integrated MgReferralAlertBanner in Referral Hub and removed legacy amber banner and duplicate alert polling.
