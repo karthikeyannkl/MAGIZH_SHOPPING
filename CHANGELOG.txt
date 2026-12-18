@@ -1,113 +1,36 @@
-================================================================================
-MAGIZH SHOPPING - CATEGORY IMAGE FIX + COMPANY LOGIN MG786369 (MODIFIED FILES ONLY)
-Generated At: 2026-12-17 21:31:06 +05:30
-Scope: ONLY newly created and modified files for these 2 corrections
-       (Product Image Upload untouched; NO dist, NO node_modules, NO .sqlite, NO .env)
-================================================================================
+﻿===============================================================================
+MAGIZH SHOPPING V6.12 — CONTINUOUS U1-U5 COMMISSION, TAMIL ALERTS & DIRECT PHONEPE UPGRADE
+MODIFIED-FILES-ONLY DELIVERY PACKAGE (STAGING PORT 3003 VERIFIED)
+===============================================================================
+Generated At: 2026-12-18T11:55:53.7816670+05:30
+Pre-Edit Backup: C:\Users\SARAVANA STUDIO\.gemini\antigravity\scratch\MAGIZH_BACKUPS\pre_v6_12_referral_direct_upgrade_backup_20261218_112130
+Production Port 3002 / Live magizhgroup.in: 100% UNTOUCHED
 
-PART 1 - CATEGORY IMAGE UPLOAD FIX:
-  - Admin Category List & Customer Browse Categories now render real <img> via CategoryImage.
-  - Eliminated raw /api/images/... path text from Admin & Customer UI.
-  - Added live Category preview inside Admin Add/Edit modal and graceful broken-image placeholder.
-  - POST /api/categories returns canonical updated categories list; Product Image Upload untouched.
-
-PART 2 - COMPANY ID (MG786369) PASSWORD LOGIN:
-  - Migration 018 adds dedicated mg_company_auth table (salted scrypt hash only; NO default password).
-  - Admin Set/Reset Company Password panel inside Admin -> Company Account (MG786369).
-  - Separate HMAC-signed company role token + standalone /company Login & Read-Only Dashboard
-    showing Account Details, Direct Referrals, Referral Ledger, Upgrade Ledger, Expired SC & MG Coins.
-  - Blocked MG786369 from Customer Login, Shopping Checkout, Member Wallets, Withdrawals & Identity edits.
-
-TOTAL DELIVERED SOURCE / MIGRATION FILES: 12
---------------------------------------------------------------------------------
-FILE: migrations/018_company_login_auth.sql
-  STATUS  : NEW
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : New additive migration creating separate mg_company_auth table (storing strictly scrypt password hashes; zero default/hardcoded password) plus single-ID & delete-protection triggers for MG786369 without altering mg_company_accounts or Migrations 001-017.
-  SIZE    : 1392 bytes
-  SHA-256 : 1CB87A694F0A1D082388A9FDF64FDA6ED2F1EAF67E00A3B7067E49B547FA44FA
-
-FILE: server/api.js
-  STATUS  : MODIFIED
-  PART    : Part 1 & Part 2
-  CHANGE  : Part 1: Returned canonical updated categories array on POST /api/categories for instant Admin/Customer sync. Part 2: Blocked MG786369 / 9345151709 / magizhcafee@gmail.com from ordinary Customer Login (403 COMPANY_PORTAL_REQUIRED).
-  SIZE    : 184463 bytes
-  SHA-256 : 02F3CD85FDAB3C6784D9C72709D6771A75D3A8364DA46E32C19640A1AB9F08F6
-
-FILE: server/mg/mgApi.js
-  STATUS  : MODIFIED
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : Protected mg_company_auth in PROTECTED_COMPANY_TABLES; added Admin routes GET /admin/company-account/auth-status & POST /admin/company-account/set-password; added dedicated Company routes POST /company/login, GET /company/dashboard (requireCompanyAuth read-only), and POST /company/logout.
-  SIZE    : 121926 bytes
-  SHA-256 : 66F727A74C7890A5C54D8D4761416E905205F3C5A3AC54981CF2DECA4620D260
-
-FILE: server/mg/mgSchema.js
-  STATUS  : MODIFIED
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : Loaded and executed Migration 018 (018_company_login_auth.sql) idempotently on schema bootstrap.
-  SIZE    : 49128 bytes
-  SHA-256 : 20A68A36E5FF97E64B7303D23D718E3CE28EEFCCDA9789B138B11D073FD6492C
-
-FILE: server/mg/services/mgCompanyAndExpiryService.js
-  STATUS  : MODIFIED
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : Added getCompanyAuthStatus(), Admin-only setCompanyAccountPassword() (scrypt hash, min 8 chars, audit log, lockout reset), and authenticateCompanyLogin() (MG786369 only, no default password, 5-attempt lockout, timing-safe verifyPassword).
-  SIZE    : 48127 bytes
-  SHA-256 : 94E8DECEBC153C556B0D0C7ADD2B9005F29E66FC1484E11CAFFDDC8757C5A087
-
-FILE: server/security.js
-  STATUS  : MODIFIED
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : Added dedicated HMAC-signed generateCompanyToken() and timing-safe verifyCompanyToken() with separate company role & secret isolated from Admin and Customer tokens.
-  SIZE    : 8416 bytes
-  SHA-256 : EAFB6710533DDF7BA4405EB38B9E8FFB909D62180DBB2F2F247D40261AFE4D36
-
-FILE: src/App.tsx
-  STATUS  : MODIFIED
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : Added standalone /company route rendering CompanyPortal completely isolated from Customer Header/Cart/BottomNav and Admin routes.
-  SIZE    : 33846 bytes
-  SHA-256 : 147F6FDAF6F078357AAC588B9E78C010874B4A4AE86CCDF0674572D7026CB22B
-
-FILE: src/components/admin/AdminPanel.tsx
-  STATUS  : MODIFIED
-  PART    : Part 1 — Category Image Upload Fix
-  CHANGE  : Replaced raw {cat.icon} text rendering in Admin Categories list with <CategoryImage />, improved image URL detection in Category Add/Edit modal, and added live Category preview box (Product Image Upload & Product Management untouched).
-  SIZE    : 385282 bytes
-  SHA-256 : 01FCC3F629B9C7838B6F973716018E9B38D6933B674D53FD12E47E19305B043B
-
-FILE: src/components/common/CategoryImage.tsx
-  STATUS  : NEW
-  PART    : Part 1 — Category Image Upload Fix
-  CHANGE  : New reusable CategoryImage component rendering uploaded /api/images/..., /uploads/..., http(s), and data:image URLs as crisp <img> thumbnails with graceful broken-image placeholder fallback and emoji support (never prints raw path strings).
-  SIZE    : 2832 bytes
-  SHA-256 : C5CCB3462AAD0A81AEB07B285AD5F3AE0406ADEEB74D23A3D11061BE9A09B97C
-
-FILE: src/components/company/CompanyPortal.tsx
-  STATUS  : NEW
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : New standalone Company Root Portal (/company) with secure MG786369 password login screen and dedicated read-only Company Dashboard (Account Details, Direct Referrals/Downline, Referral Ledger, Upgrade Allocation Ledger, Expired Shopping Cash Ledger, Expired MG Coins Ledger; zero shopping/cart/wallet/withdrawal UI).
-  SIZE    : 35176 bytes
-  SHA-256 : 347500088C5572E42EF4A08C6F7FCD67F5F782232B434F3AED0097BBAE8B32C3
-
-FILE: src/components/customer/HomePage.tsx
-  STATUS  : MODIFIED
-  PART    : Part 1 — Category Image Upload Fix
-  CHANGE  : Replaced raw {cat.icon} text rendering in Customer Shopping Page Browse Categories strip with <CategoryImage /> so uploaded category images display cleanly with broken-image placeholder fallback.
-  SIZE    : 48386 bytes
-  SHA-256 : F184C71AB3B93247A58AD32FA318EDCF8094F96DA3462484FF6A619BFF5BFB13
-
-FILE: src/components/mg/MgAdminCompanyAccountReport.tsx
-  STATUS  : MODIFIED
-  PART    : Part 2 — Company ID Password Login
-  CHANGE  : Added Admin Company Portal Password Security (MG786369) panel allowing Super Admin to securely set/reset the Company password and view configuration/last-login status plus direct /company portal link.
-  SIZE    : 46277 bytes
-  SHA-256 : 97F503F7A298AFB107F1C417D091645FCFF72B7910A0B845CB61E29D597C9902
-
-================================================================================
-DEPLOYMENT NOTE (ONLY AFTER SEPARATE APPROVAL):
-  1. Extract preserving directory structure over V6.10 + Security Hardening root.
-  2. Run "npm run build" and restart server ("npm start").
-  3. Migration 018 creates mg_company_auth automatically with NO default password.
-  4. Super Admin sets the initial MG786369 password in Admin -> Company Account.
-================================================================================
+INCLUDED FILES (13 total: 2 NEW, 11 MODIFIED):
+-------------------------------------------------------------------------------
+[NEW] migrations/019_continuous_commission_notifications_and_direct_upgrade.sql (Phases 2, 3 & 4)
+    Additive Migration 019 creating mg_referral_commission_notifications and mg_direct_upgrade_applications tables and indexes.
+[NEW] migrations/019_continuous_commission_notifications_and_direct_upgrade_rollback.sql (Rollback Safety)
+    Additive-only rollback script dropping ONLY Migration 019 tables/indexes while preserving 100% of pre-existing data and MG786369 triggers.
+[MODIFIED] server/mg/mgSchema.js (Phases 2, 3 & 4)
+    Registers Migration 019 after Migration 018 and adds idempotent additive PhonePe UPI/QR columns on mg_admin_payment_config.
+[MODIFIED] server/mg/services/mgMultiPlanService.js (Phases 2, 3 & 4)
+    Implements Unified Continuous U1-U5 Commission Engine (L1 no-stop exception, L2-L7 stop at first ineligible Uk, MG786369 company allocation), short Tamil notification emitter (Uk..U5 including blocking member, never paid uplines), and Direct Upgrade with PhonePe payment lifecycle.
+[MODIFIED] server/mg/services/mgCommissionService.js (Phases 2 & 3)
+    Upgrades LEVEL_UPGRADE_SHOPPING_CASH (U1-U5) to Continuous Eligibility Stop Engine for L2-L7 (fixing L6/L7 bug), routes stopped amounts to MG786369 mg_company_upgrade_ledger, and writes deduplicated Tamil notifications to Uk..U5.
+[MODIFIED] server/mg/services/membershipService.js (Phase 4)
+    Persists and returns additive PhonePe UPI/QR/merchant settings on mg_admin_payment_config with fallback to Primary Account UPI/QR.
+[MODIFIED] server/mg/mgApi.js (Phases 3 & 4)
+    Adds member commission notification routes (/notifications/commission/:memberId, /mark-read) and Direct Upgrade member & Admin API routes (/direct-upgrade/*, /admin/direct-upgrade/*).
+[MODIFIED] src/types/mg.ts (Phase 4)
+    Adds optional phonepe_upi_id, phonepe_qr_url, and phonepe_merchant_name fields to PaymentConfig interface.
+[MODIFIED] src/components/mg/MgMultiPlanHub.tsx (Phase 4)
+    Adds separate "Upgrade Now – Pay Directly" card, PhonePe QR/UPI copy modal, real payment screenshot file upload, and Direct Upgrade application status list.
+[MODIFIED] src/components/mg/MgMembershipPortal.tsx (Phase 3)
+    Renders short dynamic Tamil missed-commission notification banner on Member Dashboard for affected unpaid uplines with mark-read controls.
+[MODIFIED] src/components/mg/MgReferralHub.tsx (Phase 3)
+    Displays short dynamic Tamil missed-commission alerts inside Referral Hub with mark-read controls.
+[MODIFIED] src/components/mg/MgAdminFourPlanHub.tsx (Phases 2 & 4)
+    Adds "Direct Upgrade Payment Applications — PhonePe" sub-tab with full-screen AdminScreenshotLightbox and Approve/Reject confirmation; clearly separates Section 1 (Plan Referral Commission U1-U5 + Elite payout_enabled) and Section 2 (Internal Level Upgrade Shopping Cash U1-U5).
+[MODIFIED] src/components/mg/MgAdminConsole.tsx (Phase 4)
+    Adds PhonePe Direct Upgrade Payment Settings (Merchant Name, UPI ID, QR Image Upload) inside Admin Bank Details & Payment QR settings.

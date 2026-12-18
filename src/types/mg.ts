@@ -195,6 +195,9 @@ export interface PaymentConfig {
   branch_2?: string;
   upi_id_2?: string;
   qr_code_url_2?: string;
+  phonepe_upi_id?: string;
+  phonepe_qr_url?: string;
+  phonepe_merchant_name?: string;
 }
 
 export interface IncomeDisplaySummary {

@@ -373,6 +373,8 @@ export const mgCommissionService = {
   //    Destination: Shopping Cash Wallet (mg_unified_wallets.shopping_cash_balance)
   //    Calculation Base: Actual Approved Upgrade Fee Received
   //    Triggered ONLY on Approved & Completed Level Upgrades (NEVER Pending/Rejected)
+  //    Uses Admin-configured LEVEL_UPGRADE_SHOPPING_CASH (U1-U5) strictly separate
+  //    from Plan Referral Commission. Applies Continuous Eligibility Stop Rule (L2-L7).
   // =========================================================================
   distributeLevelUpgradeCommission(upgradeTransactionId, buyerMemberId, approvedUpgradeFee, options = {}) {
     const db = getDb();
@@ -393,84 +395,137 @@ export const mgCommissionService = {
       return { success: true, skipped: true, reason: 'Upgrading member profile not found' };
     }
 
-    const targetLevel = Math.max(1, Math.min(7, Number(options.targetLevel || 2)));
+    const targetLevel = Math.max(2, Math.min(7, Number(options.targetLevel || 2)));
     const planId = options.planId || null;
-    const tierPct = Number(config[`l${targetLevel}_percent`] ?? 0);
-    const tierEnabled = Boolean(config[`l${targetLevel}_enabled`]);
-
+    const planName = options.planName || planId || 'Starter';
     const nowIso = new Date().toISOString();
-    const distributed = [];
+
+    // Resolve all 5 uplines U1 -> U5 from canonical sponsor chain
+    const uplines = [];
     const visited = new Set([buyer.member_id.toUpperCase()]);
     let currentSponsor = buyer.sponsor_id ? buyer.sponsor_id.trim().toUpperCase() : null;
-    let matchedBeneficiary = null;
 
-    // Strict Level-Matched Sponsor Walk (Correction 2 & 12): walk EXACTLY targetLevel hops!
-    // Level 1 Sponsor NEVER receives Level 2+ referral/upgrade income; if missing/ineligible/company, routes to MG786369.
-    for (let hop = 1; hop <= targetLevel; hop++) {
-      if (!currentSponsor || visited.has(currentSponsor)) break;
+    for (let pos = 1; pos <= 5; pos++) {
+      if (!currentSponsor || visited.has(currentSponsor)) {
+        uplines.push({ position: pos, exists: false, isSystemRoot: false, benMemberId: null });
+        currentSponsor = null;
+        continue;
+      }
       visited.add(currentSponsor);
 
-      if (currentSponsor === COMPANY_MEMBER_ID) {
-        if (hop === targetLevel) {
-          matchedBeneficiary = { benUserId: COMPANY_MEMBER_ID, benMemberId: COMPANY_MEMBER_ID, benName: 'MAGIZH SHOPPING', benStatus: 'COMPANY' };
-        }
-        break;
+      if (currentSponsor === COMPANY_MEMBER_ID || currentSponsor === 'MG00000') {
+        uplines.push({
+          position: pos,
+          exists: true,
+          isSystemRoot: true,
+          benUserId: currentSponsor,
+          benMemberId: currentSponsor,
+          benName: currentSponsor === COMPANY_MEMBER_ID ? 'MAGIZH SHOPPING' : 'System Root',
+          benStatus: 'COMPANY',
+          mgLevel: 0,
+          planEnrollment: null,
+          planCurrentLevel: 0,
+        });
+        currentSponsor = null;
+        continue;
       }
 
       const spRes = db.exec(
-        'SELECT id, member_id, name, sponsor_id, membership_status FROM mg_members WHERE UPPER(member_id) = ?',
+        'SELECT COALESCE(id, shopping_user_id, member_id), member_id, name, sponsor_id, membership_status, COALESCE(mg_level, 1) FROM mg_members WHERE UPPER(member_id) = ?',
         [currentSponsor]
       );
-      if (!spRes[0] || !spRes[0].values[0]) break;
-      const [benUserId, benMemberId, benName, nextSponsorId, benStatus] = spRes[0].values[0];
-      if (hop === targetLevel) {
-        matchedBeneficiary = { benUserId, benMemberId, benName, benStatus };
-        break;
+      if (!spRes[0] || !spRes[0].values[0]) {
+        uplines.push({ position: pos, exists: false, isSystemRoot: false, benMemberId: null });
+        currentSponsor = null;
+        continue;
       }
+      const [benUserId, benMemberId, benName, nextSponsorId, benStatus, mgLevel] = spRes[0].values[0];
+      const upperBen = String(benMemberId).trim().toUpperCase();
+      let planEnrollment = null;
+      if (planId) {
+        planEnrollment = rowToObj(
+          db.exec(
+            'SELECT enrollment_status, COALESCE(current_level, 1) AS current_level FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? ORDER BY created_at DESC LIMIT 1',
+            [upperBen, planId]
+          ),
+          0
+        );
+      }
+
+      uplines.push({
+        position: pos,
+        exists: true,
+        isSystemRoot: false,
+        benUserId,
+        benMemberId: upperBen,
+        benName,
+        benStatus,
+        mgLevel: Number(mgLevel || 1),
+        planEnrollment,
+        planCurrentLevel: planId
+          ? (planEnrollment ? Number(planEnrollment.current_level || 1) : 0)
+          : Number(mgLevel || 1),
+      });
       currentSponsor = nextSponsorId ? nextSponsorId.trim().toUpperCase() : null;
     }
 
     const useOuterTx = Boolean(options.inTransaction);
     if (!useOuterTx) db.run('BEGIN TRANSACTION');
     try {
-      const commissionAmount = tierEnabled && tierPct > 0
-        ? Math.round(((baseAmount * tierPct) / 100) * 100) / 100
-        : 0;
+      const distributed = [];
+      const companyPortions = [];
+      const affectedUnpaidUplines = [];
+      let chainStopped = false;
+      let blockingMemberId = null;
+      let blockingPosition = null;
+      let blockingReason = '';
 
-      if (commissionAmount > 0) {
+      for (let pos = 1; pos <= 5; pos++) {
+        const tierPct = Number(config[`l${pos}_percent`] ?? 0);
+        const tierEnabled = Boolean(config[`l${pos}_enabled`]);
+        const commissionAmount = tierEnabled && tierPct > 0
+          ? Math.round(((baseAmount * tierPct) / 100) * 100) / 100
+          : 0;
+
+        const upline = uplines[pos - 1];
         let isEligible = false;
         let routingReason = '';
-        if (!matchedBeneficiary) {
-          routingReason = `No Level ${targetLevel} upline sponsor exists for ${buyer.member_id}`;
-        } else if (
-          String(matchedBeneficiary.benMemberId).toUpperCase() === 'MG00000' ||
-          String(matchedBeneficiary.benMemberId).toUpperCase() === COMPANY_MEMBER_ID
-        ) {
-          routingReason = `Level ${targetLevel} sponsor (${matchedBeneficiary.benMemberId}) is a reserved System/Company account`;
-        } else if (matchedBeneficiary.benStatus !== 'ACTIVE') {
-          routingReason = `Level ${targetLevel} sponsor (${matchedBeneficiary.benMemberId}) is not ACTIVE`;
-        } else if (planId) {
-          const spEnr = rowToObj(
-            db.exec(
-              "SELECT enrollment_status FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? ORDER BY created_at DESC LIMIT 1",
-              [matchedBeneficiary.benMemberId.toUpperCase(), planId]
-            ),
-            0
-          );
-          if (!spEnr || (spEnr.enrollment_status !== 'ACTIVE' && spEnr.enrollment_status !== 'GRACE_PERIOD')) {
-            routingReason = `Level ${targetLevel} sponsor (${matchedBeneficiary.benMemberId}) does not have matching plan (${planId}) active`;
-          } else {
-            isEligible = true;
-          }
+
+        if (chainStopped) {
+          isEligible = false;
+          routingReason = `Stopped at U${blockingPosition}${blockingMemberId ? ` (${blockingMemberId})` : ''}: ${blockingReason}`;
+        } else if (!upline || !upline.exists || !upline.benMemberId) {
+          routingReason = `No U${pos} upline sponsor exists for ${buyer.member_id}`;
+        } else if (upline.isSystemRoot || upline.benMemberId === 'MG00000' || upline.benMemberId === COMPANY_MEMBER_ID) {
+          routingReason = `U${pos} sponsor (${upline.benMemberId}) is a reserved System/Company account`;
+        } else if (upline.benStatus !== 'ACTIVE') {
+          routingReason = `U${pos} sponsor (${upline.benMemberId}) is not ACTIVE (${upline.benStatus})`;
+        } else if (planId && (!upline.planEnrollment || (upline.planEnrollment.enrollment_status !== 'ACTIVE' && upline.planEnrollment.enrollment_status !== 'GRACE_PERIOD'))) {
+          routingReason = `U${pos} sponsor (${upline.benMemberId}) does not have matching plan (${planId}) active`;
+        } else if (Number(upline.planCurrentLevel || 0) < targetLevel) {
+          routingReason = `U${pos} sponsor (${upline.benMemberId}) is at Level ${upline.planCurrentLevel || 0}, below required Level ${targetLevel}`;
         } else {
           isEligible = true;
         }
 
-        if (isEligible && matchedBeneficiary) {
-          const { benUserId, benMemberId, benName } = matchedBeneficiary;
+        if (!isEligible && !chainStopped) {
+          chainStopped = true;
+          blockingPosition = pos;
+          blockingMemberId = upline && upline.exists && !upline.isSystemRoot ? upline.benMemberId : null;
+          blockingReason = routingReason;
+        }
+
+        if (chainStopped && upline && upline.exists && !upline.isSystemRoot) {
+          affectedUnpaidUplines.push(upline);
+        }
+
+        if (commissionAmount <= 0) continue;
+
+        if (isEligible) {
+          const { benUserId, benMemberId, benName } = upline;
           const dupRes = db.exec(
             "SELECT commission_id FROM mg_upline_commission_ledger WHERE commission_type = 'LEVEL_UPGRADE_SHOPPING_CASH' AND source_id = ? AND UPPER(beneficiary_member_id) = ? AND upline_level = ?",
-            [String(upgradeTransactionId), benMemberId.toUpperCase(), targetLevel]
+            [String(upgradeTransactionId), benMemberId.toUpperCase(), pos]
           );
           if (!dupRes[0] || !dupRes[0].values[0]) {
             db.run(`
@@ -481,7 +536,7 @@ export const mgCommissionService = {
               ) VALUES ('LEVEL_UPGRADE_SHOPPING_CASH', ?, ?, ?, ?, ?, ?, ?, ?, 'SHOPPING_CASH', 'CREDITED', ?)
             `, [
               String(upgradeTransactionId), buyer.member_id, benMemberId,
-              targetLevel, tierPct, config.calculation_base_policy, baseAmount,
+              pos, tierPct, config.calculation_base_policy, baseAmount,
               commissionAmount, nowIso
             ]);
 
@@ -503,49 +558,113 @@ export const mgCommissionService = {
               ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'LEVEL_UPGRADE_COMMISSION', ?, ?, ?, ?, ?, ?)
             `, [
               benMemberId, commissionAmount, balAfter, String(upgradeTransactionId),
-              `L${targetLevel} (${tierPct}%) Level Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
+              `U${pos} (${tierPct}%) Level ${targetLevel} Upgrade Shopping Cash Commission on ₹${baseAmount} (${config.calculation_base_policy}) from ${buyer.member_id}`,
               planId,
               nowIso
             ]);
 
             distributed.push({
-              level: targetLevel,
+              position: pos,
+              level: pos,
+              targetLevel,
               beneficiary: benMemberId,
               name: benName,
               percent: tierPct,
               baseAmount,
               creditedAmount: commissionAmount,
-              wallet: 'SHOPPING_CASH'
+              wallet: 'SHOPPING_CASH',
+              routedToCompany: false,
             });
           }
         } else {
-          // Route unallocated upgrade allocation strictly to Company Account MG786369's separate Upgrade Ledger
-          mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
-            sourceTxId: String(upgradeTransactionId),
-            sourceEventType: 'LEVEL_UPGRADE_SHOPPING_CASH',
-            downlineMemberId: buyer.member_id,
-            ineligibleSponsorId: matchedBeneficiary ? matchedBeneficiary.benMemberId : null,
-            planId: planId || 'PLAN_STARTER_1100',
-            planName: planId || 'Starter',
-            targetLevel,
-            eligibleBaseAmount: baseAmount,
-            commissionPercent: tierPct,
-            amount: commissionAmount,
-            routingReason,
-            idempotencyKey: `UPG-COMP-ALLOC:${upgradeTransactionId}:L${targetLevel}`,
-            createdAt: nowIso,
-            inTransaction: true,
-          });
-          distributed.push({
-            level: targetLevel,
-            beneficiary: COMPANY_MEMBER_ID,
+          companyPortions.push({
+            position: pos,
             percent: tierPct,
-            baseAmount,
-            creditedAmount: commissionAmount,
-            routedToCompany: true,
-            ledger: 'COMPANY_UPGRADE_LEDGER',
+            amount: commissionAmount,
+            ineligibleSponsor: upline && upline.exists ? upline.benMemberId : null,
             routingReason,
           });
+        }
+      }
+
+      const companyTotal = Math.round(companyPortions.reduce((s, c) => s + c.amount, 0) * 100) / 100;
+      const companyTotalPct = Math.round(companyPortions.reduce((s, c) => s + c.percent, 0) * 100) / 100;
+
+      if (companyTotal > 0) {
+        const posSummary = companyPortions.map((c) => `U${c.position}(${c.percent}%=₹${c.amount})`).join(', ');
+        const primaryIneligible = blockingMemberId || companyPortions.find((c) => c.ineligibleSponsor)?.ineligibleSponsor || null;
+        const consolidatedReason = `Continuous Eligibility Stopped at U${blockingPosition}${blockingMemberId ? ` (${blockingMemberId})` : ''}: ${blockingReason}. Allocated Shopping Cash Upgrade Commission [${posSummary}] to MG786369.`;
+
+        mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
+          sourceTxId: String(upgradeTransactionId),
+          sourceEventType: 'LEVEL_UPGRADE_SHOPPING_CASH',
+          downlineMemberId: buyer.member_id,
+          ineligibleSponsorId: primaryIneligible,
+          planId: planId || 'PLAN_STARTER_1100',
+          planName,
+          targetLevel,
+          eligibleBaseAmount: baseAmount,
+          commissionPercent: companyTotalPct,
+          amount: companyTotal,
+          routingReason: consolidatedReason,
+          idempotencyKey: `UPG-COMP-ALLOC:${upgradeTransactionId}:L${targetLevel}`,
+          createdAt: nowIso,
+          inTransaction: true,
+        });
+
+        distributed.push({
+          level: targetLevel,
+          positions: companyPortions.map((c) => c.position),
+          beneficiary: COMPANY_MEMBER_ID,
+          blockingMemberId,
+          blockingPosition,
+          percent: companyTotalPct,
+          baseAmount,
+          creditedAmount: companyTotal,
+          routedToCompany: true,
+          ledger: 'COMPANY_UPGRADE_LEDGER',
+          routingReason: consolidatedReason,
+        });
+      }
+
+      // Phase 3 Confirmed Rule: Short dynamic Tamil notification to ALL affected unpaid uplines (Uk..U5)
+      const notificationsSent = [];
+      if (chainStopped && blockingMemberId && affectedUnpaidUplines.length > 0) {
+        const cleanBlocking = String(blockingMemberId).trim().toUpperCase();
+        const tamilMessage = `Member ID ${cleanBlocking} இன்னும் Upgrade செய்யவில்லை. அதனால் உங்களுக்கு Referral Commission வரவில்லை. தயவுசெய்து Upgrade செய்யுங்கள்.`;
+        for (const u of affectedUnpaidUplines) {
+          if (!u || !u.exists || u.isSystemRoot || !u.benMemberId) continue;
+          const recMid = String(u.benMemberId).trim().toUpperCase();
+          if (recMid === COMPANY_MEMBER_ID || recMid === 'MG00000') continue;
+          const idemKey = `COMM-BLOCK:${String(upgradeTransactionId)}:${recMid}`;
+          try {
+            db.run(`
+              INSERT OR IGNORE INTO mg_referral_commission_notifications (
+                idempotency_key, source_event_id, source_event_type,
+                recipient_member_id, blocking_member_id, trigger_member_id,
+                plan_id, upgrade_level, upline_position, blocking_upline_position,
+                message, is_read, created_at
+              ) VALUES (?, ?, 'LEVEL_UPGRADE_SHOPPING_CASH', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            `, [
+              idemKey,
+              String(upgradeTransactionId),
+              recMid,
+              cleanBlocking,
+              buyer.member_id.toUpperCase(),
+              planId || null,
+              targetLevel,
+              Number(u.position || 1),
+              Number(blockingPosition || 1),
+              tamilMessage,
+              nowIso,
+            ]);
+            notificationsSent.push({
+              recipientMemberId: recMid,
+              uplinePosition: Number(u.position || 1),
+              blockingMemberId: cleanBlocking,
+              message: tamilMessage,
+            });
+          } catch (_) {}
         }
       }
 
@@ -553,7 +672,17 @@ export const mgCommissionService = {
         db.run('COMMIT');
         persistDatabase();
       }
-      return { success: true, upgradeTransactionId, baseAmount, targetLevel, policy: config.calculation_base_policy, distributed };
+      return {
+        success: true,
+        upgradeTransactionId,
+        baseAmount,
+        targetLevel,
+        policy: config.calculation_base_policy,
+        stoppedAtPosition: blockingPosition,
+        blockingMemberId,
+        distributed,
+        notificationsSent,
+      };
     } catch (err) {
       if (!useOuterTx) {
         try { db.run('ROLLBACK'); } catch (_) {}

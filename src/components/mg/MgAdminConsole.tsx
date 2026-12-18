@@ -1916,6 +1916,88 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
                 </div>
               </div>
 
+              {/* PHASE 4: PHONEPE DIRECT UPGRADE QR & UPI SETTINGS (ADMIN-CONFIGURABLE, ZERO HARDCODING) */}
+              <div className="p-5 rounded-2xl border-2 border-purple-200 bg-purple-50/40 space-y-3" data-testid="admin-phonepe-direct-upgrade-config">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-purple-200 pb-2">
+                  <div>
+                    <h4 className="font-black text-purple-950">PhonePe Direct Upgrade Payment Settings (L2–L7)</h4>
+                    <p className="text-[11px] text-gray-600">
+                      Displayed inside the member&apos;s &ldquo;Upgrade Now – Pay Directly&rdquo; PhonePe modal. Leave blank to fall back to Primary Account UPI/QR.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-700 text-white self-start sm:self-auto">
+                    DIRECT UPGRADE
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold mb-1 text-darkbrown-900">PhonePe Merchant / Receiver Name</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. MAGIZH SHOPPING"
+                      value={paymentConfig.phonepe_merchant_name || ''}
+                      onChange={(e) => setPaymentConfig({ ...paymentConfig, phonepe_merchant_name: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-cream-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1 text-darkbrown-900">PhonePe UPI ID</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. magizhshopping@ybl"
+                      value={paymentConfig.phonepe_upi_id || ''}
+                      onChange={(e) => setPaymentConfig({ ...paymentConfig, phonepe_upi_id: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-cream-300 font-mono bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold mb-1 text-[11px] text-darkbrown-900">
+                    PhonePe QR Code Image (Displayed in Member Direct Upgrade Screen)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="px-3.5 py-2 rounded-xl bg-white border border-purple-300 hover:bg-purple-50 cursor-pointer text-[11px] font-black text-purple-900 flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5 text-purple-700" />
+                      <span>{paymentConfig.phonepe_qr_url ? 'Replace PhonePe QR' : 'Upload PhonePe QR Image'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/jpg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === 'string') {
+                              setPaymentConfig({ ...paymentConfig, phonepe_qr_url: reader.result });
+                            }
+                          };
+                          reader.readAsDataURL(f);
+                        }}
+                      />
+                    </label>
+                    {paymentConfig.phonepe_qr_url && (
+                      <>
+                        <img
+                          src={paymentConfig.phonepe_qr_url}
+                          alt="PhonePe QR Preview"
+                          className="w-14 h-14 rounded-xl object-contain border border-purple-300 bg-white p-1"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setPaymentConfig({ ...paymentConfig, phonepe_qr_url: '' })}
+                          className="text-[11px] text-red-600 font-bold hover:underline"
+                        >
+                          Clear PhonePe QR
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between pt-2 border-t border-cream-200">
                 <span className="text-xs text-gray-500">
                   Primary Account: <strong>Bank Account {paymentConfig.primary_account || '1'}</strong> will be displayed on Membership Activation.
@@ -1924,7 +2006,7 @@ export const MgAdminConsole: React.FC<MgAdminConsoleProps> = ({ activeSection, o
                   type="submit"
                   className="px-6 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black shadow-md transition-all"
                 >
-                  Save Two Bank Accounts Configuration
+                  Save Payment &amp; PhonePe Configuration
                 </button>
               </div>
             </form>

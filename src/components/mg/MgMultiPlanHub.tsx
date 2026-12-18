@@ -106,6 +106,125 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
     error: null,
   });
 
+  // Phase 4: Direct Upgrade with PhonePe Payment ("Upgrade Now – Pay Directly")
+  // Strictly separate from Seniority/Slot-based Level Claim & Upgrade!
+  const [directUpgradeModal, setDirectUpgradeModal] = useState<{
+    open: boolean;
+    loading: boolean;
+    options: any | null;
+    utr: string;
+    screenshotData: string;
+    screenshotName: string;
+    remarks: string;
+    submitting: boolean;
+    error: string | null;
+    successMsg: string | null;
+  }>({
+    open: false,
+    loading: false,
+    options: null,
+    utr: '',
+    screenshotData: '',
+    screenshotName: '',
+    remarks: '',
+    submitting: false,
+    error: null,
+    successMsg: null,
+  });
+  const [memberDirectUpgrades, setMemberDirectUpgrades] = useState<any[]>([]);
+
+  const loadMemberDirectUpgrades = async (planId?: string | null) => {
+    try {
+      const qs = planId ? `?planId=${encodeURIComponent(planId)}&_t=${Date.now()}` : `?_t=${Date.now()}`;
+      const res = await fetch(`/api/mg/direct-upgrade/member/${encodeURIComponent(memberId)}${qs}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.applications)) {
+        setMemberDirectUpgrades(data.applications);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (selectedPlanId && viewMode === 'DETAIL') {
+      loadMemberDirectUpgrades(selectedPlanId);
+    }
+  }, [selectedPlanId, viewMode, memberId]);
+
+  const handleOpenDirectUpgradeModal = async (planId: string) => {
+    setDirectUpgradeModal({
+      open: true,
+      loading: true,
+      options: null,
+      utr: '',
+      screenshotData: '',
+      screenshotName: '',
+      remarks: '',
+      submitting: false,
+      error: null,
+      successMsg: null,
+    });
+    try {
+      const res = await fetch(
+        `/api/mg/direct-upgrade/options/${encodeURIComponent(memberId)}/${encodeURIComponent(planId)}?_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not load Direct Upgrade options.');
+      setDirectUpgradeModal((prev) => ({
+        ...prev,
+        loading: false,
+        options: data.options,
+      }));
+    } catch (err: any) {
+      setDirectUpgradeModal((prev) => ({
+        ...prev,
+        loading: false,
+        error: err.message || 'Could not load Direct Upgrade details.',
+      }));
+    }
+  };
+
+  const handleSubmitDirectUpgrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const opts = directUpgradeModal.options;
+    if (!opts?.planId || !opts?.nextLevel) return;
+    setDirectUpgradeModal((prev) => ({ ...prev, submitting: true, error: null, successMsg: null }));
+    try {
+      const res = await fetch('/api/mg/direct-upgrade/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          memberId,
+          planId: opts.planId,
+          targetLevel: opts.nextLevel.levelNumber,
+          paymentMethod: 'PHONEPE_UPI',
+          paymentUtr: directUpgradeModal.utr.trim(),
+          paymentScreenshotUrl: directUpgradeModal.screenshotData,
+          memberRemarks: directUpgradeModal.remarks.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Direct Upgrade submission failed.');
+      setDirectUpgradeModal((prev) => ({
+        ...prev,
+        submitting: false,
+        successMsg: data.message || 'Direct Upgrade submitted! Status: Pending Admin Approval.',
+        utr: '',
+        screenshotData: '',
+        screenshotName: '',
+        remarks: '',
+      }));
+      loadMemberDirectUpgrades(opts.planId);
+      if (onRefreshParent) onRefreshParent();
+    } catch (err: any) {
+      setDirectUpgradeModal((prev) => ({
+        ...prev,
+        submitting: false,
+        error: err.message || 'Direct Upgrade submission failed.',
+      }));
+    }
+  };
+
   const handleOpenLevelClaimModal = async (planId: string, levelNumber: number) => {
     const idemKey = `UI-PLD-${planId}-L${levelNumber}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     setLevelClaimModal({
@@ -1340,6 +1459,286 @@ export const MgMultiPlanHub: React.FC<MgMultiPlanHubProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* PHASE 4: INDEPENDENT DIRECT UPGRADE WITH PHONEPE PAYMENT ("Upgrade Now – Pay Directly") */}
+                {(planDetail.currentLevel || 0) >= 1 && (planDetail.currentLevel || 0) < 7 && (
+                  <div
+                    data-testid="direct-upgrade-phonepe-card"
+                    className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-white to-purple-50/50 border-2 border-emerald-200 space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-black text-darkbrown-900">
+                            Upgrade Now – Pay Directly (PhonePe)
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-900 border border-purple-200">
+                            Independent of Seniority / Slots
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-700">
+                          Want to upgrade directly from <strong>Level {planDetail.currentLevel}</strong> to{' '}
+                          <strong>Level {Number(planDetail.currentLevel) + 1}</strong> in {pInfo.planName} without waiting for slot completion? Pay via Admin-verified PhonePe QR &amp; upload payment screenshot. Level activates only after Admin approval.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="upgrade-now-pay-directly-btn"
+                        onClick={() => handleOpenDirectUpgradeModal(pInfo.planId)}
+                        className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-magizh-800 to-emerald-700 hover:from-magizh-900 hover:to-emerald-800 text-white font-black text-xs shadow-md transition-all flex items-center justify-center gap-1.5 shrink-0"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        <span>Upgrade Now – Pay Directly</span>
+                      </button>
+                    </div>
+
+                    {memberDirectUpgrades.length > 0 && (
+                      <div className="pt-2 border-t border-emerald-200/60 space-y-1.5" data-testid="member-direct-upgrade-history">
+                        <span className="text-[10px] font-black uppercase text-emerald-900 block">
+                          Your Direct Upgrade Applications ({pInfo.planName})
+                        </span>
+                        {memberDirectUpgrades.slice(0, 5).map((du) => (
+                          <div
+                            key={du.direct_upgrade_id}
+                            className="p-2.5 rounded-xl bg-white border border-cream-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="space-y-0.5">
+                              <span className="font-black text-darkbrown-900">
+                                Level {du.from_level} &rarr; Level {du.target_level} • ₹{Number(du.upgrade_amount || 0).toLocaleString('en-IN')}
+                              </span>
+                              <span className="text-[10px] text-gray-500 block font-mono">
+                                {du.application_code} • UTR: {du.payment_utr}
+                              </span>
+                              {du.admin_remarks && (
+                                <span className="text-[10px] text-gray-600 block">Admin Note: {du.admin_remarks}</span>
+                              )}
+                            </div>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-black self-start sm:self-auto shrink-0 ${
+                                du.status === 'APPROVED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : du.status === 'REJECTED'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {du.status === 'PENDING_ADMIN_APPROVAL' ? 'Pending Admin Approval' : du.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* PHASE 4: DIRECT UPGRADE PHONEPE PAYMENT MODAL */}
+            {directUpgradeModal.open && (
+              <div
+                data-testid="direct-upgrade-phonepe-modal"
+                className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+              >
+                <div className="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-cream-200 space-y-4 my-auto text-xs max-h-[92vh] overflow-y-auto">
+                  <div className="flex items-start justify-between gap-3 border-b border-cream-200 pb-3">
+                    <div>
+                      <span className="text-[10px] font-black uppercase text-purple-800">
+                        Direct Level Upgrade • PhonePe UPI Verification
+                      </span>
+                      <h3 className="text-base sm:text-lg font-black text-darkbrown-900">
+                        Upgrade Now – Pay Directly
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDirectUpgradeModal((prev) => ({ ...prev, open: false }))}
+                      className="px-2.5 py-1 rounded-lg bg-cream-100 hover:bg-cream-200 font-black text-darkbrown-900"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {directUpgradeModal.loading ? (
+                    <div className="py-8 text-center text-gray-500 font-bold">Loading Admin-configured upgrade fee &amp; PhonePe details...</div>
+                  ) : directUpgradeModal.error && !directUpgradeModal.options ? (
+                    <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-900 font-bold">
+                      {directUpgradeModal.error}
+                    </div>
+                  ) : directUpgradeModal.options ? (
+                    <div className="space-y-4">
+                      {directUpgradeModal.successMsg && (
+                        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 font-bold" data-testid="direct-upgrade-success-msg">
+                          {directUpgradeModal.successMsg}
+                        </div>
+                      )}
+                      {directUpgradeModal.error && (
+                        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-300 text-red-900 font-bold" data-testid="direct-upgrade-error-msg">
+                          {directUpgradeModal.error}
+                        </div>
+                      )}
+
+                      {directUpgradeModal.options.nextLevel ? (
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-cream-50 p-3.5 rounded-2xl border border-cream-200">
+                            <div>
+                              <span className="text-[10px] text-gray-500 block">Plan</span>
+                              <strong className="text-darkbrown-900">{directUpgradeModal.options.planName}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-gray-500 block">Upgrade To</span>
+                              <strong className="text-emerald-800">{directUpgradeModal.options.nextLevel.levelName}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-gray-500 block">Upgrade Amount</span>
+                              <strong className="font-mono text-amber-900 text-sm">
+                                ₹{Number(directUpgradeModal.options.nextLevel.upgradeAmount || 0).toLocaleString('en-IN')}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-gray-500 block">Level Benefits</span>
+                              <strong className="text-emerald-900 text-[11px]">
+                                ₹{Number(directUpgradeModal.options.nextLevel.shoppingCashBenefit || 0).toLocaleString('en-IN')} SC / {Number(directUpgradeModal.options.nextLevel.mgCoinBenefit || 0).toLocaleString('en-IN')} Coins
+                              </strong>
+                            </div>
+                          </div>
+
+                          {/* PhonePe QR & UPI Details from Admin Payment Settings */}
+                          <div className="p-4 rounded-2xl bg-purple-50/60 border border-purple-200 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-black text-purple-950">Pay via PhonePe / UPI</span>
+                              <span className="text-[10px] font-bold text-purple-800">
+                                {directUpgradeModal.options.phonePeConfig?.merchantName || 'MAGIZH SHOPPING'}
+                              </span>
+                            </div>
+
+                            {directUpgradeModal.options.phonePeConfig?.qrCodeUrl ? (
+                              <div className="flex flex-col items-center justify-center bg-white rounded-2xl border border-purple-200 p-3">
+                                <img
+                                  src={directUpgradeModal.options.phonePeConfig.qrCodeUrl}
+                                  alt="Admin PhonePe QR Code"
+                                  className="w-44 h-44 object-contain"
+                                />
+                                <span className="text-[10px] text-gray-500 mt-1">Scan using PhonePe to pay exact upgrade amount</span>
+                              </div>
+                            ) : (
+                              <div className="p-3 rounded-xl bg-white border border-purple-200 text-[11px] text-purple-900">
+                                Use the official UPI ID below in PhonePe to transfer ₹{Number(directUpgradeModal.options.nextLevel.upgradeAmount || 0).toLocaleString('en-IN')}.
+                              </div>
+                            )}
+
+                            {directUpgradeModal.options.phonePeConfig?.upiId && (
+                              <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-purple-200">
+                                <div className="min-w-0">
+                                  <span className="text-[10px] text-gray-500 block">Official PhonePe / UPI ID</span>
+                                  <strong className="font-mono text-darkbrown-900 break-all">
+                                    {directUpgradeModal.options.phonePeConfig.upiId}
+                                  </strong>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (navigator?.clipboard) {
+                                      navigator.clipboard.writeText(directUpgradeModal.options.phonePeConfig.upiId);
+                                      setCopiedField('phonepe_upi');
+                                      setTimeout(() => setCopiedField(null), 2000);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white font-black text-[11px] inline-flex items-center gap-1 shrink-0"
+                                >
+                                  {copiedField === 'phonepe_upi' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                  <span>{copiedField === 'phonepe_upi' ? 'Copied' : 'Copy UPI'}</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {directUpgradeModal.options.pendingApplication ? (
+                            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 font-bold">
+                              Application <span className="font-mono">{directUpgradeModal.options.pendingApplication.application_code}</span> for Level {directUpgradeModal.options.pendingApplication.target_level} is currently <strong>Pending Admin Approval</strong>. Duplicate submissions are prevented until reviewed.
+                            </div>
+                          ) : (
+                            <form onSubmit={handleSubmitDirectUpgrade} className="space-y-3">
+                              <div>
+                                <label className="block font-black text-darkbrown-900 mb-1">
+                                  PhonePe UTR / Transaction Reference Number *
+                                </label>
+                                <input
+                                  type="text"
+                                  required
+                                  minLength={6}
+                                  data-testid="direct-upgrade-utr-input"
+                                  value={directUpgradeModal.utr}
+                                  onChange={(e) => setDirectUpgradeModal((prev) => ({ ...prev, utr: e.target.value }))}
+                                  placeholder="Enter 12-digit PhonePe UTR / Ref ID"
+                                  className="w-full px-3.5 py-2.5 rounded-xl border border-cream-300 font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block font-black text-darkbrown-900 mb-1">
+                                  Upload PhonePe Payment Screenshot (Image File) *
+                                </label>
+                                <label className="flex items-center justify-center gap-2 p-3.5 rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 cursor-pointer font-bold text-emerald-900">
+                                  <Upload className="w-4 h-4 text-emerald-700" />
+                                  <span>{directUpgradeModal.screenshotName || 'Choose Payment Screenshot (PNG / JPG / WEBP)'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                                    className="hidden"
+                                    data-testid="direct-upgrade-screenshot-input"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (!f) return;
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        if (typeof reader.result === 'string') {
+                                          setDirectUpgradeModal((prev) => ({
+                                            ...prev,
+                                            screenshotData: reader.result as string,
+                                            screenshotName: f.name,
+                                          }));
+                                        }
+                                      };
+                                      reader.readAsDataURL(f);
+                                    }}
+                                  />
+                                </label>
+                                {directUpgradeModal.screenshotData && (
+                                  <div className="mt-2 p-2 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-center">
+                                    <img
+                                      src={directUpgradeModal.screenshotData}
+                                      alt="Payment Proof Preview"
+                                      className="max-h-36 object-contain rounded-lg"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950">
+                                <strong>Important:</strong> Your Level {directUpgradeModal.options.nextLevel.levelNumber} upgrade will remain <strong>Pending Admin Approval</strong> until Admin verifies your PhonePe UTR &amp; screenshot.
+                              </div>
+
+                              <button
+                                type="submit"
+                                data-testid="submit-direct-upgrade-btn"
+                                disabled={directUpgradeModal.submitting || !directUpgradeModal.utr.trim() || !directUpgradeModal.screenshotData}
+                                className="w-full py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 disabled:text-gray-500 text-white font-black shadow-md transition-all"
+                              >
+                                {directUpgradeModal.submitting
+                                  ? 'Submitting Direct Upgrade...'
+                                  : `Submit PhonePe Upgrade Proof (₹${Number(directUpgradeModal.options.nextLevel.upgradeAmount || 0).toLocaleString('en-IN')})`}
+                              </button>
+                            </form>
+                          )}
+                        </>
+                      ) : (
+                        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 font-bold">
+                          {directUpgradeModal.options.reason || 'No direct upgrade is currently available.'}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             )}

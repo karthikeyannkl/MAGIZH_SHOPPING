@@ -732,6 +732,9 @@ export const membershipService = {
           branch: row.branch_2 || row.branch,
           upi_id: row.upi_id_2 || row.upi_id,
           qr_code_url: row.qr_code_url_2 || row.qr_code_url,
+          phonepe_upi_id: row.phonepe_upi_id || row.upi_id_2 || row.upi_id || '',
+          phonepe_qr_url: row.phonepe_qr_url || row.qr_code_url_2 || row.qr_code_url || '',
+          phonepe_merchant_name: row.phonepe_merchant_name || row.account_holder_name_2 || row.account_holder_name || 'MAGIZH SHOPPING',
           updated_at: row.updated_at
         };
       } else {
@@ -744,6 +747,9 @@ export const membershipService = {
           branch: row.branch_1 || row.branch,
           upi_id: row.upi_id_1 || row.upi_id,
           qr_code_url: row.qr_code_url_1 || row.qr_code_url,
+          phonepe_upi_id: row.phonepe_upi_id || row.upi_id_1 || row.upi_id || '',
+          phonepe_qr_url: row.phonepe_qr_url || row.qr_code_url_1 || row.qr_code_url || '',
+          phonepe_merchant_name: row.phonepe_merchant_name || row.account_holder_name_1 || row.account_holder_name || 'MAGIZH SHOPPING',
           updated_at: row.updated_at
         };
       }
@@ -752,7 +758,10 @@ export const membershipService = {
     // Admin perspective: return full dual account configuration
     return {
       ...row,
-      primary_account: primaryAcc
+      primary_account: primaryAcc,
+      phonepe_upi_id: row.phonepe_upi_id || '',
+      phonepe_qr_url: row.phonepe_qr_url || '',
+      phonepe_merchant_name: row.phonepe_merchant_name || ''
     };
   },
 
@@ -779,6 +788,14 @@ export const membershipService = {
     const upi2 = config.upi_id_2 || '';
     const rawQr2 = config.qr_code_url_2 || '';
     const qr2 = saveBase64ImageToDisk(rawQr2, 'qr', 'QR_ACC2');
+
+    const existing = this.getPaymentConfig(false) || {};
+    const phonepeUpi = config.phonepe_upi_id !== undefined ? String(config.phonepe_upi_id || '').trim() : String(existing.phonepe_upi_id || '');
+    const rawPhonePeQr = config.phonepe_qr_url !== undefined ? config.phonepe_qr_url : (existing.phonepe_qr_url || '');
+    const phonepeQr = saveBase64ImageToDisk(rawPhonePeQr, 'qr', 'QR_PHONEPE');
+    const phonepeMerchant = config.phonepe_merchant_name !== undefined
+      ? String(config.phonepe_merchant_name || '').trim()
+      : String(existing.phonepe_merchant_name || '');
 
     // Validate that the selected primary account has all required bank fields
     if (primaryAcc === '1') {
@@ -825,6 +842,9 @@ export const membershipService = {
         branch_2 = ?,
         upi_id_2 = ?,
         qr_code_url_2 = ?,
+        phonepe_upi_id = ?,
+        phonepe_qr_url = ?,
+        phonepe_merchant_name = ?,
         updated_at = ?
       WHERE id = 1
     `, [
@@ -832,6 +852,7 @@ export const membershipService = {
       activeBank, activeHolder, activeAccNo, activeIfsc, activeBranch, activeUpi, activeQr,
       bName1, hName1, accNo1, ifsc1, branch1, upi1, qr1,
       bName2, hName2, accNo2, ifsc2, branch2, upi2, qr2,
+      phonepeUpi, phonepeQr, phonepeMerchant,
       nowIso
     ]);
 

@@ -121,7 +121,14 @@ export function initMgMembershipSchema() {
     db.run(sql18);
   }
 
+  const migration019Path = path.join(__dirname, '..', '..', 'migrations', '019_continuous_commission_notifications_and_direct_upgrade.sql');
+  if (fs.existsSync(migration019Path)) {
+    const sql19 = fs.readFileSync(migration019Path, 'utf8');
+    db.run(sql19);
+  }
+
   applyV4AdditiveColumnsAndMultiMobileSupport(db);
+  applyV612PhonePePaymentConfigColumns(db);
   seedDefaultMgLevels(db);
   seedDefaultMgRootSponsor(db);
   seedDefaultMgPaymentConfig(db);
@@ -136,7 +143,25 @@ export function initMgMembershipSchema() {
   applyPermanentCompanyRootColumnsAndRecord(db);
 
   persistDatabase();
-  console.log('[MG Integration] Unified MG Membership schema (001–017 Permanent Company Root MG786369, 13-Field Identity Lock & 4-Ledger Append-Only Triggers) initialized & verified on magizh.sqlite.');
+  console.log('[MG Integration] Unified MG Membership schema (001–019 Continuous Commission Notifications & Direct PhonePe Upgrades) initialized & verified on magizh.sqlite.');
+}
+
+function applyV612PhonePePaymentConfigColumns(db) {
+  try {
+    const info = db.exec('PRAGMA table_info(mg_admin_payment_config)');
+    const cols = new Set((info[0]?.values || []).map((r) => String(r[1] || '').toLowerCase()));
+    if (!cols.has('phonepe_upi_id')) {
+      db.run("ALTER TABLE mg_admin_payment_config ADD COLUMN phonepe_upi_id TEXT DEFAULT ''");
+    }
+    if (!cols.has('phonepe_qr_url')) {
+      db.run("ALTER TABLE mg_admin_payment_config ADD COLUMN phonepe_qr_url TEXT DEFAULT ''");
+    }
+    if (!cols.has('phonepe_merchant_name')) {
+      db.run("ALTER TABLE mg_admin_payment_config ADD COLUMN phonepe_merchant_name TEXT DEFAULT ''");
+    }
+  } catch (err) {
+    console.warn('[MG Schema] Additive PhonePe payment config column check skipped:', err.message);
+  }
 }
 
 function seedDefaultMgLevels(db) {

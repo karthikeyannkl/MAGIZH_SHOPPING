@@ -1177,18 +1177,17 @@ export const mgMultiPlanService = {
         } catch (_) {}
       }
 
-      // 6. Plan-Wise Referral Attribution (ONE canonical sponsor chain, ZERO commission multiplication!)
-      const sponsorToUse = enr.sponsor_id || member.sponsor_id;
-      if (sponsorToUse) {
-        referralResult = this.distributePlanReferralAttribution(
-          enr.enrollment_id,
-          plan.plan_id,
-          cleanMemberId,
-          sponsorToUse,
-          snap,
-          { skipPersist: true }
-        );
-      }
+      // 6. Plan-Wise Referral Attribution (ONE canonical sponsor chain, U1-U5, ZERO commission multiplication!)
+      // Always execute even when sponsor_id is NULL so unallocated company portions route cleanly to MG786369.
+      const sponsorToUse = enr.sponsor_id || member.sponsor_id || null;
+      referralResult = this.distributePlanReferralAttribution(
+        enr.enrollment_id,
+        plan.plan_id,
+        cleanMemberId,
+        sponsorToUse,
+        snap,
+        { skipPersist: true }
+      );
 
       db.run('COMMIT');
       persistDatabase();
@@ -1666,6 +1665,212 @@ export const mgMultiPlanService = {
     return null;
   },
 
+  // =========================================================================
+  // 5A. UNIFIED 5-UPLINE (U1–U5) CONTINUOUS COMMISSION ENGINE & SHORT TAMIL ALERTS
+  //     - Level 1 Activation: Existing L1 rules across U1–U5 (NO stop condition)
+  //     - Level 2–7 Upgrades: Strict Continuous Eligibility Stop Condition U1→U5
+  //       (upline must be ACTIVE, same Plan active, AND current_level >= targetLevel).
+  //       At first ineligible upline Uk, STOP immediately; allocate Uk..U5 to MG786369
+  //       and notify ALL affected unpaid uplines including Uk (Uk..U5) in Tamil.
+  // =========================================================================
+  buildBlockingCommissionTamilMessage(blockingMemberId) {
+    const cleanBlocking = String(blockingMemberId || '').trim().toUpperCase();
+    return `Member ID ${cleanBlocking} இன்னும் Upgrade செய்யவில்லை. அதனால் உங்களுக்கு Referral Commission வரவில்லை. தயவுசெய்து Upgrade செய்யுங்கள்.`;
+  },
+
+  resolveFiveUplineChain(downlineMemberId, directSponsorId = null, planId = null) {
+    const db = getDb();
+    if (!db) return [];
+    const cleanDownline = String(downlineMemberId || '').trim().toUpperCase();
+    const visited = new Set([cleanDownline]);
+    let cursor = directSponsorId ? String(directSponsorId).trim().toUpperCase() : null;
+
+    if (!cursor && cleanDownline) {
+      const mRes = db.exec('SELECT sponsor_id FROM mg_members WHERE UPPER(member_id) = ?', [cleanDownline]);
+      cursor = mRes[0]?.values?.[0]?.[0] ? String(mRes[0].values[0][0]).trim().toUpperCase() : null;
+    }
+
+    const chain = [];
+    for (let pos = 1; pos <= 5; pos++) {
+      if (!cursor || visited.has(cursor)) {
+        chain.push({ position: pos, exists: false, memberId: null, isSystemRoot: false });
+        cursor = null;
+        continue;
+      }
+      visited.add(cursor);
+
+      if (cursor === COMPANY_MEMBER_ID || cursor === 'MG00000') {
+        chain.push({
+          position: pos,
+          exists: true,
+          id: cursor,
+          memberId: cursor,
+          name: cursor === COMPANY_MEMBER_ID ? 'MAGIZH SHOPPING' : 'System Root',
+          sponsorId: null,
+          membershipStatus: 'COMPANY',
+          mgLevel: 0,
+          planEnrollment: null,
+          planCurrentLevel: 0,
+          isSystemRoot: true,
+        });
+        cursor = null;
+        continue;
+      }
+
+      const uRes = db.exec(
+        'SELECT COALESCE(id, shopping_user_id, member_id), member_id, name, sponsor_id, membership_status, COALESCE(mg_level, 1) FROM mg_members WHERE UPPER(member_id) = ?',
+        [cursor]
+      );
+      if (!uRes[0] || !uRes[0].values[0]) {
+        chain.push({ position: pos, exists: false, memberId: null, isSystemRoot: false });
+        cursor = null;
+        continue;
+      }
+
+      const [id, memberId, name, nextSponsorId, membershipStatus, mgLevel] = uRes[0].values[0];
+      const upperMid = String(memberId).trim().toUpperCase();
+      let planEnrollment = null;
+      if (planId) {
+        planEnrollment = rowToObj(
+          db.exec(
+            'SELECT enrollment_id, enrollment_status, COALESCE(current_level, 1) AS current_level FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? ORDER BY created_at DESC LIMIT 1',
+            [upperMid, planId]
+          ),
+          0
+        );
+      }
+
+      chain.push({
+        position: pos,
+        exists: true,
+        id,
+        memberId: upperMid,
+        name,
+        sponsorId: nextSponsorId ? String(nextSponsorId).trim().toUpperCase() : null,
+        membershipStatus,
+        mgLevel: Number(mgLevel || 1),
+        planEnrollment,
+        planCurrentLevel: planEnrollment ? Number(planEnrollment.current_level || 1) : 0,
+        isSystemRoot: false,
+      });
+
+      cursor = nextSponsorId ? String(nextSponsorId).trim().toUpperCase() : null;
+    }
+
+    return chain;
+  },
+
+  recordBlockingCommissionNotifications({
+    sourceEventId,
+    sourceEventType,
+    planId,
+    upgradeLevel,
+    triggerMemberId,
+    blockingMemberId,
+    blockingPosition,
+    affectedUplines = [],
+    createdAt = new Date().toISOString(),
+  }) {
+    const db = getDb();
+    if (!db || !blockingMemberId) return [];
+    const cleanBlocking = String(blockingMemberId).trim().toUpperCase();
+    if (!cleanBlocking || cleanBlocking === COMPANY_MEMBER_ID || cleanBlocking === 'MG00000') return [];
+
+    const message = this.buildBlockingCommissionTamilMessage(cleanBlocking);
+    const created = [];
+
+    for (const u of affectedUplines) {
+      if (!u || !u.exists || u.isSystemRoot || !u.memberId) continue;
+      const recipientMid = String(u.memberId).trim().toUpperCase();
+      if (recipientMid === COMPANY_MEMBER_ID || recipientMid === 'MG00000') continue;
+
+      // Single deduplicated notification per (upgrade event, recipient member) even when
+      // both Plan Referral and Level Upgrade Shopping Cash engines process the same event.
+      const idemKey = `COMM-BLOCK:${String(sourceEventId)}:${recipientMid}`;
+      db.run(`
+        INSERT OR IGNORE INTO mg_referral_commission_notifications (
+          idempotency_key, source_event_id, source_event_type,
+          recipient_member_id, blocking_member_id, trigger_member_id,
+          plan_id, upgrade_level, upline_position, blocking_upline_position,
+          message, is_read, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      `, [
+        idemKey,
+        String(sourceEventId),
+        String(sourceEventType || 'LEVEL_UPGRADE'),
+        recipientMid,
+        cleanBlocking,
+        String(triggerMemberId || '').trim().toUpperCase(),
+        planId || null,
+        Number(upgradeLevel || 2),
+        Number(u.position || 1),
+        Number(blockingPosition || 1),
+        message,
+        createdAt,
+      ]);
+
+      created.push({
+        recipientMemberId: recipientMid,
+        uplinePosition: Number(u.position || 1),
+        blockingMemberId: cleanBlocking,
+        blockingPosition: Number(blockingPosition || 1),
+        message,
+      });
+    }
+
+    return created;
+  },
+
+  getMemberCommissionNotifications(memberId, { unreadOnly = false, limit = 50 } = {}) {
+    const db = getDb();
+    if (!db || !memberId) return { notifications: [], unreadCount: 0 };
+    const cleanMid = String(memberId).trim().toUpperCase();
+    const lim = Math.max(1, Math.min(200, Number(limit) || 50));
+    const whereRead = unreadOnly ? ' AND is_read = 0' : '';
+    const notifications = rowsToArray(
+      db.exec(
+        `SELECT n.*, p.plan_name
+         FROM mg_referral_commission_notifications n
+         LEFT JOIN mg_membership_plans p ON p.plan_id = n.plan_id
+         WHERE UPPER(n.recipient_member_id) = ?${whereRead}
+         ORDER BY n.notification_id DESC
+         LIMIT ?`,
+        [cleanMid, lim]
+      )
+    );
+    const unreadCount = Number(
+      db.exec(
+        'SELECT COUNT(*) FROM mg_referral_commission_notifications WHERE UPPER(recipient_member_id) = ? AND is_read = 0',
+        [cleanMid]
+      )[0]?.values?.[0]?.[0] || 0
+    );
+    return { notifications, unreadCount };
+  },
+
+  markCommissionNotificationsRead(memberId, notificationIds = []) {
+    const db = getDb();
+    if (!db || !memberId) return { updated: 0 };
+    const cleanMid = String(memberId).trim().toUpperCase();
+    const nowIso = new Date().toISOString();
+    if (Array.isArray(notificationIds) && notificationIds.length > 0) {
+      const cleanIds = notificationIds.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0);
+      if (cleanIds.length > 0) {
+        const ph = cleanIds.map(() => '?').join(',');
+        db.run(
+          `UPDATE mg_referral_commission_notifications SET is_read = 1, read_at = ? WHERE UPPER(recipient_member_id) = ? AND notification_id IN (${ph})`,
+          [nowIso, cleanMid, ...cleanIds]
+        );
+      }
+    } else {
+      db.run(
+        'UPDATE mg_referral_commission_notifications SET is_read = 1, read_at = ? WHERE UPPER(recipient_member_id) = ? AND is_read = 0',
+        [nowIso, cleanMid]
+      );
+    }
+    persistDatabase();
+    return { success: true, unreadCount: this.getMemberCommissionNotifications(cleanMid, { unreadOnly: true }).unreadCount };
+  },
+
   distributeLevelMatchedReferralIncome({
     sourceEventId,
     sourceEventType = 'PLAN_ENROLLMENT_ACTIVATION',
@@ -1678,7 +1883,7 @@ export const mgMultiPlanService = {
     skipPersist = false,
   }) {
     const db = getDb();
-    if (!db) return { distributed: [], companyRouted: null };
+    if (!db) return { distributed: [], companyRouted: null, notificationsSent: [] };
 
     const lvl = Math.max(1, Math.min(7, Number(targetLevel) || 1));
     const cleanDownline = String(downlineMemberId || '').trim().toUpperCase();
@@ -1699,195 +1904,291 @@ export const mgMultiPlanService = {
       ? Number(eligibleBaseAmountOverride)
       : (planId === ORIGINAL_STARTER_PLAN_ID ? 1000.0 : joiningAmt);
 
-    // Resolve approved percentage & amount strictly for THIS (planId, targetLevel)
-    const enabled = Boolean(planFiveCfg[`l${lvl}_enabled`]);
-    const percent = Number(planFiveCfg[`l${lvl}_percent`] ?? 0);
-    const configuredFlatAmt = Number(planFiveCfg[`l${lvl}_amount`] ?? 0);
-    const calculatedAmount = enabled && percent > 0 && eligibleBaseAmount > 0
-      ? Math.round(((eligibleBaseAmount * percent) / 100) * 100) / 100
-      : (enabled && configuredFlatAmt > 0 ? Math.round(configuredFlatAmt * 100) / 100 : 0);
-
     const nowIso = new Date().toISOString();
     const eventIdemKey = `PLAN-LVL-REF:${planId}:L${lvl}:${sourceEventId}`;
+    const isUpgradeEvent = lvl >= 2 || String(sourceEventType || '').toUpperCase().includes('UPGRADE');
 
-    // Strict event-level idempotency: never credit the same (plan, level, event) twice or to multiple sponsors!
+    // Strict event-level idempotency: never credit the same (plan, level, event) twice!
     const existingGlobalLock = db.exec(
       'SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?',
       [eventIdemKey]
     );
     if (existingGlobalLock[0] && existingGlobalLock[0].values[0]) {
-      return { sourceEnrollmentId: sourceEventId, planId, eligibleBaseAmount, payoutEnabled, distributed: [], companyRouted: null, duplicatePrevented: true };
+      return {
+        sourceEnrollmentId: sourceEventId,
+        planId,
+        targetLevel: lvl,
+        eligibleBaseAmount,
+        payoutEnabled,
+        distributed: [],
+        companyRouted: null,
+        notificationsSent: [],
+        duplicatePrevented: true,
+      };
     }
 
     const existingCompLock = db.exec(
-      'SELECT entry_id FROM mg_company_referral_ledger WHERE idempotency_key = ?',
+      isUpgradeEvent
+        ? 'SELECT entry_id FROM mg_company_upgrade_ledger WHERE idempotency_key = ?'
+        : 'SELECT entry_id FROM mg_company_referral_ledger WHERE idempotency_key = ?',
       [eventIdemKey]
     );
     if (existingCompLock[0] && existingCompLock[0].values[0]) {
-      return { sourceEnrollmentId: sourceEventId, planId, eligibleBaseAmount, payoutEnabled, distributed: [], companyRouted: null, duplicatePrevented: true };
+      return {
+        sourceEnrollmentId: sourceEventId,
+        planId,
+        targetLevel: lvl,
+        eligibleBaseAmount,
+        payoutEnabled,
+        distributed: [],
+        companyRouted: null,
+        notificationsSent: [],
+        duplicatePrevented: true,
+      };
     }
 
-    // Locate ONLY the single matching-level Sponsor (exact hop === lvl)
-    const matchedSponsor = this.resolveUplineSponsorAtLevel(cleanDownline, directSponsorId, lvl);
+    // Resolve all 5 uplines U1 -> U5 from the canonical referral chain
+    const uplineChain = this.resolveFiveUplineChain(cleanDownline, directSponsorId, planId);
     const distributed = [];
     let companyRouted = null;
+    let notificationsSent = [];
 
-    if (!payoutEnabled || calculatedAmount <= 0) {
-      if (matchedSponsor) {
-        const fiveIdemKey = `PLAN-5LVL:${sourceEventId}:${matchedSponsor.memberId}:L${lvl}`;
-        db.run(`
-          INSERT OR IGNORE INTO mg_five_level_referral_ledger (
-            idempotency_key, source_event_id, source_event_type, plan_id,
-            source_member_id, beneficiary_member_id, referral_level,
-            base_amount, commission_rate_percent, commission_amount,
-            wallet_type, commission_status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WITHDRAWAL_CASH', ?, ?)
-        `, [
-          fiveIdemKey, sourceEventId, sourceEventType, planId, cleanDownline, matchedSponsor.memberId, lvl,
-          eligibleBaseAmount, percent, calculatedAmount,
-          calculatedAmount <= 0 ? 'SKIPPED_ZERO_RATE' : 'TRACKED',
-          nowIso
-        ]);
+    // Precompute Admin-configured U1..U5 enabled rates & amounts for this Plan
+    const tierSpecs = [1, 2, 3, 4, 5].map((pos) => {
+      const enabled = Boolean(planFiveCfg[`l${pos}_enabled`]);
+      const percent = Number(planFiveCfg[`l${pos}_percent`] ?? 0);
+      const configuredFlatAmt = Number(planFiveCfg[`l${pos}_amount`] ?? 0);
+      // On Level 2-7 upgrades use percentage of upgrade amount; on Level 1 activation use percentage or flat fallback
+      const amount = enabled && percent > 0 && eligibleBaseAmount > 0
+        ? Math.round(((eligibleBaseAmount * percent) / 100) * 100) / 100
+        : (!isUpgradeEvent && enabled && configuredFlatAmt > 0 ? Math.round(configuredFlatAmt * 100) / 100 : 0);
+      return { position: pos, enabled, percent, amount };
+    });
+
+    const totalConfiguredAmount = Math.round(tierSpecs.reduce((sum, t) => sum + t.amount, 0) * 100) / 100;
+
+    // If payouts are disabled for this Plan (e.g., Elite with payout_enabled = 0) or all tiers are ₹0,
+    // preserve exact DB behavior: track audit rows without crediting wallets or routing company payouts.
+    if (!payoutEnabled || totalConfiguredAmount <= 0) {
+      for (const spec of tierSpecs) {
+        const upline = uplineChain[spec.position - 1];
+        if (upline && upline.exists && !upline.isSystemRoot) {
+          const fiveIdemKey = `PLAN-5LVL:${sourceEventId}:${upline.memberId}:U${spec.position}:L${lvl}`;
+          db.run(`
+            INSERT OR IGNORE INTO mg_five_level_referral_ledger (
+              idempotency_key, source_event_id, source_event_type, plan_id,
+              source_member_id, beneficiary_member_id, referral_level,
+              base_amount, commission_rate_percent, commission_amount,
+              wallet_type, commission_status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WITHDRAWAL_CASH', ?, ?)
+          `, [
+            fiveIdemKey, sourceEventId, sourceEventType, planId, cleanDownline, upline.memberId, spec.position,
+            eligibleBaseAmount, spec.percent, spec.amount,
+            spec.amount <= 0 ? 'SKIPPED_ZERO_RATE' : 'TRACKED',
+            nowIso
+          ]);
+        }
       }
       if (!skipPersist) persistDatabase();
-      return { sourceEnrollmentId: sourceEventId, planId, eligibleBaseAmount, payoutEnabled, distributed, companyRouted, duplicatePrevented: false };
-    }
-
-    // Evaluate Same-Plan Eligibility for the single matching-level Sponsor
-    let sponsorEligible = false;
-    let ineligibilityReason = '';
-
-    if (!matchedSponsor) {
-      ineligibilityReason = `No Level ${lvl} upline sponsor exists for ${cleanDownline}`;
-    } else if (matchedSponsor.memberId === 'MG00000' || matchedSponsor.memberId === COMPANY_MEMBER_ID) {
-      ineligibilityReason = `Level ${lvl} sponsor (${matchedSponsor.memberId}) is a reserved System/Company root account`;
-    } else if (matchedSponsor.membershipStatus !== 'ACTIVE') {
-      ineligibilityReason = `Level ${lvl} sponsor (${matchedSponsor.memberId}) membership is not ACTIVE (${matchedSponsor.membershipStatus})`;
-    } else {
-      const spPlanEnr = rowToObj(
-        db.exec(
-          'SELECT enrollment_id, enrollment_status, current_level FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? ORDER BY created_at DESC LIMIT 1',
-          [matchedSponsor.memberId, planId]
-        ),
-        0
-      );
-
-      if (!spPlanEnr) {
-        ineligibilityReason = `Level ${lvl} sponsor (${matchedSponsor.memberId}) has not activated ${planName} (${planCode})`;
-      } else if (spPlanEnr.enrollment_status === 'EXPIRED') {
-        ineligibilityReason = `Level ${lvl} sponsor (${matchedSponsor.memberId}) enrollment in ${planName} is EXPIRED`;
-      } else if (spPlanEnr.enrollment_status !== 'ACTIVE' && spPlanEnr.enrollment_status !== 'GRACE_PERIOD') {
-        ineligibilityReason = `Level ${lvl} sponsor (${matchedSponsor.memberId}) enrollment in ${planName} is ${spPlanEnr.enrollment_status}`;
-      } else {
-        sponsorEligible = true;
-      }
-    }
-
-    if (sponsorEligible && matchedSponsor) {
-      // A. SAME-PLAN ELIGIBLE MATCHING-LEVEL SPONSOR: Credit atomically & idempotently!
-      db.run(`
-        INSERT INTO mg_plan_financial_idempotency (
-          idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
-        ) VALUES (?, 'PLAN_REFERRAL_COMMISSION', ?, ?, ?, ?, ?)
-      `, [eventIdemKey, matchedSponsor.memberId, planId, String(sourceEventId), calculatedAmount, nowIso]);
-
-      const fiveIdemKey = `PLAN-5LVL:${sourceEventId}:${matchedSponsor.memberId}:L${lvl}`;
-      db.run(`
-        INSERT OR IGNORE INTO mg_five_level_referral_ledger (
-          idempotency_key, source_event_id, source_event_type, plan_id,
-          source_member_id, beneficiary_member_id, referral_level,
-          base_amount, commission_rate_percent, commission_amount,
-          wallet_type, commission_status, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WITHDRAWAL_CASH', 'CREDITED', ?)
-      `, [
-        fiveIdemKey, sourceEventId, sourceEventType, planId, cleanDownline, matchedSponsor.memberId, lvl,
-        eligibleBaseAmount, percent, calculatedAmount, nowIso
-      ]);
-
-      if (lvl <= 4) {
-        db.run(`
-          INSERT OR IGNORE INTO mg_plan_referral_attributions (
-            source_enrollment_id, plan_id, new_member_id, beneficiary_member_id,
-            referral_tier, commission_amount, commission_status, wallet_tx_ref, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'CREDITED', ?, ?)
-        `, [String(sourceEventId), planId, cleanDownline, matchedSponsor.memberId, lvl, calculatedAmount, eventIdemKey, nowIso]);
-      }
-
-      db.run(`
-        INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
-        VALUES (?, ?, 0.0, 0.0, ?, ?, ?)
-        ON CONFLICT(member_id) DO UPDATE SET
-          withdrawal_cash_balance = withdrawal_cash_balance + ?,
-          lifetime_earnings = lifetime_earnings + ?,
-          updated_at = ?
-      `, [matchedSponsor.id, matchedSponsor.memberId, calculatedAmount, calculatedAmount, nowIso, calculatedAmount, calculatedAmount, nowIso]);
-
-      const balRes = db.exec('SELECT withdrawal_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [matchedSponsor.memberId]);
-      const balAfter = Number(balRes[0]?.values?.[0]?.[0] || calculatedAmount);
-
-      db.run(`
-        INSERT INTO mg_unified_wallet_transactions (
-          member_id, wallet_type, type, category, amount, balance_after,
-          reference_id, description, plan_id, created_at
-        ) VALUES (?, 'WITHDRAWAL_CASH', 'CREDIT', 'PLAN_REFERRAL_INCOME', ?, ?, ?, ?, ?, ?)
-      `, [
-        matchedSponsor.memberId, calculatedAmount, balAfter, String(sourceEventId),
-        `[${planName}] Level ${lvl} (${percent}% of ₹${eligibleBaseAmount}) Referral Income from ${cleanDownline}`,
+      return {
+        sourceEnrollmentId: sourceEventId,
         planId,
-        nowIso
-      ]);
+        targetLevel: lvl,
+        eligibleBaseAmount,
+        payoutEnabled,
+        distributed,
+        companyRouted,
+        notificationsSent,
+        duplicatePrevented: false,
+      };
+    }
 
-      distributed.push({
-        level: lvl,
-        tier: lvl,
-        beneficiary: matchedSponsor.memberId,
-        name: matchedSponsor.name,
-        percent,
-        baseAmount: eligibleBaseAmount,
-        calculatedAmount,
-        amount: calculatedAmount,
-        status: 'CREDITED',
-        routedToCompany: false,
-      });
-    } else {
-      // B. SPONSOR NOT ELIGIBLE FOR THIS PLAN/LEVEL -> Sponsor receives ZERO;
-      //    Route corresponding unallocated referral income atomically to Company Account MG786369!
-      db.run(`
-        INSERT INTO mg_plan_financial_idempotency (
-          idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
-        ) VALUES (?, 'COMPANY_ROUTED_REFERRAL', ?, ?, ?, ?, ?)
-      `, [eventIdemKey, COMPANY_MEMBER_ID, planId, String(sourceEventId), calculatedAmount, nowIso]);
+    // Apply Continuous Eligibility Stop Condition ONLY for Level 2–7 upgrades (NEVER for Level 1 Activation!)
+    const applyContinuousStop = isUpgradeEvent && lvl >= 2;
+    let chainStopped = false;
+    let blockingMemberId = null;
+    let blockingPosition = null;
+    let blockingReason = '';
+    const affectedUnpaidUplines = [];
+    const companyPortions = [];
 
-      if (matchedSponsor && matchedSponsor.memberId !== 'MG00000' && matchedSponsor.memberId !== COMPANY_MEMBER_ID) {
-        const fiveIdemKey = `PLAN-5LVL:${sourceEventId}:${matchedSponsor.memberId}:L${lvl}`;
+    for (const spec of tierSpecs) {
+      const pos = spec.position;
+      const upline = uplineChain[pos - 1] || { position: pos, exists: false, memberId: null, isSystemRoot: false };
+
+      let isEligible = false;
+      let reason = '';
+
+      if (applyContinuousStop && chainStopped) {
+        isEligible = false;
+        reason = `Stopped at U${blockingPosition}${blockingMemberId ? ` (${blockingMemberId})` : ''}: ${blockingReason}`;
+      } else if (!upline.exists || !upline.memberId) {
+        reason = `No U${pos} upline sponsor exists for ${cleanDownline}`;
+      } else if (upline.isSystemRoot || upline.memberId === 'MG00000' || upline.memberId === COMPANY_MEMBER_ID) {
+        reason = `U${pos} sponsor (${upline.memberId}) is a reserved System/Company root account`;
+      } else if (upline.membershipStatus !== 'ACTIVE') {
+        reason = `U${pos} sponsor (${upline.memberId}) membership is not ACTIVE (${upline.membershipStatus})`;
+      } else if (!upline.planEnrollment) {
+        reason = `U${pos} sponsor (${upline.memberId}) has not activated ${planName} (${planCode})`;
+      } else if (upline.planEnrollment.enrollment_status === 'EXPIRED') {
+        reason = `U${pos} sponsor (${upline.memberId}) enrollment in ${planName} is EXPIRED`;
+      } else if (
+        upline.planEnrollment.enrollment_status !== 'ACTIVE' &&
+        upline.planEnrollment.enrollment_status !== 'GRACE_PERIOD'
+      ) {
+        reason = `U${pos} sponsor (${upline.memberId}) enrollment in ${planName} is ${upline.planEnrollment.enrollment_status}`;
+      } else if (applyContinuousStop && Number(upline.planCurrentLevel || 0) < lvl) {
+        reason = `U${pos} sponsor (${upline.memberId}) is at Level ${upline.planCurrentLevel || 0}, below required Level ${lvl} in ${planName}`;
+      } else {
+        isEligible = true;
+      }
+
+      if (applyContinuousStop && !isEligible && !chainStopped) {
+        chainStopped = true;
+        blockingPosition = pos;
+        blockingMemberId = upline.exists && !upline.isSystemRoot ? upline.memberId : null;
+        blockingReason = reason;
+      }
+
+      if (applyContinuousStop && chainStopped && upline.exists && !upline.isSystemRoot) {
+        affectedUnpaidUplines.push(upline);
+      }
+
+      if (spec.amount <= 0) {
+        continue;
+      }
+
+      if (isEligible) {
+        const posIdemKey = `${eventIdemKey}:U${pos}`;
+        const fiveIdemKey = `PLAN-5LVL:${sourceEventId}:${upline.memberId}:U${pos}:L${lvl}`;
         db.run(`
           INSERT OR IGNORE INTO mg_five_level_referral_ledger (
             idempotency_key, source_event_id, source_event_type, plan_id,
             source_member_id, beneficiary_member_id, referral_level,
             base_amount, commission_rate_percent, commission_amount,
             wallet_type, commission_status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 'WITHDRAWAL_CASH', 'ROUTED_TO_COMPANY', ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'WITHDRAWAL_CASH', 'CREDITED', ?)
         `, [
-          fiveIdemKey, sourceEventId, sourceEventType, planId, cleanDownline, matchedSponsor.memberId, lvl,
-          eligibleBaseAmount, percent, nowIso
+          fiveIdemKey, sourceEventId, sourceEventType, planId, cleanDownline, upline.memberId, pos,
+          eligibleBaseAmount, spec.percent, spec.amount, nowIso
         ]);
-      }
 
-      const isUpgradeEvent = String(sourceEventType || '').toUpperCase().includes('UPGRADE');
+        if (pos <= 4) {
+          db.run(`
+            INSERT OR IGNORE INTO mg_plan_referral_attributions (
+              source_enrollment_id, plan_id, new_member_id, beneficiary_member_id,
+              referral_tier, commission_amount, commission_status, wallet_tx_ref, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'CREDITED', ?, ?)
+          `, [String(sourceEventId), planId, cleanDownline, upline.memberId, pos, spec.amount, posIdemKey, nowIso]);
+        }
+
+        db.run(`
+          INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+          VALUES (?, ?, 0.0, 0.0, ?, ?, ?)
+          ON CONFLICT(member_id) DO UPDATE SET
+            withdrawal_cash_balance = withdrawal_cash_balance + ?,
+            lifetime_earnings = lifetime_earnings + ?,
+            updated_at = ?
+        `, [upline.id, upline.memberId, spec.amount, spec.amount, nowIso, spec.amount, spec.amount, nowIso]);
+
+        const balRes = db.exec('SELECT withdrawal_cash_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [upline.memberId]);
+        const balAfter = Number(balRes[0]?.values?.[0]?.[0] || spec.amount);
+
+        db.run(`
+          INSERT INTO mg_unified_wallet_transactions (
+            member_id, wallet_type, type, category, amount, balance_after,
+            reference_id, description, plan_id, created_at
+          ) VALUES (?, 'WITHDRAWAL_CASH', 'CREDIT', 'PLAN_REFERRAL_INCOME', ?, ?, ?, ?, ?, ?)
+        `, [
+          upline.memberId, spec.amount, balAfter, String(sourceEventId),
+          `[${planName}] U${pos} (${spec.percent}% of ₹${eligibleBaseAmount}) ${isUpgradeEvent ? `Level ${lvl} Upgrade ` : ''}Referral Income from ${cleanDownline}`,
+          planId,
+          nowIso
+        ]);
+
+        distributed.push({
+          position: pos,
+          level: pos,
+          tier: pos,
+          targetLevel: lvl,
+          beneficiary: upline.memberId,
+          name: upline.name,
+          percent: spec.percent,
+          baseAmount: eligibleBaseAmount,
+          calculatedAmount: spec.amount,
+          amount: spec.amount,
+          status: 'CREDITED',
+          routedToCompany: false,
+        });
+      } else {
+        if (upline.exists && !upline.isSystemRoot) {
+          const fiveIdemKey = `PLAN-5LVL:${sourceEventId}:${upline.memberId}:U${pos}:L${lvl}`;
+          db.run(`
+            INSERT OR IGNORE INTO mg_five_level_referral_ledger (
+              idempotency_key, source_event_id, source_event_type, plan_id,
+              source_member_id, beneficiary_member_id, referral_level,
+              base_amount, commission_rate_percent, commission_amount,
+              wallet_type, commission_status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 'WITHDRAWAL_CASH', ?, ?)
+          `, [
+            fiveIdemKey, sourceEventId, sourceEventType, planId, cleanDownline, upline.memberId, pos,
+            eligibleBaseAmount, spec.percent,
+            applyContinuousStop && chainStopped ? 'STOPPED_ROUTED_TO_COMPANY' : 'ROUTED_TO_COMPANY',
+            nowIso
+          ]);
+        }
+
+        companyPortions.push({
+          position: pos,
+          percent: spec.percent,
+          amount: spec.amount,
+          ineligibleSponsor: upline.exists ? upline.memberId : null,
+          reason,
+        });
+      }
+    }
+
+    // Record event-level idempotency lock
+    const paidTotal = Math.round(distributed.reduce((s, d) => s + Number(d.amount || 0), 0) * 100) / 100;
+    const companyTotal = Math.round(companyPortions.reduce((s, c) => s + Number(c.amount || 0), 0) * 100) / 100;
+    const companyTotalPct = Math.round(companyPortions.reduce((s, c) => s + Number(c.percent || 0), 0) * 100) / 100;
+
+    db.run(`
+      INSERT INTO mg_plan_financial_idempotency (
+        idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, [
+      eventIdemKey,
+      companyTotal > 0 && paidTotal === 0 ? 'COMPANY_ROUTED_REFERRAL' : 'PLAN_REFERRAL_COMMISSION',
+      paidTotal > 0 ? distributed[0].beneficiary : COMPANY_MEMBER_ID,
+      planId,
+      String(sourceEventId),
+      Math.round((paidTotal + companyTotal) * 100) / 100,
+      nowIso
+    ]);
+
+    // Route all unallocated/stopped amounts atomically to Company Account MG786369 (NEVER held for future release!)
+    if (companyTotal > 0) {
+      const posSummary = companyPortions.map((c) => `U${c.position}(${c.percent}%=₹${c.amount})`).join(', ');
+      const primaryIneligibleSponsor = blockingMemberId || companyPortions.find((c) => c.ineligibleSponsor)?.ineligibleSponsor || null;
+      const consolidatedReason = applyContinuousStop && chainStopped
+        ? `Continuous Eligibility Stopped at U${blockingPosition}${blockingMemberId ? ` (${blockingMemberId})` : ''}: ${blockingReason}. Allocated [${posSummary}] to MG786369.`
+        : `Unallocated L${lvl} Referral Positions [${posSummary}] routed to MG786369 (${companyPortions[0]?.reason || 'Ineligible upline'}).`;
+
       const compRes = isUpgradeEvent
         ? mgCompanyAndExpiryService.recordCompanyRoutedUpgradeAllocation({
             sourceTxId: String(sourceEventId),
             sourceEventType,
             downlineMemberId: cleanDownline,
-            ineligibleSponsorId: matchedSponsor ? matchedSponsor.memberId : null,
+            ineligibleSponsorId: primaryIneligibleSponsor,
             planId,
             planCode,
             planName,
             targetLevel: lvl,
             eligibleBaseAmount,
-            commissionPercent: percent,
-            amount: calculatedAmount,
-            routingReason: ineligibilityReason,
+            commissionPercent: companyTotalPct,
+            amount: companyTotal,
+            routingReason: consolidatedReason,
             idempotencyKey: eventIdemKey,
             createdAt: nowIso,
             inTransaction: true,
@@ -1896,15 +2197,15 @@ export const mgMultiPlanService = {
             sourceTxId: String(sourceEventId),
             sourceEventType,
             downlineMemberId: cleanDownline,
-            ineligibleSponsorId: matchedSponsor ? matchedSponsor.memberId : null,
+            ineligibleSponsorId: primaryIneligibleSponsor,
             planId,
             planCode,
             planName,
             referralLevel: lvl,
             eligibleBaseAmount,
-            commissionPercent: percent,
-            amount: calculatedAmount,
-            routingReason: ineligibilityReason,
+            commissionPercent: companyTotalPct,
+            amount: companyTotal,
+            routingReason: consolidatedReason,
             idempotencyKey: eventIdemKey,
             createdAt: nowIso,
             inTransaction: true,
@@ -1912,28 +2213,63 @@ export const mgMultiPlanService = {
 
       companyRouted = compRes?.entry || {
         companyMemberId: COMPANY_MEMBER_ID,
-        amount: calculatedAmount,
+        amount: companyTotal,
+        percent: companyTotalPct,
         level: lvl,
-        routingReason: ineligibilityReason,
+        blockingMemberId,
+        blockingPosition,
+        positions: companyPortions.map((c) => c.position),
+        routingReason: consolidatedReason,
       };
 
       distributed.push({
         level: lvl,
-        tier: lvl,
+        tier: companyPortions[0]?.position || lvl,
+        positions: companyPortions.map((c) => c.position),
         beneficiary: COMPANY_MEMBER_ID,
-        ineligibleSponsor: matchedSponsor ? matchedSponsor.memberId : null,
-        percent,
+        ineligibleSponsor: primaryIneligibleSponsor,
+        blockingMemberId,
+        blockingPosition,
+        percent: companyTotalPct,
         baseAmount: eligibleBaseAmount,
-        calculatedAmount,
-        amount: calculatedAmount,
-        status: 'ROUTED_TO_COMPANY',
+        calculatedAmount: companyTotal,
+        amount: companyTotal,
+        status: applyContinuousStop && chainStopped ? 'STOPPED_ROUTED_TO_COMPANY' : 'ROUTED_TO_COMPANY',
         routedToCompany: true,
-        routingReason: ineligibilityReason,
+        routingReason: consolidatedReason,
+      });
+    }
+
+    // Phase 3 Confirmed Rule: Notify ALL affected unpaid uplines (including blocking member Uk..U5), NEVER paid uplines!
+    if (applyContinuousStop && chainStopped && blockingMemberId && affectedUnpaidUplines.length > 0) {
+      notificationsSent = this.recordBlockingCommissionNotifications({
+        sourceEventId,
+        sourceEventType,
+        planId,
+        upgradeLevel: lvl,
+        triggerMemberId: cleanDownline,
+        blockingMemberId,
+        blockingPosition,
+        affectedUplines: affectedUnpaidUplines,
+        createdAt: nowIso,
       });
     }
 
     if (!skipPersist) persistDatabase();
-    return { sourceEnrollmentId: sourceEventId, planId, eligibleBaseAmount, payoutEnabled, distributed, companyRouted, duplicatePrevented: false };
+    return {
+      sourceEnrollmentId: sourceEventId,
+      planId,
+      targetLevel: lvl,
+      eligibleBaseAmount,
+      payoutEnabled,
+      continuousStopApplied: applyContinuousStop,
+      stoppedAtPosition: blockingPosition,
+      blockingMemberId,
+      distributed,
+      companyRouted,
+      notificationsSent,
+      duplicatePrevented: false,
+    };
   },
 
   distributePlanReferralAttribution(sourceEnrollmentId, planId, newMemberId, directSponsorId, planConfig, options = {}) {
@@ -3509,6 +3845,597 @@ export const mgMultiPlanService = {
       planWiseIncomeHistory,
       fiveLevelReferralHistory,
       seniorityProcessingHistory
+    };
+  },
+
+  // =========================================================================
+  // 11. PHASE 4: DIRECT UPGRADE WITH PHONEPE PAYMENT ("Upgrade Now – Pay Directly")
+  //     Strictly separate from Seniority/Slot-based mg_plan_upgrade_requests!
+  //     NEVER activates target level before explicit Admin verification & approval.
+  // =========================================================================
+  getDirectUpgradeOptions(memberId, planId) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const cleanMemberId = String(memberId || '').trim().toUpperCase();
+    if (!cleanMemberId || cleanMemberId === COMPANY_MEMBER_ID || cleanMemberId === 'MG00000') {
+      throw new Error('Reserved system/company account cannot submit direct upgrades.');
+    }
+
+    const plan = this.getPlan(planId);
+    if (!plan) throw new Error('Membership Plan not found.');
+
+    const enr = rowToObj(
+      db.exec(
+        "SELECT * FROM mg_member_plan_enrollments WHERE UPPER(member_id) = ? AND plan_id = ? AND enrollment_status IN ('ACTIVE', 'GRACE_PERIOD') ORDER BY created_at DESC LIMIT 1",
+        [cleanMemberId, plan.plan_id]
+      ),
+      0
+    );
+
+    const existingApplications = rowsToArray(
+      db.exec(
+        `SELECT a.*, p.plan_name, p.plan_code
+         FROM mg_direct_upgrade_applications a
+         LEFT JOIN mg_membership_plans p ON p.plan_id = a.plan_id
+         WHERE UPPER(a.member_id) = ? AND a.plan_id = ?
+         ORDER BY a.direct_upgrade_id DESC
+         LIMIT 25`,
+        [cleanMemberId, plan.plan_id]
+      )
+    );
+
+    const paymentConfig = membershipService.getPaymentConfig(true) || {};
+    const phonePeConfig = {
+      merchantName: paymentConfig.phonepe_merchant_name || paymentConfig.account_holder_name || 'MAGIZH SHOPPING',
+      upiId: paymentConfig.phonepe_upi_id || paymentConfig.upi_id || '',
+      qrCodeUrl: paymentConfig.phonepe_qr_url || paymentConfig.qr_code_url || '',
+      bankName: paymentConfig.bank_name || '',
+      accountHolderName: paymentConfig.account_holder_name || '',
+      accountNumber: paymentConfig.account_number || '',
+      ifscCode: paymentConfig.ifsc_code || '',
+    };
+
+    if (!enr) {
+      return {
+        eligible: false,
+        reason: `Activate ${plan.plan_name} first before using Direct Upgrade.`,
+        planId: plan.plan_id,
+        planName: plan.plan_name,
+        currentLevel: 0,
+        nextLevel: null,
+        pendingApplication: null,
+        applications: existingApplications,
+        phonePeConfig,
+      };
+    }
+
+    const currentLevel = Math.max(1, Number(enr.current_level || 1));
+    const pendingApp = existingApplications.find((a) => a.status === 'PENDING_ADMIN_APPROVAL') || null;
+    if (currentLevel >= 7) {
+      return {
+        eligible: false,
+        reason: `You have already reached the maximum Level 7 in ${plan.plan_name}.`,
+        planId: plan.plan_id,
+        planName: plan.plan_name,
+        enrollmentId: enr.enrollment_id,
+        currentLevel,
+        nextLevel: null,
+        pendingApplication: pendingApp,
+        applications: existingApplications,
+        phonePeConfig,
+      };
+    }
+
+    const nextLevelNum = currentLevel + 1;
+    const planLevels = this.getPlanLevels(plan.plan_id) || [];
+    const nextLvlCfg = planLevels.find((l) => Number(l.level_number) === nextLevelNum);
+    if (!nextLvlCfg) {
+      return {
+        eligible: false,
+        reason: `Level ${nextLevelNum} configuration is not available for ${plan.plan_name}.`,
+        planId: plan.plan_id,
+        planName: plan.plan_name,
+        enrollmentId: enr.enrollment_id,
+        currentLevel,
+        nextLevel: null,
+        pendingApplication: pendingApp,
+        applications: existingApplications,
+        phonePeConfig,
+      };
+    }
+
+    const upgradeAmount = Math.round(Number(nextLvlCfg.upgrade_amount || 0) * 100) / 100;
+    const shoppingCashBenefit = Math.round(Number(nextLvlCfg.effective_shopping_cash || nextLvlCfg.shopping_cash_amount || 0) * 100) / 100;
+    const mgCoinBenefit = Math.round(Number(nextLvlCfg.effective_mg_coins || nextLvlCfg.mg_coin_amount || 0) * 100) / 100;
+    const roundIncentive = Math.round(Number(nextLvlCfg.effective_round_incentive || nextLvlCfg.round_total_incentive || nextLvlCfg.total_level_incentive || 0) * 100) / 100;
+
+    return {
+      eligible: !pendingApp && upgradeAmount > 0,
+      reason: pendingApp
+        ? `A direct upgrade application (${pendingApp.application_code}) to Level ${pendingApp.target_level} is already Pending Admin Approval.`
+        : (upgradeAmount <= 0 ? 'Admin has not configured an upgrade fee for this level yet.' : null),
+      planId: plan.plan_id,
+      planCode: plan.plan_code,
+      planName: plan.plan_name,
+      enrollmentId: enr.enrollment_id,
+      currentLevel,
+      nextLevel: {
+        levelNumber: nextLevelNum,
+        levelName: nextLvlCfg.name || `Level ${nextLevelNum}`,
+        upgradeAmount,
+        shoppingCashBenefit,
+        mgCoinBenefit,
+        roundIncentive,
+        referralRequirement: Number(nextLvlCfg.referral_qualification_required ?? nextLevelNum * 3),
+      },
+      pendingApplication: pendingApp,
+      applications: existingApplications,
+      phonePeConfig,
+    };
+  },
+
+  submitDirectUpgradeApplication({
+    memberId,
+    planId,
+    targetLevel = null,
+    paymentUtr,
+    paymentScreenshotUrl,
+    paymentMethod = 'PHONEPE_UPI',
+    memberRemarks = '',
+  }) {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+
+    const cleanMemberId = String(memberId || '').trim().toUpperCase();
+    if (!cleanMemberId) throw new Error('Member ID is required.');
+    if (cleanMemberId === COMPANY_MEMBER_ID || cleanMemberId === 'MG00000') {
+      throw new Error('Reserved system/company account cannot submit direct upgrades.');
+    }
+
+    const member = membershipService.getUserProfile(cleanMemberId);
+    if (!member) throw new Error('Member account not found.');
+
+    const cleanUtr = String(paymentUtr || '').trim();
+    if (cleanUtr.length < 6) {
+      throw new Error('Please enter a valid PhonePe UTR / Transaction Reference Number (minimum 6 characters).');
+    }
+
+    const rawScreenshot = String(paymentScreenshotUrl || '').trim();
+    if (!rawScreenshot) {
+      throw new Error('Please upload your PhonePe payment screenshot before submitting.');
+    }
+
+    const opts = this.getDirectUpgradeOptions(cleanMemberId, planId);
+    if (!opts.enrollmentId || !opts.nextLevel) {
+      throw new Error(opts.reason || 'Direct upgrade is not currently available for this plan.');
+    }
+    if (opts.pendingApplication) {
+      throw new Error(
+        `Duplicate blocked: Direct upgrade application ${opts.pendingApplication.application_code} for Level ${opts.pendingApplication.target_level} is already Pending Admin Approval.`
+      );
+    }
+
+    const reqTarget = targetLevel !== null && targetLevel !== undefined ? Number(targetLevel) : opts.nextLevel.levelNumber;
+    if (reqTarget !== opts.nextLevel.levelNumber) {
+      throw new Error(
+        `Sequential level rule: Your current level in ${opts.planName} is Level ${opts.currentLevel}. You can only apply to upgrade directly to Level ${opts.nextLevel.levelNumber}.`
+      );
+    }
+
+    const dupUtr = db.exec(
+      "SELECT application_code FROM mg_direct_upgrade_applications WHERE UPPER(payment_utr) = ? AND status IN ('PENDING_ADMIN_APPROVAL', 'APPROVED')",
+      [cleanUtr.toUpperCase()]
+    );
+    if (dupUtr[0] && dupUtr[0].values[0]) {
+      throw new Error(`Payment UTR "${cleanUtr}" has already been submitted (${dupUtr[0].values[0][0]}). Duplicate UTR submissions are blocked.`);
+    }
+
+    const savedScreenshotUrl = saveBase64Screenshot(rawScreenshot, `DIRUPG_${cleanMemberId}_L${reqTarget}`);
+    if (!savedScreenshotUrl) {
+      throw new Error('Failed to store uploaded payment screenshot. Please upload a valid image file.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const appCode = `DIR-UPG-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+
+    db.run(`
+      INSERT INTO mg_direct_upgrade_applications (
+        application_code, member_id, plan_id, enrollment_id,
+        from_level, target_level, upgrade_amount,
+        shopping_cash_benefit, mg_coin_benefit,
+        payment_method, payment_utr, payment_screenshot_url,
+        member_remarks, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_ADMIN_APPROVAL', ?, ?)
+    `, [
+      appCode,
+      cleanMemberId,
+      opts.planId,
+      opts.enrollmentId,
+      opts.currentLevel,
+      reqTarget,
+      opts.nextLevel.upgradeAmount,
+      opts.nextLevel.shoppingCashBenefit,
+      opts.nextLevel.mgCoinBenefit,
+      String(paymentMethod || 'PHONEPE_UPI').trim().toUpperCase(),
+      cleanUtr,
+      savedScreenshotUrl,
+      String(memberRemarks || '').trim() || null,
+      nowIso,
+      nowIso,
+    ]);
+
+    persistDatabase();
+
+    const created = rowToObj(
+      db.exec('SELECT * FROM mg_direct_upgrade_applications WHERE application_code = ?', [appCode]),
+      0
+    );
+
+    return {
+      success: true,
+      application: created,
+      message: `Direct Upgrade application ${appCode} to Level ${reqTarget} submitted via PhonePe. Status: Pending Admin Approval.`,
+    };
+  },
+
+  listMemberDirectUpgradeApplications(memberId, planId = null) {
+    const db = getDb();
+    if (!db || !memberId) return [];
+    const cleanMid = String(memberId).trim().toUpperCase();
+    let sql = `
+      SELECT a.*, p.plan_name, p.plan_code
+      FROM mg_direct_upgrade_applications a
+      LEFT JOIN mg_membership_plans p ON p.plan_id = a.plan_id
+      WHERE UPPER(a.member_id) = ?
+    `;
+    const params = [cleanMid];
+    if (planId && planId !== 'ALL') {
+      sql += ' AND a.plan_id = ?';
+      params.push(planId);
+    }
+    sql += ' ORDER BY a.direct_upgrade_id DESC LIMIT 50';
+    return rowsToArray(db.exec(sql, params));
+  },
+
+  listAdminDirectUpgradeApplications({ status = 'ALL', planId = 'ALL', limit = 200 } = {}) {
+    const db = getDb();
+    if (!db) return [];
+    let sql = `
+      SELECT a.*, p.plan_name, p.plan_code,
+             m.name AS member_name, m.phone AS member_phone, m.email AS member_email, m.sponsor_id
+      FROM mg_direct_upgrade_applications a
+      LEFT JOIN mg_membership_plans p ON p.plan_id = a.plan_id
+      LEFT JOIN mg_members m ON UPPER(m.member_id) = UPPER(a.member_id)
+      WHERE 1=1
+    `;
+    const params = [];
+    if (status && status !== 'ALL') {
+      sql += ' AND a.status = ?';
+      params.push(String(status).trim().toUpperCase());
+    }
+    if (planId && planId !== 'ALL') {
+      sql += ' AND a.plan_id = ?';
+      params.push(String(planId).trim());
+    }
+    sql += ' ORDER BY a.direct_upgrade_id DESC LIMIT ?';
+    params.push(Math.max(1, Math.min(500, Number(limit) || 200)));
+    return rowsToArray(db.exec(sql, params));
+  },
+
+  approveDirectUpgradeApplication(applicationIdOrCode, adminId = 'Admin', adminRemarks = '') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const cleanKey = String(applicationIdOrCode || '').trim();
+    if (!cleanKey) throw new Error('Direct Upgrade application ID or code is required.');
+
+    const app = rowToObj(
+      db.exec(
+        'SELECT * FROM mg_direct_upgrade_applications WHERE application_code = ? OR CAST(direct_upgrade_id AS TEXT) = ? LIMIT 1',
+        [cleanKey, cleanKey]
+      ),
+      0
+    );
+    if (!app) throw new Error('Direct Upgrade application not found.');
+    if (app.status === 'APPROVED') {
+      return {
+        success: true,
+        alreadyApproved: true,
+        duplicatePrevented: true,
+        application: app,
+        message: `Direct Upgrade ${app.application_code} was already approved.`,
+      };
+    }
+    if (app.status !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(`Application ${app.application_code} cannot be approved because its status is ${app.status}.`);
+    }
+
+    const idemKey = `DIRECT-UPG-APP:${app.application_code}`;
+    const existingLock = db.exec('SELECT idempotency_key FROM mg_plan_financial_idempotency WHERE idempotency_key = ?', [idemKey]);
+    if (existingLock[0] && existingLock[0].values[0]) {
+      return {
+        success: true,
+        alreadyApproved: true,
+        duplicatePrevented: true,
+        application: app,
+        message: `Direct Upgrade ${app.application_code} already processed.`,
+      };
+    }
+
+    const member = membershipService.getUserProfile(app.member_id);
+    if (!member) throw new Error(`Member ${app.member_id} not found.`);
+    const plan = this.getPlan(app.plan_id);
+    if (!plan) throw new Error(`Plan ${app.plan_id} not found.`);
+
+    const enr = this.getEnrollment(app.enrollment_id);
+    if (!enr) throw new Error(`Enrollment ${app.enrollment_id} not found.`);
+    if (Number(enr.current_level || 1) >= Number(app.target_level)) {
+      throw new Error(`Member ${app.member_id} is already at Level ${enr.current_level} in ${plan.plan_name}.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const cleanMemberId = String(app.member_id).trim().toUpperCase();
+    const targetLevel = Number(app.target_level);
+    const upgradeAmount = Math.round(Number(app.upgrade_amount || 0) * 100) / 100;
+    const scBenefit = Math.round(Number(app.shopping_cash_benefit || 0) * 100) / 100;
+    const mcBenefit = Math.round(Number(app.mg_coin_benefit || 0) * 100) / 100;
+
+    db.run('BEGIN TRANSACTION');
+    try {
+      // 1. Atomic idempotency lock
+      db.run(`
+        INSERT INTO mg_plan_financial_idempotency (
+          idempotency_key, operation_type, member_id, plan_id, enrollment_id, amount, created_at
+        ) VALUES (?, 'DIRECT_UPGRADE_APPROVAL', ?, ?, ?, ?, ?)
+      `, [idemKey, cleanMemberId, app.plan_id, app.enrollment_id, upgradeAmount, nowIso]);
+
+      // 2. Mark direct upgrade application APPROVED
+      db.run(`
+        UPDATE mg_direct_upgrade_applications SET
+          status = 'APPROVED',
+          admin_remarks = ?,
+          reviewed_by = ?,
+          reviewed_at = ?,
+          approved_commission_ref = ?,
+          approved_benefits_ref = ?,
+          updated_at = ?
+        WHERE direct_upgrade_id = ?
+      `, [
+        String(adminRemarks || 'Verified PhonePe UTR & screenshot and approved Direct Upgrade.').trim(),
+        String(adminId || 'Admin'),
+        nowIso,
+        app.application_code,
+        scBenefit > 0 || mcBenefit > 0 ? `DIR-BEN:${app.application_code}` : null,
+        nowIso,
+        app.direct_upgrade_id,
+      ]);
+
+      // 3. Activate requested Membership Level on THIS Plan ONLY & enroll into target level queue
+      const seniorityAssigned = this.assignPlanSequentialSeniority(
+        app.plan_id,
+        targetLevel,
+        app.enrollment_id,
+        cleanMemberId,
+        member.id || cleanMemberId,
+        nowIso,
+        { skipPersist: true, triggerEventType: 'DIRECT_UPGRADE_APPROVED' }
+      );
+
+      db.run(
+        'UPDATE mg_member_plan_enrollments SET current_level = ?, updated_at = ? WHERE enrollment_id = ?',
+        [targetLevel, nowIso, app.enrollment_id]
+      );
+
+      if (plan.is_original_plan) {
+        db.run('UPDATE mg_members SET mg_level = ?, updated_at = ? WHERE UPPER(member_id) = ?', [targetLevel, nowIso, cleanMemberId]);
+        try {
+          mgSeniorityQueueService.assignSequentialSeniority(targetLevel, cleanMemberId, member.id || cleanMemberId, nowIso, { skipPersist: true });
+        } catch (_) {}
+      }
+
+      // 4. Credit Admin-configured Level Benefits (Shopping Cash / MG Coins) if configured > 0
+      const benefitsCredited = { shoppingCash: 0, mgCoins: 0 };
+      if (scBenefit > 0 || mcBenefit > 0) {
+        db.run(`
+          INSERT INTO mg_unified_wallets (user_id, member_id, shopping_cash_balance, mg_coin_balance, withdrawal_cash_balance, lifetime_earnings, updated_at)
+          VALUES (?, ?, ?, ?, 0.0, 0.0, ?)
+          ON CONFLICT(member_id) DO UPDATE SET
+            shopping_cash_balance = shopping_cash_balance + ?,
+            mg_coin_balance = mg_coin_balance + ?,
+            updated_at = ?
+        `, [member.id || cleanMemberId, cleanMemberId, scBenefit, mcBenefit, nowIso, scBenefit, mcBenefit, nowIso]);
+
+        const wBal = rowToObj(
+          db.exec('SELECT shopping_cash_balance, mg_coin_balance FROM mg_unified_wallets WHERE UPPER(member_id) = ?', [cleanMemberId]),
+          0
+        ) || { shopping_cash_balance: scBenefit, mg_coin_balance: mcBenefit };
+
+        if (scBenefit > 0) {
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'SHOPPING_CASH', 'CREDIT', 'DIRECT_UPGRADE_BENEFIT', ?, ?, ?, ?, ?, ?)
+          `, [
+            cleanMemberId, scBenefit, Number(wBal.shopping_cash_balance || scBenefit),
+            app.application_code,
+            `[${plan.plan_name}] Level ${targetLevel} Direct Upgrade Shopping Cash Benefit (${app.application_code})`,
+            app.plan_id, nowIso
+          ]);
+          try {
+            mgCompanyAndExpiryService.recordMembershipCreditBatch({
+              memberId: cleanMemberId,
+              planId: app.plan_id,
+              enrollmentId: app.enrollment_id,
+              walletType: 'SHOPPING_CASH',
+              creditOrigin: 'DIRECT_UPGRADE_BENEFIT',
+              amount: scBenefit,
+              creditedAt: nowIso,
+              durationType: plan.duration_type,
+              durationDays: plan.duration_days,
+              idempotencyKey: `DIR-MCB:${app.application_code}:SC`,
+              inTransaction: true,
+            });
+          } catch (_) {}
+          benefitsCredited.shoppingCash = scBenefit;
+        }
+
+        if (mcBenefit > 0) {
+          db.run(`
+            INSERT INTO mg_unified_wallet_transactions (
+              member_id, wallet_type, type, category, amount, balance_after,
+              reference_id, description, plan_id, created_at
+            ) VALUES (?, 'MG_COIN', 'CREDIT', 'DIRECT_UPGRADE_BENEFIT', ?, ?, ?, ?, ?, ?)
+          `, [
+            cleanMemberId, mcBenefit, Number(wBal.mg_coin_balance || mcBenefit),
+            app.application_code,
+            `[${plan.plan_name}] Level ${targetLevel} Direct Upgrade MG Coin Benefit (${app.application_code})`,
+            app.plan_id, nowIso
+          ]);
+          try {
+            mgCompanyAndExpiryService.recordMembershipCreditBatch({
+              memberId: cleanMemberId,
+              planId: app.plan_id,
+              enrollmentId: app.enrollment_id,
+              walletType: 'MG_COIN',
+              creditOrigin: 'DIRECT_UPGRADE_BENEFIT',
+              amount: mcBenefit,
+              creditedAt: nowIso,
+              durationType: plan.duration_type,
+              durationDays: plan.duration_days,
+              idempotencyKey: `DIR-MCB:${app.application_code}:MC`,
+              inTransaction: true,
+            });
+          } catch (_) {}
+          benefitsCredited.mgCoins = mcBenefit;
+        }
+      }
+
+      // 5. Trigger BOTH separate Continuous L2-L7 Commission Engines (never mixing configs or wallets!)
+      let planReferralCommissions = null;
+      let shoppingCashUpgradeCommissions = null;
+      if (upgradeAmount > 0) {
+        planReferralCommissions = this.distributeLevelMatchedReferralIncome({
+          sourceEventId: app.application_code,
+          sourceEventType: 'DIRECT_LEVEL_UPGRADE',
+          planId: app.plan_id,
+          downlineMemberId: cleanMemberId,
+          directSponsorId: member.sponsor_id || enr.sponsor_id || null,
+          targetLevel,
+          eligibleBaseAmountOverride: upgradeAmount,
+          skipPersist: true,
+        });
+
+        shoppingCashUpgradeCommissions = mgCommissionService.distributeLevelUpgradeCommission(
+          app.application_code,
+          cleanMemberId,
+          upgradeAmount,
+          { inTransaction: true, planId: app.plan_id, planName: plan.plan_name, targetLevel }
+        );
+      }
+
+      // 6. Member notification of approval
+      try {
+        if (member.shopping_user_id) {
+          db.run(`
+            INSERT INTO coin_notifications (id, user_id, title, message, is_read, created_at)
+            VALUES (?, ?, ?, ?, 0, ?)
+          `, [
+            `NOTIF-DIRUPG-APP-${app.direct_upgrade_id}`,
+            member.shopping_user_id,
+            `Direct Upgrade Approved — Level ${targetLevel} (${plan.plan_name})`,
+            `Your PhonePe Direct Upgrade (${app.application_code}, ₹${upgradeAmount.toLocaleString('en-IN')}) has been approved! Level ${targetLevel} is now active in ${plan.plan_name}.`,
+            nowIso,
+          ]);
+        }
+      } catch (_) {}
+
+      db.run('COMMIT');
+      persistDatabase();
+
+      const updatedApp = rowToObj(
+        db.exec('SELECT * FROM mg_direct_upgrade_applications WHERE direct_upgrade_id = ?', [app.direct_upgrade_id]),
+        0
+      );
+
+      return {
+        success: true,
+        alreadyApproved: false,
+        duplicatePrevented: false,
+        application: updatedApp,
+        seniorityAssigned,
+        benefitsCredited,
+        planReferralCommissions,
+        shoppingCashUpgradeCommissions,
+        message: `Direct Upgrade ${app.application_code} approved! ${cleanMemberId} is now Level ${targetLevel} in ${plan.plan_name}.`,
+      };
+    } catch (err) {
+      try { db.run('ROLLBACK'); } catch (_) {}
+      throw err;
+    }
+  },
+
+  rejectDirectUpgradeApplication(applicationIdOrCode, adminId = 'Admin', adminRemarks = '') {
+    const db = getDb();
+    if (!db) throw new Error('Database not initialized');
+    const cleanKey = String(applicationIdOrCode || '').trim();
+    const cleanRemarks = String(adminRemarks || '').trim();
+    if (!cleanKey) throw new Error('Direct Upgrade application ID or code is required.');
+    if (cleanRemarks.length < 3) {
+      throw new Error('Please provide a brief rejection reason for the member.');
+    }
+
+    const app = rowToObj(
+      db.exec(
+        'SELECT * FROM mg_direct_upgrade_applications WHERE application_code = ? OR CAST(direct_upgrade_id AS TEXT) = ? LIMIT 1',
+        [cleanKey, cleanKey]
+      ),
+      0
+    );
+    if (!app) throw new Error('Direct Upgrade application not found.');
+    if (app.status !== 'PENDING_ADMIN_APPROVAL') {
+      throw new Error(`Application ${app.application_code} cannot be rejected because its status is ${app.status}.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    db.run(`
+      UPDATE mg_direct_upgrade_applications SET
+        status = 'REJECTED',
+        admin_remarks = ?,
+        reviewed_by = ?,
+        reviewed_at = ?,
+        updated_at = ?
+      WHERE direct_upgrade_id = ?
+    `, [cleanRemarks, String(adminId || 'Admin'), nowIso, nowIso, app.direct_upgrade_id]);
+
+    // Notify member of rejection (ZERO level, wallet, or commission changes!)
+    try {
+      const member = membershipService.getUserProfile(app.member_id);
+      const plan = this.getPlan(app.plan_id);
+      if (member?.shopping_user_id) {
+        db.run(`
+          INSERT INTO coin_notifications (id, user_id, title, message, is_read, created_at)
+          VALUES (?, ?, ?, ?, 0, ?)
+        `, [
+          `NOTIF-DIRUPG-REJ-${app.direct_upgrade_id}`,
+          member.shopping_user_id,
+          `Direct Upgrade Rejected — Level ${app.target_level} (${plan?.plan_name || app.plan_id})`,
+          `Your Direct Upgrade application (${app.application_code}) was not approved. Reason: ${cleanRemarks}`,
+          nowIso,
+        ]);
+      }
+    } catch (_) {}
+
+    persistDatabase();
+
+    const updatedApp = rowToObj(
+      db.exec('SELECT * FROM mg_direct_upgrade_applications WHERE direct_upgrade_id = ?', [app.direct_upgrade_id]),
+      0
+    );
+
+    return {
+      success: true,
+      application: updatedApp,
+      message: `Direct Upgrade ${app.application_code} rejected. No level or commission changes were made.`,
     };
   }
 };

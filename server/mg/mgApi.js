@@ -2221,6 +2221,8 @@ const CLEAN_RESET_FULL_CLEAR_TABLES = [
   'mg_seniority_slot_ledger',
   'mg_member_seniority_queue',
   'mg_plan_upgrade_requests',
+  'mg_direct_upgrade_applications',
+  'mg_referral_commission_notifications',
   'mg_incentive_withdrawal_requests',
   'mg_five_level_referral_ledger',
   'mg_four_tier_referral_ledger',
@@ -2969,4 +2971,108 @@ mgApiRouter.get('/company/dashboard', requireCompanyAuth, (req, res) => {
 
 mgApiRouter.post('/company/logout', requireCompanyAuth, (_req, res) => {
   res.json({ success: true, message: 'Company Account session signed out.' });
+});
+
+// ===========================================================================
+// 22. PHASE 3: SHORT DYNAMIC TAMIL MISSED-COMMISSION NOTIFICATIONS
+// ===========================================================================
+mgApiRouter.get('/notifications/commission/:memberId', (req, res) => {
+  try {
+    const unreadOnly = String(req.query.unreadOnly || '').toLowerCase() === 'true';
+    const limit = Number(req.query.limit) || 50;
+    const data = mgMultiPlanService.getMemberCommissionNotifications(req.params.memberId, { unreadOnly, limit });
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, ...data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/notifications/commission/mark-read', (req, res) => {
+  try {
+    const { memberId, notificationIds } = req.body || {};
+    if (!memberId) return res.status(400).json({ success: false, error: 'memberId is required' });
+    const result = mgMultiPlanService.markCommissionNotificationsRead(memberId, notificationIds);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// ===========================================================================
+// 23. PHASE 4: DIRECT UPGRADE WITH PHONEPE PAYMENT ("Upgrade Now – Pay Directly")
+//     Strictly separate from Seniority/Slot Upgrades!
+// ===========================================================================
+mgApiRouter.get('/direct-upgrade/options/:memberId/:planId', (req, res) => {
+  try {
+    const options = mgMultiPlanService.getDirectUpgradeOptions(req.params.memberId, req.params.planId);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, options });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/direct-upgrade/apply', (req, res) => {
+  try {
+    const { memberId, planId, targetLevel, paymentUtr, paymentScreenshotUrl, paymentMethod, memberRemarks } = req.body || {};
+    const result = mgMultiPlanService.submitDirectUpgradeApplication({
+      memberId,
+      planId,
+      targetLevel,
+      paymentUtr,
+      paymentScreenshotUrl,
+      paymentMethod,
+      memberRemarks,
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/direct-upgrade/member/:memberId', (req, res) => {
+  try {
+    const planId = req.query.planId ? String(req.query.planId) : null;
+    const applications = mgMultiPlanService.listMemberDirectUpgradeApplications(req.params.memberId, planId);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, applications });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.get('/admin/direct-upgrade/applications', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const status = String(req.query.status || 'ALL');
+    const planId = String(req.query.planId || 'ALL');
+    const limit = Number(req.query.limit) || 200;
+    const applications = mgMultiPlanService.listAdminDirectUpgradeApplications({ status, planId, limit });
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, applications });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/direct-upgrade/:id/approve', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const remarks = req.body?.remarks || req.body?.adminRemarks || '';
+    const result = mgMultiPlanService.approveDirectUpgradeApplication(req.params.id, adminId, remarks);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+mgApiRouter.post('/admin/direct-upgrade/:id/reject', requireUnifiedAdminAuth, (req, res) => {
+  try {
+    const adminId = req.adminSession?.name || req.headers['x-admin-id'] || 'Admin';
+    const remarks = req.body?.remarks || req.body?.reason || req.body?.adminRemarks || '';
+    const result = mgMultiPlanService.rejectDirectUpgradeApplication(req.params.id, adminId, remarks);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
 });

@@ -122,9 +122,15 @@ export const AdminPlanSelectorBar: React.FC<AdminPlanSelectorBarProps> = ({
 // =============================================================================
 export const MgAdminUnifiedApprovals: React.FC = () => {
   const { plans } = useActiveAdminPlans();
+  const [approvalMode, setApprovalMode] = useState<'PLAN_ACTIVATIONS' | 'DIRECT_UPGRADES'>('PLAN_ACTIVATIONS');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
   const [enrollments, setEnrollments] = useState<any[]>([]);
+  const [directUpgrades, setDirectUpgrades] = useState<any[]>([]);
+  const [directStatusFilter, setDirectStatusFilter] = useState<'PENDING_ADMIN_APPROVAL' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING_ADMIN_APPROVAL');
+  const [reviewDirectItem, setReviewDirectItem] = useState<any | null>(null);
+  const [confirmDirectApproveStep, setConfirmDirectApproveStep] = useState(false);
+  const [directNotes, setDirectNotes] = useState('');
   const [loading, setLoading] = useState(true);
   const [reviewItem, setReviewItem] = useState<any | null>(null);
   const [confirmApproveStep, setConfirmApproveStep] = useState(false);
@@ -136,12 +142,20 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
   const loadApprovals = async () => {
     setLoading(true);
     try {
-      const res = await fetch(
-        `/api/mg/admin/unified-approvals?planId=${encodeURIComponent(selectedPlanId)}&status=${encodeURIComponent(statusFilter)}&_t=${Date.now()}`,
-        { headers: getAdminAuthHeaders() }
-      );
-      const data = await res.json();
+      const [enrRes, dirRes] = await Promise.all([
+        fetch(
+          `/api/mg/admin/unified-approvals?planId=${encodeURIComponent(selectedPlanId)}&status=${encodeURIComponent(statusFilter)}&_t=${Date.now()}`,
+          { headers: getAdminAuthHeaders() }
+        ),
+        fetch(
+          `/api/mg/admin/direct-upgrade/applications?planId=${encodeURIComponent(selectedPlanId)}&status=${encodeURIComponent(directStatusFilter)}&_t=${Date.now()}`,
+          { headers: getAdminAuthHeaders() }
+        ),
+      ]);
+      const data = await enrRes.json();
+      const dirData = await dirRes.json();
       if (data.success) setEnrollments(data.enrollments || []);
+      if (dirData.success) setDirectUpgrades(dirData.applications || []);
     } catch (_) {
     } finally {
       setLoading(false);
@@ -150,7 +164,67 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
 
   useEffect(() => {
     loadApprovals();
-  }, [selectedPlanId, statusFilter]);
+  }, [selectedPlanId, statusFilter, directStatusFilter]);
+
+  const handleApproveDirectUpgrade = async () => {
+    if (!reviewDirectItem) return;
+    setProcessing(true);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/mg/admin/direct-upgrade/${encodeURIComponent(reviewDirectItem.application_code)}/approve`,
+        {
+          method: 'POST',
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({ remarks: directNotes || `Verified PhonePe UTR ${reviewDirectItem.payment_utr} & approved Direct Upgrade` }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Direct Upgrade approval failed');
+      setNotice({
+        type: 'success',
+        text: data.message || `Approved Direct Upgrade to Level ${reviewDirectItem.target_level} for ${reviewDirectItem.member_id}!`,
+      });
+      setReviewDirectItem(null);
+      setConfirmDirectApproveStep(false);
+      setDirectNotes('');
+      loadApprovals();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleRejectDirectUpgrade = async () => {
+    if (!reviewDirectItem) return;
+    setProcessing(true);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/mg/admin/direct-upgrade/${encodeURIComponent(reviewDirectItem.application_code)}/reject`,
+        {
+          method: 'POST',
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({ remarks: directNotes || 'PhonePe payment proof verification failed' }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Direct Upgrade rejection failed');
+      setNotice({
+        type: 'success',
+        text: data.message || `Rejected Direct Upgrade ${reviewDirectItem.application_code}.`,
+      });
+      setReviewDirectItem(null);
+      setConfirmDirectApproveStep(false);
+      setDirectNotes('');
+      loadApprovals();
+    } catch (err: any) {
+      setNotice({ type: 'error', text: err.message });
+    } finally {
+      setProcessing(false);
+    }
+  };
 
   const handleApprove = async () => {
     if (!reviewItem) return;
@@ -205,6 +279,33 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
     <div className="space-y-4" data-testid="admin-unified-approvals">
       <AdminPlanSelectorBar plans={plans} selectedPlanId={selectedPlanId} onChange={setSelectedPlanId} label="Approvals Plan Filter" />
 
+      {/* Sub-tab switcher: Plan Activation Approvals vs Direct Upgrade Payment Applications (PhonePe) */}
+      <div className="flex flex-wrap items-center gap-2" data-testid="admin-approvals-mode-tabs">
+        <button
+          type="button"
+          onClick={() => setApprovalMode('PLAN_ACTIVATIONS')}
+          className={`px-4 py-2 rounded-2xl text-xs font-black border transition-all ${
+            approvalMode === 'PLAN_ACTIVATIONS'
+              ? 'bg-darkbrown-900 text-amber-300 border-darkbrown-900 shadow-sm'
+              : 'bg-white text-darkbrown-800 border-cream-300 hover:bg-cream-50'
+          }`}
+        >
+          Plan Activation Applications ({enrollments.length})
+        </button>
+        <button
+          type="button"
+          data-testid="tab-admin-direct-upgrades"
+          onClick={() => setApprovalMode('DIRECT_UPGRADES')}
+          className={`px-4 py-2 rounded-2xl text-xs font-black border transition-all ${
+            approvalMode === 'DIRECT_UPGRADES'
+              ? 'bg-purple-800 text-white border-purple-800 shadow-sm'
+              : 'bg-white text-purple-900 border-purple-200 hover:bg-purple-50'
+          }`}
+        >
+          Direct Upgrade Payment Applications — PhonePe ({directUpgrades.length})
+        </button>
+      </div>
+
       {notice && (
         <div className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${notice.type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'}`}>
           {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
@@ -212,6 +313,128 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
         </div>
       )}
 
+      {approvalMode === 'DIRECT_UPGRADES' ? (
+        <div className="bg-white rounded-3xl border border-purple-200 p-5 shadow-sm space-y-4 text-xs" data-testid="admin-direct-upgrades-table-panel">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
+            <div>
+              <h3 className="text-base font-black text-darkbrown-900">Direct Upgrade Payment Applications (PhonePe)</h3>
+              <p className="text-[11px] text-gray-500">
+                Verify Member ID, Target Level, Upgrade Amount, PhonePe UTR, and Full-Screen Screenshot before approving. Approval activates the level and runs Continuous L2–L7 Commissions.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                { id: 'PENDING_ADMIN_APPROVAL', label: 'PENDING' },
+                { id: 'APPROVED', label: 'APPROVED' },
+                { id: 'REJECTED', label: 'REJECTED' },
+                { id: 'ALL', label: 'ALL' },
+              ] as const).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setDirectStatusFilter(st.id)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${
+                    directStatusFilter === st.id ? 'bg-purple-800 text-white border-purple-800' : 'bg-cream-50 text-darkbrown-800 border-cream-200'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+              <button type="button" onClick={loadApprovals} className="p-2 rounded-xl bg-cream-100 hover:bg-cream-200">
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-cream-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-purple-50 text-darkbrown-900 font-black">
+                <tr>
+                  <th className="p-2.5">Code &amp; Plan</th>
+                  <th className="p-2.5">Member</th>
+                  <th className="p-2.5">Level Upgrade</th>
+                  <th className="p-2.5">Amount</th>
+                  <th className="p-2.5">PhonePe UTR</th>
+                  <th className="p-2.5">Screenshot</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cream-100">
+                {loading ? (
+                  <tr><td colSpan={8} className="p-6 text-center text-gray-400">Loading Direct Upgrade applications...</td></tr>
+                ) : directUpgrades.length === 0 ? (
+                  <tr><td colSpan={8} className="p-6 text-center text-gray-400">No Direct Upgrade applications match this filter.</td></tr>
+                ) : (
+                  directUpgrades.map((du) => (
+                    <tr key={du.direct_upgrade_id} className="hover:bg-cream-50">
+                      <td className="p-2.5">
+                        <span className="font-mono text-[10px] font-bold text-gray-500 block">{du.application_code}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black text-[10px]">
+                          {du.plan_name || du.plan_code}
+                        </span>
+                      </td>
+                      <td className="p-2.5">
+                        <span className="font-mono font-black text-darkbrown-900 block">{du.member_id}</span>
+                        <span className="text-[11px] text-gray-700 font-semibold">{du.member_name || '—'}</span>
+                        <span className="text-[10px] text-gray-500 block font-mono">{du.member_phone || '—'}</span>
+                      </td>
+                      <td className="p-2.5 font-black text-purple-900 whitespace-nowrap">
+                        L{du.from_level} &rarr; L{du.target_level}
+                      </td>
+                      <td className="p-2.5 font-mono font-black text-emerald-800 whitespace-nowrap">
+                        ₹{Number(du.upgrade_amount || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="p-2.5 font-mono text-[11px]">{du.payment_utr}</td>
+                      <td className="p-2.5">
+                        {du.payment_screenshot_url ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightboxImage({
+                                url: du.payment_screenshot_url,
+                                title: `Direct Upgrade L${du.target_level} Proof — ${du.member_id}`,
+                                subtitle: `${du.plan_name} • ₹${Number(du.upgrade_amount || 0).toLocaleString('en-IN')} • UTR: ${du.payment_utr}`,
+                              })
+                            }
+                            className="group relative inline-block rounded-lg overflow-hidden border-2 border-purple-300 hover:border-purple-600 transition-all"
+                            title="Click for Full-Screen Zoom Viewer"
+                          >
+                            <img src={du.payment_screenshot_url} alt={`Direct Upgrade ${du.member_id}`} className="w-12 h-12 object-cover bg-cream-50" />
+                            <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <ZoomIn className="w-4 h-4 text-white" />
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-gray-400">No proof</span>
+                        )}
+                      </td>
+                      <td className="p-2.5">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          du.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : du.status === 'REJECTED' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'
+                        }`}>
+                          {du.status === 'PENDING_ADMIN_APPROVAL' ? 'PENDING' : du.status}
+                        </span>
+                      </td>
+                      <td className="p-2.5">
+                        <button
+                          type="button"
+                          data-testid={`review-direct-upgrade-${du.application_code}`}
+                          onClick={() => { setReviewDirectItem(du); setConfirmDirectApproveStep(false); setDirectNotes(''); }}
+                          className="px-3 py-1.5 rounded-xl bg-purple-800 hover:bg-purple-900 text-white font-black text-[11px] inline-flex items-center gap-1"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Review</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
       <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-cream-200 pb-3">
           <div>
@@ -326,6 +549,132 @@ export const MgAdminUnifiedApprovals: React.FC = () => {
           </table>
         </div>
       </div>
+      )}
+
+      {/* Direct Upgrade Review & Explicit Confirmation Modal */}
+      {reviewDirectItem && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4" data-testid="admin-direct-upgrade-review-modal">
+          <div className="bg-white rounded-3xl border border-purple-200 max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-cream-200 pb-3">
+              <div>
+                <h4 className="text-base font-black text-darkbrown-900">
+                  Review Direct Upgrade — {reviewDirectItem.application_code}
+                </h4>
+                <p className="text-[11px] text-gray-500">
+                  Verify PhonePe UTR &amp; Screenshot before activating Level {reviewDirectItem.target_level}.
+                </p>
+              </div>
+              <button type="button" onClick={() => setReviewDirectItem(null)} className="p-1.5 rounded-lg hover:bg-cream-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 bg-cream-50 p-3.5 rounded-2xl border border-cream-200">
+              <div><span className="text-gray-500">Member ID:</span> <strong className="font-mono">{reviewDirectItem.member_id}</strong></div>
+              <div><span className="text-gray-500">Member Name:</span> <strong>{reviewDirectItem.member_name || '—'}</strong></div>
+              <div><span className="text-gray-500">Plan:</span> <strong>{reviewDirectItem.plan_name}</strong></div>
+              <div><span className="text-gray-500">Level Transition:</span> <strong className="text-purple-900">Level {reviewDirectItem.from_level} &rarr; Level {reviewDirectItem.target_level}</strong></div>
+              <div><span className="text-gray-500">Upgrade Amount:</span> <strong className="font-mono text-emerald-800">₹{Number(reviewDirectItem.upgrade_amount || 0).toLocaleString('en-IN')}</strong></div>
+              <div><span className="text-gray-500">PhonePe UTR:</span> <strong className="font-mono select-all">{reviewDirectItem.payment_utr}</strong></div>
+            </div>
+
+            {reviewDirectItem.payment_screenshot_url && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-darkbrown-900">Uploaded PhonePe Screenshot</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightboxImage({
+                        url: reviewDirectItem.payment_screenshot_url,
+                        title: `Direct Upgrade L${reviewDirectItem.target_level} Proof — ${reviewDirectItem.member_id}`,
+                        subtitle: `${reviewDirectItem.plan_name} • ₹${Number(reviewDirectItem.upgrade_amount || 0).toLocaleString('en-IN')} • UTR: ${reviewDirectItem.payment_utr}`,
+                      })
+                    }
+                    className="text-[11px] font-black text-purple-800 hover:underline flex items-center gap-1"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>Open Full-Screen Zoom</span>
+                  </button>
+                </div>
+                <div
+                  onClick={() =>
+                    setLightboxImage({
+                      url: reviewDirectItem.payment_screenshot_url,
+                      title: `Direct Upgrade L${reviewDirectItem.target_level} Proof — ${reviewDirectItem.member_id}`,
+                      subtitle: `${reviewDirectItem.plan_name} • ₹${Number(reviewDirectItem.upgrade_amount || 0).toLocaleString('en-IN')} • UTR: ${reviewDirectItem.payment_utr}`,
+                    })
+                  }
+                  className="bg-cream-100 rounded-2xl border border-cream-300 p-2 flex items-center justify-center max-h-60 overflow-hidden cursor-zoom-in"
+                >
+                  <img src={reviewDirectItem.payment_screenshot_url} alt="PhonePe Proof" className="max-h-56 object-contain rounded-xl bg-white" />
+                </div>
+              </div>
+            )}
+
+            {reviewDirectItem.status === 'PENDING_ADMIN_APPROVAL' ? (
+              <div className="space-y-3">
+                <div>
+                  <label className="block font-bold mb-1">Admin Verification Notes / Rejection Reason</label>
+                  <input
+                    type="text"
+                    value={directNotes}
+                    onChange={(e) => setDirectNotes(e.target.value)}
+                    placeholder="Verified PhonePe payment / rejection reason..."
+                    className="w-full px-3 py-2 rounded-xl border border-cream-300 bg-white"
+                  />
+                </div>
+                {confirmDirectApproveStep ? (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-2.5">
+                    <p className="font-black text-amber-950">
+                      Confirm Approval: Activate Level {reviewDirectItem.target_level} ({reviewDirectItem.plan_name}) for {reviewDirectItem.member_id} and execute Continuous L2–L7 Upline Commissions?
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button type="button" disabled={processing} onClick={() => setConfirmDirectApproveStep(false)} className="px-3.5 py-2 rounded-xl bg-white border border-cream-300 font-bold">
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="confirm-direct-upgrade-approve-btn"
+                        disabled={processing}
+                        onClick={handleApproveDirectUpgrade}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black"
+                      >
+                        {processing ? 'Approving...' : 'Yes, Approve & Activate Level'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-cream-200">
+                    <button
+                      type="button"
+                      data-testid="reject-direct-upgrade-btn"
+                      disabled={processing}
+                      onClick={handleRejectDirectUpgrade}
+                      className="px-4 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-black"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="request-direct-upgrade-approve-btn"
+                      disabled={processing}
+                      onClick={() => setConfirmDirectApproveStep(true)}
+                      className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-black"
+                    >
+                      Approve Direct Upgrade
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-cream-50 border border-cream-200 text-center font-bold text-darkbrown-800">
+                Status: <strong>{reviewDirectItem.status}</strong> {reviewDirectItem.reviewed_by ? `• Reviewed by ${reviewDirectItem.reviewed_by}` : ''}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Explicit Confirmation Review Modal with Full-Screen Screenshot Preview */}
       {reviewItem && (
@@ -1123,15 +1472,15 @@ export const MgAdminUnifiedIncentivesAndFiveLevel: React.FC = () => {
             <div>
               <h3 className="text-base font-black text-darkbrown-900 flex items-center gap-2">
                 <Percent className="w-5 h-5 text-emerald-700" />
-                <span>{cfg.plan_name} — Plan-Specific 5-Level Referral &amp; Incentive Configuration (L1–L5)</span>
+                <span>Section 1: {cfg.plan_name} — Plan Referral Commission (U1–U5 → Withdrawal Cash)</span>
               </h3>
               <p className="text-[11px] text-gray-500">
-                Changes affect ONLY {cfg.plan_name}. Level 5 remains 0% / ₹0 and disabled by default until legal/compliance approval.
+                Changes affect ONLY {cfg.plan_name}. Elite &amp; all Plan payouts stay at their saved DB values until an authorized Admin updates them here. Strictly separate from Level Upgrade Shopping Cash Commission below.
               </p>
             </div>
-            <label className="flex items-center gap-2 font-black text-darkbrown-900 cursor-pointer">
+            <label className="flex items-center gap-2 font-black text-darkbrown-900 cursor-pointer" data-testid="plan-payout-enabled-toggle">
               <input type="checkbox" checked={Boolean(cfg.payout_enabled)} onChange={(e) => setCfg({ ...cfg, payout_enabled: e.target.checked })} />
-              <span>Plan Payouts Enabled</span>
+              <span>{cfg.plan_name} Payouts Enabled ({cfg.payout_enabled ? 'ON' : 'OFF'})</span>
             </label>
           </div>
 
@@ -1139,7 +1488,7 @@ export const MgAdminUnifiedIncentivesAndFiveLevel: React.FC = () => {
             {[1, 2, 3, 4, 5].map((lvl) => (
               <div key={lvl} className={`p-3 rounded-2xl border space-y-2 ${lvl === 5 ? 'bg-gray-50 border-gray-300' : 'bg-cream-50 border-cream-200'}`}>
                 <div className="flex items-center justify-between">
-                  <span className="font-black text-darkbrown-900">Level {lvl}</span>
+                  <span className="font-black text-darkbrown-900">Upline U{lvl}</span>
                   <label className="flex items-center gap-1 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1160,7 +1509,7 @@ export const MgAdminUnifiedIncentivesAndFiveLevel: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-gray-500">Rate (%)</label>
+                  <label className="block text-[10px] font-bold text-gray-500">U{lvl} Rate (%)</label>
                   <input
                     type="number"
                     step="0.5"
@@ -1181,26 +1530,55 @@ export const MgAdminUnifiedIncentivesAndFiveLevel: React.FC = () => {
             </span>
             <button type="submit" disabled={saving} className="px-5 py-2.5 rounded-xl bg-magizh-800 hover:bg-magizh-900 text-white font-black flex items-center gap-1.5">
               <Save className="w-4 h-4" />
-              <span>{saving ? 'Saving...' : `Save ${cfg.plan_name} 5-Level Config`}</span>
+              <span>{saving ? 'Saving...' : `Save ${cfg.plan_name} Referral Commission Config`}</span>
             </button>
           </div>
         </form>
       )}
 
-      {/* Global 5-Level Product Purchase & Level Upgrade Commissions (L1-L5) */}
-      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs">
-        <h3 className="text-sm font-black text-darkbrown-900">Global 5-Level Commission Policies (Product Purchase &amp; Level Upgrade)</h3>
+      {/* Section 2: Strictly Separate Global 5-Upline Policies (Internal Level Upgrade Shopping Cash & Product Purchase MG Coins) */}
+      <div className="bg-white rounded-3xl border border-cream-200 p-5 shadow-sm space-y-4 text-xs" data-testid="admin-separate-upgrade-commission-section">
+        <div>
+          <h3 className="text-sm font-black text-darkbrown-900">
+            Section 2: Internal Level Upgrade Shopping Cash Commission &amp; Product Purchase Policies (U1–U5)
+          </h3>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            Maintained strictly separately from Plan Referral Commission above. Internal Level Upgrades (L2–L7) apply Continuous U1–U5 Eligibility Stop Rules and credit Shopping Cash.
+          </p>
+        </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {globalConfigs.map((gc, idx) => (
             <div key={gc.config_type} className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <strong className="text-darkbrown-900">{gc.config_type.replace(/_/g, ' ')}</strong>
-                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">5-Level</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong className="text-darkbrown-900 block">
+                    {gc.config_type === 'LEVEL_UPGRADE_SHOPPING_CASH'
+                      ? 'Internal Level Upgrade Shopping Cash Commission (U1–U5)'
+                      : gc.config_type.replace(/_/g, ' ')}
+                  </strong>
+                  <span className="text-[10px] text-gray-500">
+                    Destination: <strong>{gc.destination_wallet}</strong> • Base: {gc.calculation_base_policy}
+                  </span>
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] font-black cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(gc.policy_approved)}
+                    onChange={(e) => {
+                      const copy = [...globalConfigs];
+                      copy[idx] = { ...gc, policy_approved: e.target.checked };
+                      setGlobalConfigs(copy);
+                    }}
+                  />
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] ${gc.policy_approved ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                    {gc.policy_approved ? 'Policy Active' : 'Paused'}
+                  </span>
+                </label>
               </div>
               <div className="grid grid-cols-5 gap-2">
                 {[1, 2, 3, 4, 5].map((l) => (
                   <div key={l} className="space-y-1">
-                    <label className="text-[10px] font-bold block">L{l} (%)</label>
+                    <label className="text-[10px] font-bold block">U{l} (%)</label>
                     <input
                       type="number"
                       step="0.5"
@@ -1230,7 +1608,7 @@ export const MgAdminUnifiedIncentivesAndFiveLevel: React.FC = () => {
                 ))}
               </div>
               <button type="button" onClick={() => handleSaveGlobalCommission(gc)} className="px-4 py-1.5 rounded-xl bg-darkbrown-900 text-amber-300 font-black">
-                Save {gc.config_type === 'PRODUCT_PURCHASE_MG_COIN' ? 'Purchase' : 'Upgrade'} 5-Level Rates
+                Save {gc.config_type === 'PRODUCT_PURCHASE_MG_COIN' ? 'Purchase' : 'Level Upgrade Shopping Cash'} U1–U5 Rates
               </button>
             </div>
           ))}
